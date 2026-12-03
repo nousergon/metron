@@ -40,7 +40,7 @@ dependencies = [
     # its JWKS (metron-ops#179) — [crypto] pulls in `cryptography` for the Ed25519 path.
     "pyjwt[crypto]>=2.15.1",
     # --- engine tier (portfolio_analytics/) ---
-    "pandas>=3.1.1",
+    "pandas>=3.1.2",
     "numpy>=2.4.6",
     # Quant core (factor risk, attribution, returns, VaR/CVaR, riskstats) + the shared
     # cost-telemetry & SFT-capture chokepoints (nousergon_lib.sft). AGPL-3.0 (the internal
@@ -103,7 +103,7 @@ dev = [
     # (golden portfolios + property tests, metron-ops#210): generates randomized-but-valid
     # transaction histories to assert ledger invariants hold universally, not just on
     # hand-picked fixtures (tests/test_golden_portfolios.py).
-    "hypothesis>=6.170.17",
+    "hypothesis>=6.170.27",
     "alembic>=1.20.1",            # Postgres schema migrations
     # tests/test_dependency_exposure.py parses .github/dependabot.yml. PyYAML is already
     # present transitively (krepis, nousergon-lib), but a test that imports it must not
