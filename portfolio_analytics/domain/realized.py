@@ -38,6 +38,18 @@ class YearlyIncome:
     dividends: float
     interest: float
     distributions: float = 0.0  # taxable withdrawals from tax-deferred accounts (ordinary income)
+    # Closed lots this year whose gain or term is unknown (cost basis or acquisition date
+    # not known — e.g. shares received in kind). They are in NEITHER realized bucket, so
+    # when this is > 0 the realized figures and everything derived from them cover only
+    # the known lots; ``unknown_proceeds`` is what those lots sold for (always known).
+    n_unknown_realized: int = 0
+    unknown_proceeds: float = 0.0
+
+    @property
+    def realized_complete(self) -> bool:
+        """False when any closed lot's gain/term is unknown, so ``net_capital_gains`` and
+        ``taxable_income`` understate by an unknown amount."""
+        return self.n_unknown_realized == 0
 
     @property
     def net_capital_gains(self) -> float:
@@ -67,14 +79,20 @@ def summarize_income_by_year(
     distributions_by_year = distributions_by_year or {}
     st: dict[int, float] = defaultdict(float)
     lt: dict[int, float] = defaultdict(float)
+    n_unknown: dict[int, int] = defaultdict(int)
+    unknown_proceeds: dict[int, float] = defaultdict(float)
     for r in realized:
         year = r.close_date.year
-        if r.long_term:
+        if not (r.basis_known and r.holding_start_known):
+            # No gain or no term to book: never put it in a bucket, count it instead.
+            n_unknown[year] += 1
+            unknown_proceeds[year] += r.proceeds
+        elif r.long_term:
             lt[year] += r.gain
         else:
             st[year] += r.gain
 
-    years = set(st) | set(lt) | set(dividends_by_year) | set(interest_by_year) | set(distributions_by_year)
+    years = set(st) | set(lt) | set(n_unknown) | set(dividends_by_year) | set(interest_by_year) | set(distributions_by_year)
     rows = [
         YearlyIncome(
             year=y,
@@ -83,6 +101,8 @@ def summarize_income_by_year(
             dividends=dividends_by_year.get(y, 0.0),
             interest=interest_by_year.get(y, 0.0),
             distributions=distributions_by_year.get(y, 0.0),
+            n_unknown_realized=n_unknown.get(y, 0),
+            unknown_proceeds=unknown_proceeds.get(y, 0.0),
         )
         for y in years
     ]

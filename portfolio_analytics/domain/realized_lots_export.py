@@ -59,10 +59,20 @@ class ExportLot:
     date_sold: date             # 8949 (c)
     proceeds: float             # 8949 (d), USD
     cost_basis: float           # 8949 (e), USD
-    long_term: bool             # holding period > 1yr (Metron's own classification)
+    long_term: bool | None      # holding period > 1yr (Metron's own classification); None = unknown
     source: str                 # producing system / connector (e.g. "ibkr_flex")
     asset_class: str | None = None            # Security master asset_class, drives crypto vs equity box
     wash_sale_disallowed: float = 0.0         # broker-reported code-W adjustment; never recomputed
+    # False when the cost basis / original acquisition date is not known (shares received in
+    # kind). The contract has no way to say "unknown" for ``cost_basis`` or ``term``, so such
+    # a lot is NOT exported (see ``is_measurable`` / ``unmeasurable``) — never exported with a
+    # fabricated basis or term.
+    basis_known: bool = True
+    holding_start_known: bool = True
+
+    @property
+    def is_measurable(self) -> bool:
+        return self.basis_known and self.holding_start_known and self.long_term is not None
 
 
 def _is_crypto(asset_class: str | None) -> bool:
@@ -101,10 +111,17 @@ def lot_to_row(lot: ExportLot) -> dict:
     }
 
 
+def unmeasurable(lots: list[ExportLot]) -> list[ExportLot]:
+    """The lots the contract cannot carry because their basis or term is unknown."""
+    return [lot for lot in lots if not lot.is_measurable]
+
+
 def build_export(lots: list[ExportLot]) -> dict:
     """The full contract payload: ``{schema_version, lots: [...]}`` — schema-valid against
-    telos ``realized_lots`` v1.0.0. Lots are emitted in the order given (caller sorts)."""
+    telos ``realized_lots`` v1.0.0. Lots are emitted in the order given (caller sorts).
+    Lots with an unknown basis or acquisition date are left out (the schema requires a
+    numeric basis and a term); callers report them via ``unmeasurable``."""
     return {
         "schema_version": SCHEMA_VERSION,
-        "lots": [lot_to_row(lot) for lot in lots],
+        "lots": [lot_to_row(lot) for lot in lots if lot.is_measurable],
     }
