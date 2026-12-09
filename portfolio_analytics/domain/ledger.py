@@ -102,25 +102,50 @@ class Transaction:
     amount: float = 0.0
     fees: float = 0.0
     currency: str = "USD"
+    # TRANSFER_IN only: the original acquisition date the source carries, None when it does
+    # not report one. The transfer date is never a stand-in for it.
+    acquired: date | None = None
 
 
 @dataclass
 class Lot:
-    """An open tax lot — remaining shares acquired on one date at one basis."""
+    """An open tax lot — remaining shares acquired on one date at one basis.
+
+    ``basis_known`` / ``holding_start_known`` are independent: a lot received in kind may
+    carry its original basis but not its original acquisition date, or the reverse. When a
+    flag is False the matching number (``cost_per_share`` 0.0, ``open_date`` the transfer
+    date) is only a placeholder — never a measurement. Use ``measured_cost_basis`` and
+    ``measured_holding_days`` wherever a figure is reported."""
 
     ticker: str
     open_date: date
     quantity: float
     cost_per_share: float
+    basis_known: bool = True
+    holding_start_known: bool = True
 
     @property
     def cost_basis(self) -> float:
         return self.quantity * self.cost_per_share
 
+    @property
+    def measured_cost_basis(self) -> float | None:
+        """Total cost basis, or None when the basis is unknown."""
+        return self.cost_basis if self.basis_known else None
+
+    def measured_holding_days(self, asof: date) -> int | None:
+        """Days held at ``asof``, or None when the acquisition date is unknown."""
+        return (asof - self.open_date).days if self.holding_start_known else None
+
 
 @dataclass(frozen=True)
 class RealizedGain:
-    """A closed lot (or partial), with proceeds, cost basis, and holding period."""
+    """A closed lot (or partial), with proceeds, cost basis, and holding period.
+
+    Carries the lot's two known-state flags. ``gain``/``holding_days``/``long_term`` are
+    the raw arithmetic over the recorded numbers (legacy callers that need a float);
+    ``measured_gain`` / ``measured_holding_days`` / ``term`` are None when the figure is
+    not known, and are what every report reads."""
 
     ticker: str
     open_date: date
@@ -128,6 +153,8 @@ class RealizedGain:
     quantity: float
     proceeds: float
     cost_basis: float
+    basis_known: bool = True
+    holding_start_known: bool = True
 
     @property
     def gain(self) -> float:
@@ -140,6 +167,23 @@ class RealizedGain:
     @property
     def long_term(self) -> bool:
         return self.holding_days > _LONG_TERM_DAYS
+
+    @property
+    def measured_gain(self) -> float | None:
+        """Realized gain, or None when the cost basis is unknown."""
+        return self.gain if self.basis_known else None
+
+    @property
+    def measured_holding_days(self) -> int | None:
+        """Holding period in days, or None when the acquisition date is unknown."""
+        return self.holding_days if self.holding_start_known else None
+
+    @property
+    def term(self) -> str | None:
+        """``"short"`` / ``"long"``, or None when the acquisition date is unknown."""
+        if not self.holding_start_known:
+            return None
+        return "long" if self.long_term else "short"
 
 
 @dataclass
@@ -165,11 +209,13 @@ class Ledger:
     def unrealized(self, prices: dict[str, float]) -> dict[str, float]:
         """Per-ticker unrealized gain at ``prices`` (market value − cost basis).
 
-        Tickers absent from ``prices`` are skipped (can't value them).
+        Tickers absent from ``prices`` are skipped (can't value them), and so are tickers
+        holding a lot of unknown basis — the gain on those shares is unknown, so the
+        ticker's total is too.
         """
         out: dict[str, float] = {}
         for ticker, lots in self.open_lots.items():
-            if ticker not in prices:
+            if ticker not in prices or any(not lot.basis_known for lot in lots):
                 continue
             shares = sum(lot.quantity for lot in lots)
             basis = sum(lot.cost_basis for lot in lots)
@@ -177,10 +223,16 @@ class Ledger:
         return out
 
     def realized_totals(self) -> tuple[float, float]:
-        """Return ``(short_term_gain, long_term_gain)`` summed over realized lots."""
-        st = sum(r.gain for r in self.realized if not r.long_term)
-        lt = sum(r.gain for r in self.realized if r.long_term)
+        """Return ``(short_term_gain, long_term_gain)`` summed over realized lots whose
+        gain AND term are both known. Lots with an unknown basis or acquisition date are
+        left out (see ``unknown_realized``) rather than guessed into a bucket."""
+        st = sum(r.gain for r in self.realized if r.basis_known and r.term == "short")
+        lt = sum(r.gain for r in self.realized if r.basis_known and r.term == "long")
         return st, lt
+
+    def unknown_realized(self) -> list[RealizedGain]:
+        """Realized lots whose gain or term is unknown (basis or acquisition date)."""
+        return [r for r in self.realized if not (r.basis_known and r.holding_start_known)]
 
 
 def build_ledger(transactions: list[Transaction]) -> Ledger:
@@ -261,20 +313,25 @@ def _transfer_in(ledger: Ledger, txn: Transaction) -> None:
     """Open a lot for shares received in kind. No cash moves and nothing is purchased.
 
     The lot carries the custodian's cost basis per share (``price``) when the source
-    reports it, so tax lots survive the move. Without it the basis falls back to the
-    transfer-date market value (``amount / quantity``), which is what the shares were
-    worth on arrival. The lot's open date is the transfer date: a source that knows the
-    original acquisition date carries it on its broker lots, not on this row."""
+    reports it, so tax lots survive the move. Without a positive carried basis the lot's
+    ``basis_known`` is False and its cost is a 0.0 placeholder: the transfer-date market
+    value (``amount``) is the external capital that arrived, NOT the tax basis, and is
+    never substituted for it. Likewise the original acquisition date is ``txn.acquired``
+    when the source supplies it; otherwise ``holding_start_known`` is False and the
+    transfer date only places the lot in FIFO order. The two flags are independent."""
     if txn.quantity <= 0:
         return
-    if txn.price > 0:
-        cost_per_share = txn.price
-    elif txn.amount > 0:
-        cost_per_share = txn.amount / txn.quantity
-    else:
-        cost_per_share = 0.0
+    basis_known = txn.price > 0
+    holding_start_known = txn.acquired is not None
     ledger.open_lots.setdefault(txn.ticker, []).append(
-        Lot(ticker=txn.ticker, open_date=txn.when, quantity=txn.quantity, cost_per_share=cost_per_share)
+        Lot(
+            ticker=txn.ticker,
+            open_date=txn.acquired if txn.acquired is not None else txn.when,
+            quantity=txn.quantity,
+            cost_per_share=txn.price if basis_known else 0.0,
+            basis_known=basis_known,
+            holding_start_known=holding_start_known,
+        )
     )
 
 
@@ -319,6 +376,8 @@ def relieve_lots(
                 quantity=closed,
                 proceeds=closed * proceeds_per_share,
                 cost_basis=closed * lot.cost_per_share,
+                basis_known=lot.basis_known,
+                holding_start_known=lot.holding_start_known,
             )
         )
         lot.quantity -= closed
@@ -336,6 +395,44 @@ def _split(ledger: Ledger, txn: Transaction) -> None:
     for lot in ledger.open_lots.get(txn.ticker, []):
         lot.quantity *= txn.quantity
         lot.cost_per_share /= txn.quantity
+
+
+def supply_lot_details(
+    lot: Lot, *, cost_basis: float | None = None, acquired: date | None = None
+) -> None:
+    """Make a lot's missing basis and/or acquisition date known from a broker lot or a
+    manual correction. ``cost_basis`` is the lot's TOTAL original basis and must be
+    positive; ``acquired`` is the original acquisition date. Values already known are
+    never overwritten, and an unknown value is only filled from what the caller passes —
+    the transfer date or market value is never used. Mutates ``lot``."""
+    if cost_basis is not None and cost_basis > 0 and not lot.basis_known and lot.quantity > 0:
+        lot.cost_per_share = cost_basis / lot.quantity
+        lot.basis_known = True
+    if acquired is not None and not lot.holding_start_known:
+        lot.open_date = acquired
+        lot.holding_start_known = True
+
+
+def apply_broker_lots(lots: list[Lot], broker_lots: list[tuple[float, date, float]]) -> None:
+    """Fill unknown lot details from broker-reported open lots ``(quantity, open_date,
+    total_cost_basis)`` for the same holding. A broker lot matches an unknown lot only by
+    equal quantity, each broker lot at most once. A broker open date equal to the lot's
+    placeholder (transfer) date is not taken as the original acquisition date — it is
+    indistinguishable from the broker restating the transfer. Mutates ``lots``."""
+    unused = list(broker_lots)
+    for lot in lots:
+        if lot.basis_known and lot.holding_start_known:
+            continue
+        for i, (qty, opened, basis) in enumerate(unused):
+            if abs(qty - lot.quantity) > 1e-6:
+                continue
+            supply_lot_details(
+                lot,
+                cost_basis=basis,
+                acquired=opened if opened != lot.open_date else None,
+            )
+            del unused[i]
+            break
 
 
 def external_cash_flows(transactions: list[Transaction]) -> list[CashFlow]:

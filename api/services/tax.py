@@ -24,6 +24,7 @@ from api.services import account_meta, analytics, fx
 from api.services import prices as price_service
 from portfolio_analytics.domain.tax import (
     LONG_TERM,
+    UNKNOWN,
     HypotheticalSale,
     LotMethod,
     LotPick,
@@ -42,13 +43,18 @@ class TaxLot:
     open_date: date
     quantity: float
     currency: str
-    cost_basis: float            # native total cost basis (lot identity is native)
-    term: str
-    # Base-currency valuation (None when unpriced, or when the FX rate isn't cached).
+    cost_basis: float | None     # native total cost basis (lot identity is native); None = unknown
+    term: str                    # "Unknown" when the acquisition date is unknown
+    # Base-currency valuation (None when unpriced, or when the FX rate isn't cached, or the
+    # basis is unknown — no gain or harvestable loss is ever fabricated from a missing basis).
     cost_basis_base: float | None
     market_value: float | None
     unrealized_gain: float | None
     harvestable_loss: float | None
+    # Independent known-state flags. ``open_date`` is the transfer date when
+    # ``holding_start_known`` is False — a placeholder for ordering, not an acquisition date.
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 @dataclass
@@ -77,6 +83,15 @@ class TaxSummary:
     n_incomplete: int = 0
     incomplete_tickers: list[str] = field(default_factory=list)
     lots: list[TaxLot] = field(default_factory=list)
+    # Lots (shares received in kind) whose basis / acquisition date is unknown. The priced
+    # aggregates that depend on them are None rather than a partial sum: ``unrealized_st`` /
+    # ``unrealized_lt`` when any priced lot has an unknown basis OR date (its bucket can't be
+    # placed); ``unrealized_total`` / ``harvestable_loss`` when any priced lot has an unknown
+    # basis. ``unrealized_known_total`` is the sum over the lots that ARE measurable, so the
+    # unaffected lots stay usable.
+    n_unknown_basis: int = 0
+    n_unknown_holding: int = 0
+    unrealized_known_total: float | None = None
 
 
 def _tax_scope(
@@ -143,7 +158,12 @@ def tax_lots(
     lots: list[TaxLot] = []
     st = lt = 0.0
     harvest_total = 0.0
+    known_total = 0.0
     any_priced = False
+    any_known_priced = False
+    bucket_unknown = False  # a priced lot's ST/LT bucket can't be placed (basis or date unknown)
+    total_unknown = False   # a priced lot's gain can't be measured (basis unknown)
+    n_unknown_basis = n_unknown_holding = 0
     for ticker, open_lots in ledger.open_lots.items():
         point = prices.get(ticker)
         currency = ccy_by_ticker.get(ticker, "USD")
@@ -151,20 +171,30 @@ def tax_lots(
         for lot in open_lots:
             if lot.quantity <= 0:
                 continue
-            cost = lot.cost_per_share * lot.quantity  # native
-            cost_base = cost * rate if rate is not None else None
-            term = classify_term((today - lot.open_date).days)
+            n_unknown_basis += not lot.basis_known
+            n_unknown_holding += not lot.holding_start_known
+            cost = lot.measured_cost_basis  # native; None when the basis is unknown
+            cost_base = cost * rate if cost is not None and rate is not None else None
+            # An unknown acquisition date classifies as Unknown — never short-term by default.
+            term = classify_term(lot.measured_holding_days(today))
             market_value = unrealized = harvestable = None
             if point is not None and rate is not None:
                 market_value = point.close * lot.quantity * rate  # base
-                unrealized = market_value - (cost_base or 0.0)
-                harvestable = compute_harvestable(unrealized)
                 any_priced = True
-                if term == LONG_TERM:
-                    lt += unrealized
-                else:  # short-term + Unknown → short-term bucket
-                    st += unrealized
-                harvest_total += harvestable
+                if cost_base is None:
+                    bucket_unknown = total_unknown = True  # no basis → no gain, no harvestable loss
+                else:
+                    unrealized = market_value - cost_base
+                    harvestable = compute_harvestable(unrealized)
+                    known_total += unrealized
+                    any_known_priced = True
+                    harvest_total += harvestable  # harvesting doesn't depend on the term
+                    if term == UNKNOWN:
+                        bucket_unknown = True
+                    elif term == LONG_TERM:
+                        lt += unrealized
+                    else:
+                        st += unrealized
             lots.append(
                 TaxLot(
                     ticker=ticker,
@@ -177,6 +207,8 @@ def tax_lots(
                     market_value=market_value,
                     unrealized_gain=unrealized,
                     harvestable_loss=harvestable,
+                    basis_known=lot.basis_known,
+                    holding_start_known=lot.holding_start_known,
                 )
             )
     lots.sort(key=lambda x: (x.ticker, x.open_date))
@@ -197,15 +229,18 @@ def tax_lots(
         base_currency=base,
         n_lots=len(lots),
         n_priced=sum(1 for x in lots if x.market_value is not None),
-        unrealized_st=st if any_priced else None,
-        unrealized_lt=lt if any_priced else None,
-        unrealized_total=(st + lt) if any_priced else None,
+        unrealized_st=st if any_priced and not bucket_unknown else None,
+        unrealized_lt=lt if any_priced and not bucket_unknown else None,
+        unrealized_total=known_total if any_priced and not total_unknown else None,
         unrealized_position_total=position_total,
-        harvestable_loss=harvest_total if any_priced else None,
+        harvestable_loss=harvest_total if any_priced and not total_unknown else None,
         n_accounts_excluded=n_excluded,
         n_incomplete=len(incomplete),
         incomplete_tickers=incomplete_tickers,
         lots=lots,
+        n_unknown_basis=n_unknown_basis,
+        n_unknown_holding=n_unknown_holding,
+        unrealized_known_total=known_total if any_known_priced else None,
     )
 
 
@@ -232,10 +267,12 @@ class IfSoldLot:
     lot_index: int
     open_date: date
     quantity: float
-    cost_per_share: float
-    cost_basis: float
-    holding_days: int
-    term: str
+    cost_per_share: float | None   # None when the basis is unknown
+    cost_basis: float | None       # None when the basis is unknown
+    holding_days: int | None       # None when the acquisition date is unknown
+    term: str                      # "Unknown" when the acquisition date is unknown
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 @dataclass
@@ -343,16 +380,18 @@ def if_sold_preview(
 
     open_rows = []
     for i, lot in enumerate(lots):
-        days = (today - lot.open_date).days
+        days = lot.measured_holding_days(today)
         open_rows.append(
             IfSoldLot(
                 lot_index=i,
                 open_date=lot.open_date,
                 quantity=lot.quantity,
-                cost_per_share=lot.cost_per_share,
-                cost_basis=lot.cost_basis,
+                cost_per_share=lot.cost_per_share if lot.basis_known else None,
+                cost_basis=lot.measured_cost_basis,
                 holding_days=days,
                 term=classify_term(days),
+                basis_known=lot.basis_known,
+                holding_start_known=lot.holding_start_known,
             )
         )
     return IfSoldPreview(

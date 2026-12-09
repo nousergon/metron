@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
@@ -377,13 +377,15 @@ class RealizedOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     ticker: str
-    open_date: date
+    open_date: date | None   # null when the original acquisition date is unknown
     close_date: date
     quantity: float
     proceeds: float          # native
-    cost_basis: float        # native
-    gain: float              # native
-    long_term: bool
+    cost_basis: float | None  # native; null when the basis is unknown
+    gain: float | None       # native; null when the basis is unknown
+    long_term: bool | None   # null when the acquisition date is unknown
+    basis_known: bool = True
+    holding_start_known: bool = True
     currency: str = "USD"
     fx_rate: float | None = None       # close-date base-per-unit (1.0 for USD)
     gain_base: float | None = None     # gain in the base currency at the close-date rate
@@ -420,6 +422,11 @@ class IncomeOut(BaseModel):
     distributions: float = 0.0
     net_capital_gains: float
     taxable_income: float
+    # Closed lots this year with an unknown gain or term: not in any figure above, so when
+    # > 0 the realized, net-capital-gains and taxable-income figures are incomplete.
+    n_unknown_realized: int = 0
+    unknown_proceeds: float = 0.0
+    realized_complete: bool = True
 
 
 class AccountOut(BaseModel):
@@ -496,6 +503,10 @@ class SummaryOut(BaseModel):
     n_unconverted: int = 0
     # Portfolio-level cash total (base currency) — see analytics.PortfolioSummary.cash.
     cash: float | None = None
+    # Closed lots with an unknown gain or term (basis / acquisition date unknown): left out
+    # of the realized figures, so when > 0 they and ``taxable_income`` are incomplete.
+    n_unknown_realized: int = 0
+    realized_complete: bool = True
 
 
 class IntradayStatusOut(BaseModel):
@@ -732,12 +743,14 @@ class TaxLotOut(BaseModel):
     open_date: date
     quantity: float
     currency: str = "USD"
-    cost_basis: float                    # native total cost basis
-    term: str
+    cost_basis: float | None             # native total cost basis; null when unknown
+    term: str                            # "Unknown" when the acquisition date is unknown
     cost_basis_base: float | None = None  # base-currency cost basis
     market_value: float | None           # base-currency market value
     unrealized_gain: float | None
     harvestable_loss: float | None
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 class TaxOut(BaseModel):
@@ -756,6 +769,11 @@ class TaxOut(BaseModel):
     n_incomplete: int = 0
     incomplete_tickers: list[str] = []
     lots: list[TaxLotOut]
+    # Lots with an unknown basis / acquisition date. The aggregates that depend on them are
+    # null (see ``tax.TaxSummary``); ``unrealized_known_total`` sums only measurable lots.
+    n_unknown_basis: int = 0
+    n_unknown_holding: int = 0
+    unrealized_known_total: float | None = None
 
 
 class RiskOut(BaseModel):
@@ -2388,6 +2406,7 @@ def get_realized(
 @router.get("/{portfolio_id}/realized-lots-export")
 def get_realized_lots_export(
     year: int,
+    response: Response,
     portfolio: models.Portfolio = Depends(_owned_portfolio),
     session: Session = Depends(get_session),
 ) -> dict:
@@ -2397,8 +2416,16 @@ def get_realized_lots_export(
     telos ``engine.reconcile_lots`` (telos#6) consumes. Always taxable-only (a gain in a
     tax-advantaged account is never a taxable disposal), so no ``taxable_only`` toggle. See
     ``analytics.realized_lots_export`` — a pure projection of the existing Realized-YTD lots,
-    not a re-computation."""
-    return analytics.realized_lots_export(session, portfolio.tenant_id, portfolio.id, year)
+    not a re-computation.
+
+    The contract cannot express an unknown cost basis or term, so a closed lot whose basis or
+    original acquisition date is unknown (shares received in kind) is NOT in ``lots``; the
+    count is in the ``X-Unmeasurable-Lots`` header (0 when every lot is exported)."""
+    payload, unmeasurable = analytics.realized_lots_export_with_unknown(
+        session, portfolio.tenant_id, portfolio.id, year
+    )
+    response.headers["X-Unmeasurable-Lots"] = str(len(unmeasurable))
+    return payload
 
 
 @router.get("/{portfolio_id}/income", response_model=list[IncomeOut])
@@ -2732,10 +2759,12 @@ class IfSoldOpenLotOut(BaseModel):
     lot_index: int
     open_date: date
     quantity: float
-    cost_per_share: float
-    cost_basis: float
-    holding_days: int
-    term: str
+    cost_per_share: float | None   # null when the basis is unknown
+    cost_basis: float | None       # null when the basis is unknown
+    holding_days: int | None       # null when the acquisition date is unknown
+    term: str                      # "Unknown" when the acquisition date is unknown
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 class IfSoldSoldLotOut(BaseModel):
@@ -2744,42 +2773,49 @@ class IfSoldSoldLotOut(BaseModel):
     lot_index: int
     open_date: date
     quantity: float
-    cost_per_share: float
+    cost_per_share: float | None
     proceeds: float
-    cost_basis: float
-    gain: float
-    holding_days: int
+    cost_basis: float | None
+    gain: float | None
+    holding_days: int | None
     term: str
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 class IfSoldSaleOut(BaseModel):
+    """Every figure that depends on an unknown lot basis or acquisition date is null (see
+    ``tax.HypotheticalSale``); ``basis_known`` / ``holding_start_known`` say which kind."""
+
     model_config = ConfigDict(from_attributes=True)
 
     method: str
     quantity: float
     price: float
     proceeds: float
-    cost_basis: float
-    gain_st: float
-    gain_lt: float
-    gain_total: float
-    taxable_st: float
-    taxable_lt: float
-    est_tax_st: float
-    est_tax_lt: float
-    est_tax_state: float
-    est_tax_total: float
+    cost_basis: float | None
+    gain_st: float | None
+    gain_lt: float | None
+    gain_total: float | None
+    taxable_st: float | None
+    taxable_lt: float | None
+    est_tax_st: float | None
+    est_tax_lt: float | None
+    est_tax_state: float | None
+    est_tax_total: float | None
     lots: list[IfSoldSoldLotOut]
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 class IfSoldDeltaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    cost_basis: float
-    gain_st: float
-    gain_lt: float
-    gain_total: float
-    est_tax_total: float
+    cost_basis: float | None
+    gain_st: float | None
+    gain_lt: float | None
+    gain_total: float | None
+    est_tax_total: float | None
 
 
 class IfSoldRatesOut(BaseModel):
