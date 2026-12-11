@@ -120,6 +120,89 @@ def test_untouched_account_keeps_its_rows(seeded):
 
     assert len(_rows(session, models.Position, "U2")) == 1
     assert len(_rows(session, models.OpenLot, "U2")) == 1
+    assert _rows(session, models.RealizedLot, "U2") == []
+
+
+def test_empty_snapshot_preserves_each_lot_once(seeded):
+    session, persist = seeded
+    account = _account_row(session, "U1")
+    session.add(models.OpenLot(
+        tenant_id=account.tenant_id, account_id=account.id, ticker="BBB",
+        quantity=3, cost_basis=123, currency="CAD", open_date=date(2025, 2, 3), source="ibkr_flex",
+    ))
+    session.commit()
+    before = {
+        (r.account_id, r.ticker, r.quantity, r.cost_basis, r.currency, r.open_date)
+        for r in _rows(session, models.OpenLot, "U1")
+    }
+    snapshot = ConnectorSnapshot(
+        source="ibkr_flex", accounts=[_account("U1")], holdings_complete_for=frozenset({"U1"})
+    )
+    assert persist(snapshot).realized_lots_inserted == 2
+    assert persist(snapshot).realized_lots_inserted == 0
+    closed = _rows(session, models.RealizedLot, "U1")
+    assert len(closed) == 2
+    assert {
+        (r.account_id, r.ticker, r.quantity, r.cost_basis, r.currency, r.open_date) for r in closed
+    } == before
+    assert all(r.proceeds is None and r.source == "synthesized" for r in closed)
+    assert all(r.close_date == REPORT_DAY.date() for r in closed)
+
+
+def test_broker_closed_lots_prevent_synthesis_only_for_their_account(seeded):
+    from portfolio_analytics.domain.ledger import RealizedGain
+
+    session, persist = seeded
+    result = persist(ConnectorSnapshot(
+        source="ibkr_flex", accounts=[_account("U1"), _account("U2")],
+        holdings_complete_for=frozenset({"U1", "U2"}),
+        realized_lots=[("U1", RealizedGain(
+            ticker="AAA", quantity=10, cost_basis=10, proceeds=20,
+            open_date=date(2026, 1, 2), close_date=REPORT_DAY.date(),
+        ))],
+    ))
+    assert result.realized_lots_inserted == 2
+    assert [r.source for r in _rows(session, models.RealizedLot, "U1")] == ["ibkr_flex"]
+    assert [r.source for r in _rows(session, models.RealizedLot, "U2")] == ["synthesized"]
+
+
+@pytest.mark.parametrize("mode", ["undeclared", "incremental", "error", "held"])
+def test_nonempty_or_incomplete_snapshots_do_not_synthesize(seeded, mode):
+    session, persist = seeded
+    snapshot = ConnectorSnapshot(
+        source="ibkr_flex", accounts=[_account("U1")], securities=[SEC],
+        holdings_complete_for=frozenset({"U1"}),
+    )
+    if mode == "undeclared":
+        snapshot.holdings_complete_for = None
+    elif mode == "incremental":
+        snapshot.sync_mode = SYNC_INCREMENTAL
+    elif mode == "error":
+        snapshot.error = "fetch failed"
+    else:
+        snapshot.holdings = [_holding("U1")]
+    persist(snapshot)
+    assert _rows(session, models.RealizedLot, "U1") == []
+    assert len(_rows(session, models.OpenLot, "U1")) == 1
+
+
+def test_synthesis_and_replacement_roll_back_together(seeded, monkeypatch):
+    session, persist = seeded
+
+    def boom(*args, **kwargs):
+        assert len(_rows(session, models.RealizedLot, "U1")) == 1
+        assert _rows(session, models.OpenLot, "U1") == []
+        raise RuntimeError("later write failed")
+
+    monkeypatch.setattr(persistence, "_insert_realized_lots", boom)
+    with pytest.raises(RuntimeError, match="later write failed"):
+        persist(ConnectorSnapshot(
+            source="ibkr_flex", accounts=[_account("U1")], holdings_complete_for=frozenset({"U1"})
+        ))
+    session.rollback()
+    assert _rows(session, models.RealizedLot, "U1") == []
+    assert len(_rows(session, models.OpenLot, "U1")) == 1
+    assert len(_rows(session, models.Position, "U1")) == 1
 
 
 def test_populated_to_empty_authoritative_lots_clears_lots_only(seeded):

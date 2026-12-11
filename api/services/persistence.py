@@ -460,8 +460,35 @@ def _replace_open_lots(
     broker that doesn't emit lot detail leaves a still-held account's lots untouched
     (metron-ops#382)."""
     scope = _open_lots_scope(snapshot, accounts)
+    # Only an authoritative empty holdings statement establishes a close. Broker
+    # realized lots take precedence for the entire account, as in analytics.
+    emptied = set(_declared(snapshot, snapshot.holdings_complete_for))
+    emptied -= {h.account_number for h in snapshot.holdings}
+    emptied -= {number for number, _lot in snapshot.realized_lots}
     for number in sorted(scope):
         account = accounts[number]
+        if number in emptied:
+            for old in session.scalars(
+                select(models.OpenLot).where(models.OpenLot.account_id == account.id)
+            ).all():
+                session.add(
+                    models.RealizedLot(
+                        tenant_id=tenant_id,
+                        account_id=account.id,
+                        ticker=old.ticker,
+                        quantity=old.quantity,
+                        cost_basis=old.cost_basis,
+                        currency=old.currency,
+                        open_date=old.open_date,
+                        close_date=_stamp_date(snapshot, number),
+                        proceeds=None,
+                        source="synthesized",
+                        lot_key=f"synthesized:{account.id}:{old.id}",
+                    )
+                )
+                result.realized_lots_inserted += 1
+        # Synthesis and deletion share persist_snapshot's single transaction.
+        # Once deleted, a repeated empty statement has no lots to synthesize.
         session.execute(delete(models.OpenLot).where(models.OpenLot.account_id == account.id))
         account.open_lots_synced_on = _stamp_date(snapshot, number)
     result.open_lots_accounts_replaced = len(scope)
