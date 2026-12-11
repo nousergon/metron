@@ -677,7 +677,9 @@ class RealizedLot(Base):
     window reaches. We persist these lots verbatim and surface them in the realized /
     Tax views ALONGSIDE the FIFO-from-transactions reconstruction used for activity-feed
     brokers — never both for the same account (an account with stored lots is excluded
-    from the transaction replay). Idempotent on ``lot_key`` (metron-ops#81). Tenant-scoped."""
+    from the transaction replay). Synthesized closes instead have NULL proceeds and
+    preserve historical holdings only; they do not participate in gain reporting or
+    suppress transaction replay. Idempotent on ``lot_key`` (metron-ops#81). Tenant-scoped."""
 
     __tablename__ = "realized_lots"
     __table_args__ = (UniqueConstraint("tenant_id", "lot_key", name="uq_realized_lot"),)
@@ -689,7 +691,8 @@ class RealizedLot(Base):
     open_date: Mapped[date]
     close_date: Mapped[date] = mapped_column(index=True)
     quantity: Mapped[float] = mapped_column(Numeric(28, 10))
-    proceeds: Mapped[float] = mapped_column(Numeric(28, 10))  # native currency
+    # Synthesized closes preserve holding history but have no known sale proceeds.
+    proceeds: Mapped[float | None] = mapped_column(Numeric(28, 10), nullable=True)
     cost_basis: Mapped[float] = mapped_column(Numeric(28, 10))  # native currency
     currency: Mapped[str] = mapped_column(default="USD")
     source: Mapped[str] = mapped_column(default="")  # connector source (e.g. ibkr_flex)

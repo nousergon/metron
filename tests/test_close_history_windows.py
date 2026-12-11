@@ -29,6 +29,43 @@ from portfolio_analytics.prices import ClosePoint
 PROFILE_LABEL = "performance.close_history_by_symbol"
 
 
+def test_synthesized_closes_preserve_historical_holding_window(db_session):
+    from datetime import datetime
+
+    from api.services import analytics
+    from api.services.persistence import persist_snapshot
+    from portfolio_analytics.ingestion.base import ConnectorSnapshot
+    from portfolio_analytics.ingestion.schema import CanonicalAccount, CanonicalOpenLot
+
+    tenant = models.Tenant(id=uuid.uuid4(), name="sold out")
+    portfolio = models.Portfolio(id=uuid.uuid4(), tenant_id=tenant.id, name="History")
+    db_session.add_all([tenant, portfolio])
+    db_session.commit()
+    opened, closed = date(2024, 1, 2), date(2025, 3, 1)
+    account = CanonicalAccount(number="U1", as_of=datetime(2025, 3, 1))
+    persist_snapshot(db_session, tenant_id=tenant.id, portfolio_id=portfolio.id, snapshot=ConnectorSnapshot(
+        source="ibkr_flex", accounts=[account], open_lots=[CanonicalOpenLot(
+            account_number="U1", security_id="EQ:AAA:USD", ticker="AAA", quantity=10,
+            cost_basis=100, currency="USD", open_date=opened,
+        )],
+    ))
+    persist_snapshot(db_session, tenant_id=tenant.id, portfolio_id=portfolio.id, snapshot=ConnectorSnapshot(
+        source="ibkr_flex", accounts=[account], holdings_complete_for=frozenset({"U1"}),
+    ))
+    open_lots, closed_lots = performance._load_lot_timeline(db_session, tenant.id, portfolio.id)
+    assert open_lots == []
+    assert closed_lots == [("AAA", 10, 100, opened, closed)]
+    for when in [opened, closed - timedelta(days=1)]:
+        positions, costs = performance._lot_positions_asof(open_lots, closed_lots, when)
+        assert positions == {"AAA": 10}
+        assert costs == {"AAA": 100}
+    for when in [opened - timedelta(days=1), closed, TODAY]:
+        assert performance._lot_positions_asof(open_lots, closed_lots, when) == ({}, {})
+    windows = performance._close_read_windows(open_lots, closed_lots, [], opened, TODAY)
+    assert windows["AAA"] == (opened, closed)
+    assert analytics.holdings(db_session, tenant.id, portfolio.id) == []
+
+
 def _restore_first_today_read(monkeypatch) -> None:
     """Put back the read this change replaced: every window's symbol over
     ``[floor, today]``. ``today`` is the largest ``hi``, since SPY's window always ends
