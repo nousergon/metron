@@ -52,6 +52,16 @@ def send_alert(
     scheduled job re-detects on every run, so a persistent fault pages once rather than
     once per timer fire.
 
+    **A named key without a window omits the window.** ``dedup_window_min=None`` means
+    "no override, take the fleet default", so it is never forwarded to
+    ``krepis.alerts.publish``: that function type-checks the parameter even when it is
+    unset, and answers an explicit ``None`` with ``HTTPError status=400``. Forwarding it
+    made every keyed-but-windowless alert undeliverable (metron-ops alert intake,
+    condition ``c722ee2319481bb4``), so the key is sent alone and the fleet default
+    applies. No window is fabricated here — a dedup window is alert policy, not
+    transport. See
+    ``tests/test_alerting.py::test_a_named_key_without_a_window_leaves_the_window_unset``.
+
     ``dry_run`` passes straight through to ``krepis.alerts.publish``, which
     short-circuits before dedup and channel fan-out and returns ``ok=True`` per channel
     without sending anything (metron-ops-I340). This is the only supported way to
@@ -65,6 +75,8 @@ def send_alert(
             "severity": severity, "source": _SOURCE, "dedup_key": dedup_key,
             "dry_run": dry_run,
         }
+        # Only ever forward a REAL window. An explicit ``None`` is rejected by the fleet
+        # bus, which turns a named-key alert into no alert at all (see the docstring).
         if dedup_window_min is not None:
             kwargs["dedup_window_min"] = dedup_window_min
         result = alerts.publish(text, **kwargs)
