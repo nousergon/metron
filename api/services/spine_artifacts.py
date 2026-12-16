@@ -57,11 +57,39 @@ def _default_bucket() -> str:
     return os.environ.get("MARKET_DATA_BUCKET", "alpha-engine-research")
 
 
-def _fetch(bucket: str, key: str) -> tuple[JsonObject, InputSource] | None:
-    import boto3
+def _s3_object(bucket: str, key: str) -> JsonObject:
+    """The raw ``get_object`` response — the only place boto3 is touched.
 
+    Kept as a function of its own so the untyped boto3 surface is confined to one body.
+    It is called from inside the caller's guard: the client constructor is part of the
+    read (see :func:`_fetch`).
+    """
+    import boto3  # pyright: ignore[reportMissingTypeStubs]  # boto3 ships no type stubs
+
+    client = boto3.client("s3")  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]  # boto3 carries no types here
+    return cast("JsonObject", client.get_object(Bucket=bucket, Key=key))  # pyright: ignore[reportUnknownMemberType]  # boto3 carries no types here
+
+
+def _fetch(bucket: str, key: str) -> tuple[JsonObject, InputSource] | None:
+    """One S3 read of ``bucket/key`` — the only place an S3 failure may arrive.
+
+    Every ``load_*`` reader funnels through :func:`read_json` into here, so an exception
+    escaping this function is not a degraded section of a page: it is a request that
+    500s. Client construction was the leak. It used to sit outside this ``try``, and
+    ``boto3.client`` raises from the constructor when no credentials resolve, so a
+    credential problem on the box took the whole page down instead of degrading it. The
+    body read had the mirror-image hole: ``json.loads`` was the only thing expected to
+    be fragile, so an empty body — or an S3 error document written at the artifact key —
+    raised ``AttributeError`` / ``JSONDecodeError`` straight out of a read nothing was
+    guarding.
+
+    The module docstring already states the contract: "a failed read returns ``None``
+    exactly as before and the next call retries". So the entire read, client
+    construction and body included, is inside the guard. Nothing is swallowed silently —
+    the failure is logged and the consumer's existing "unavailable" path runs.
+    """
     try:
-        obj = cast("JsonObject", boto3.client("s3").get_object(Bucket=bucket, Key=key))  # pyright: ignore[reportUnknownMemberType]  # boto3 ships no types here
+        obj = _s3_object(bucket, key)
         art: object = json.loads(obj["Body"].read())
     except Exception as e:  # fail-soft: every consumer degrades to "unavailable", never breaks a page
         logger.warning("data-spine read failed %s: %s", key, e)
