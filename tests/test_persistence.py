@@ -37,6 +37,53 @@ def test_persist_inserts_rows(db_session):
     assert db_session.scalar(select(func.count()).select_from(models.Transaction)) == 3
 
 
+def test_unknown_proceeds_do_not_suppress_transaction_gains(db_session):
+    from datetime import date
+
+    from api.services import analytics
+
+    tenant_id, portfolio_id = _make_portfolio(db_session)
+    persist_snapshot(
+        db_session, tenant_id=tenant_id, portfolio_id=portfolio_id,
+        snapshot=parse_transactions_csv(CSV).snapshot,
+    )
+    account = db_session.scalars(select(models.Account)).one()
+    account.tax_treatment = "taxable"
+    db_session.commit()
+    expected = analytics.realized(db_session, tenant_id, portfolio_id)
+    expected_income = analytics.income(db_session, tenant_id, portfolio_id)
+    expected_export = analytics.realized_lots_export(db_session, tenant_id, portfolio_id, 2024)
+    assert expected and expected[0].gain > 0
+    db_session.add(models.RealizedLot(
+        tenant_id=tenant_id, account_id=account.id, ticker="AAPL", quantity=5,
+        cost_basis=750, proceeds=None, currency="USD", source="synthesized",
+        open_date=date(2024, 1, 15), close_date=date(2024, 6, 1), lot_key="synthesized:test",
+    ))
+    db_session.commit()
+    assert analytics.realized(db_session, tenant_id, portfolio_id) == expected
+    assert analytics.income(db_session, tenant_id, portfolio_id) == expected_income
+    assert analytics.realized_lots_export(db_session, tenant_id, portfolio_id, 2024) == expected_export
+
+
+def test_unknown_proceeds_without_transactions_produce_no_gain(db_session):
+    from datetime import date
+
+    from api.services import analytics
+
+    tenant_id, portfolio_id = _make_portfolio(db_session)
+    account = models.Account(tenant_id=tenant_id, portfolio_id=portfolio_id, broker="ibkr_flex", external_id="U1")
+    db_session.add(account)
+    db_session.flush()
+    db_session.add(models.RealizedLot(
+        tenant_id=tenant_id, account_id=account.id, ticker="AAA", quantity=10,
+        cost_basis=100, proceeds=None, source="synthesized", lot_key="synthesized:test",
+        open_date=date(2024, 1, 1), close_date=date(2026, 1, 1),
+    ))
+    db_session.commit()
+    assert analytics.realized(db_session, tenant_id, portfolio_id) == []
+    assert all(y.realized_st == y.realized_lt == 0 for y in analytics.income(db_session, tenant_id, portfolio_id))
+
+
 def test_persists_and_surfaces_broker_realized_lots(db_session):
     """IBKR-style closed lots (authoritative fifoPnlRealized, no replayable trades) are
     persisted idempotently and surface in realized() + income() — metron-ops#81."""

@@ -1309,7 +1309,8 @@ def _stored_realized_lots(
     """Broker-reported authoritative closed lots (e.g. IBKR ``fifoPnlRealized``) for the
     given accounts → ``(account_id, currency, RealizedGain)``. These exist for brokers
     with no replayable trade feed; their gains are correct regardless of import window
-    (the broker FIFO-matched against full history) — metron-ops#81."""
+    (the broker FIFO-matched against full history) — metron-ops#81. Closes with unknown
+    proceeds are history-only and cannot establish authoritative realized gains."""
     if not account_ids:
         return []
     rows = session.scalars(
@@ -1332,6 +1333,9 @@ def _stored_realized_lots(
             ),
         )
         for row in rows
+        # Unknown proceeds preserve history only: they must neither fabricate a
+        # loss nor mark the account authoritative and suppress its ledger replay.
+        if row.proceeds is not None
     ]
 
 
