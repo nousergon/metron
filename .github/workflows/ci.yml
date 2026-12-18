@@ -23,7 +23,10 @@ jobs:
     # compute + a fork-PR self-hosted-runner security exposure and saves nothing —
     # cost-I2864.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A runaway backstop, not a pace target. Measured: 12 min on 2026-12-04; on
+    # 2026-12-18 two runs of the same suite were cancelled at 15 min at 74% (the
+    # suite itself runs in ~6 min locally, unchanged by the PR that hit it).
+    timeout-minutes: 30
     # The badge-publish step below writes `coverage.json` on the orphan
     # `badges` branch through the contents API. Nothing else in this job
     # writes, and the token is scoped no wider than that.
@@ -111,7 +114,8 @@ jobs:
   postgres:
     name: pytest on Postgres (dialect parity gate)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Same backstop and measurements as the job above: 12-14 min, cancelled at 15 on 2026-12-18.
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
