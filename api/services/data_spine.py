@@ -32,14 +32,16 @@ import time
 import uuid
 from datetime import UTC, date, datetime
 
+from krepis.trading_calendar import TradingCalendarPrecedesCoverageError, TradingCalendarRangeError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.config import settings
 from api.db import models
-from api.services import analytics
+from api.services import alerting, analytics
 from api.services.demo import DEMO_TENANT_ID
 from api.services.demo_namespace import is_demo_symbol
+from api.services.security_perf import STALE_AFTER_SESSIONS, sessions_behind
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +174,86 @@ def _securities_by_symbol(
     return prices._securities_by_symbol(session, symbols, currency_by_symbol=currency_by_symbol)
 
 
+# A held security the data spine has NEVER priced is decided unpriceable after this many
+# NYSE sessions of evidence (alpha-engine-config-I16363). One session is the spine's
+# normal lag: a symbol first published tonight is pulled at the next EOD and read back by
+# the next refresh. The rest is the stale-close threshold the Holdings badge and the
+# stale-price gate already use (``STALE_AFTER_SESSIONS`` = 2), which tolerates one
+# transient vendor miss. A listed symbol is therefore never flagged on one bad pull, and
+# one that has EVER been priced is never flagged here at all (a feed that stops is the
+# stale-price gate's case, not this one).
+UNPRICED_FLAG_AFTER_SESSIONS = STALE_AFTER_SESSIONS + 1
+
+
+def _flag_never_priced(session: Session, held: list[models.Security], *, today: date) -> list[models.Security]:
+    """Set ``yf_unlisted`` on each held security that no vendor has priced for
+    ``UNPRICED_FLAG_AFTER_SESSIONS`` sessions, so the universe stops asking for it.
+
+    Only an UNDECIDED security (``yf_unlisted`` NULL) is judged: ``mark_unlisted --undo``
+    stores False, the operator's durable "this is listed", which this never overrides.
+    The evidence clock is ``Security.unpriced_since``, stamped the first time a publish
+    finds the security held with no cached close and cleared once any close lands.
+
+    Not a silent exclusion: each flag is a committed row change, a WARNING line naming
+    the symbol and its evidence, and one alert per run naming every newly flagged symbol
+    and the command that reverses it. A symbol is alerted once, because a flagged
+    security is no longer undecided. Returns the newly flagged securities."""
+    undecided = {sec.id: sec for sec in held if sec.yf_unlisted is None}
+    if not undecided:
+        return []
+    ids = list(undecided)
+    priced = set(session.scalars(select(models.PriceBar.security_id).where(models.PriceBar.security_id.in_(ids)).distinct()))
+    broker_priced = set(
+        session.scalars(
+            select(models.Position.security_id)
+            .where(models.Position.security_id.in_(ids), models.Position.market_price > 0)
+            .distinct()
+        )
+    )
+    flagged: list[models.Security] = []
+    changed = False
+    for sec in sorted(undecided.values(), key=lambda s: (s.symbol, s.currency)):
+        if sec.id in priced:
+            if sec.unpriced_since is not None:
+                sec.unpriced_since = None
+                changed = True
+            continue
+        if sec.unpriced_since is None:
+            sec.unpriced_since = today
+            changed = True
+            logger.info("[unpriced-holding] %s: held with no cached close; evidence clock starts %s", sec.symbol, today)
+            continue
+        try:
+            behind = sessions_behind(sec.unpriced_since, today)
+        except (TradingCalendarPrecedesCoverageError, TradingCalendarRangeError):
+            continue  # the calendar cannot count these sessions: never flag on a guess
+        if behind < UNPRICED_FLAG_AFTER_SESSIONS:
+            continue
+        sec.yf_unlisted = True
+        changed = True
+        flagged.append(sec)
+        logger.warning(
+            "[unpriced-holding] flagged %s (yf_symbol=%s, currency=%s, asset_class=%s): no cached close "
+            "in %d NYSE sessions since %s; broker snapshot prices it: %s. Set yf_unlisted=True and "
+            "excluded from the holdings universe.",
+            sec.symbol, sec.yf_symbol or sec.symbol, sec.currency, sec.asset_class, behind,
+            sec.unpriced_since, "yes" if sec.id in broker_priced else "no",
+        )
+    if changed:
+        session.commit()
+    if flagged:
+        names = ", ".join(s.symbol for s in flagged)
+        alerting.send_alert(
+            f"Metron: excluded {len(flagged)} held symbol(s) from metron/holdings_universe.json — "
+            f"no vendor has priced them in {UNPRICED_FLAG_AFTER_SESSIONS}+ NYSE sessions: {names}. "
+            "Action: check each one. If it has a public listing, fix its yf_symbol in Settings and run "
+            "`python -m api.maintenance mark-unlisted <SYMBOL> --undo`; otherwise nothing more is needed.",
+            severity="warning",
+            dedup_key=f"metron-unpriced-holding-{names}",
+        )
+    return flagged
+
+
 def build_holdings_universe(session: Session, *, today: date | None = None) -> dict:
     """Assemble the held-ticker universe across EVERY portfolio in the DB.
 
@@ -180,7 +262,10 @@ def build_holdings_universe(session: Session, *, today: date | None = None) -> d
     currency, plus the distinct non-USD currencies held (so `data` knows which FX pairs
     to fetch), plus a symbols-only ``tickers`` list (the broker symbols) that
     nousergon-data's daily-news union consumes (config#1506). Deterministic + deduped —
-    a ticker held in multiple portfolios/accounts appears once."""
+    a ticker held in multiple portfolios/accounts appears once.
+
+    Writes one thing: ``_flag_never_priced``'s decision on held securities no vendor has
+    priced, committed before the payload is assembled (alpha-engine-config-I16363)."""
     today = today or date.today()
     by_yf: dict[str, str] = {}  # yf_symbol → native currency
     broker_symbols: set[str] = set()  # deduped broker symbols → the news-universe `tickers`
@@ -192,31 +277,33 @@ def build_holdings_universe(session: Session, *, today: date | None = None) -> d
     # TENANT here, not by symbol prefix after the fact, means a demo fixture that ever
     # authored a non-namespaced symbol (a fixture bug the write-side guards already
     # raise on) still can never reach this published contract.
+    held_secs: list[tuple[models.Security, str | None]] = []  # (security, held currency)
     for p in session.scalars(select(models.Portfolio).where(models.Portfolio.tenant_id != DEMO_TENANT_ID)).all():
         held = analytics.holdings(session, p.tenant_id, p.id)
         symbols = [h.ticker for h in held if h.ticker]
         secs = _securities_by_symbol(
             session, symbols, currency_by_symbol={h.ticker: h.currency for h in held if h.ticker and h.currency},
         )
-        for h in held:
-            sec = secs.get(h.ticker)
-            if sec is None:
-                continue
-            if sec.yf_unlisted:
-                # No public listing to price (e.g. a 401(k) plan-level CIT) — the
-                # broker snapshot is the price authority, so publishing it would only
-                # make the data spine's yfinance pull fail every run (config#1029). Such
-                # instruments also have no tradable news feed, so they're excluded from
-                # the news-universe `tickers` for the same reason.
-                skipped_unlisted.add(sec.symbol)
-                continue
-            yf = sec.yf_symbol or sec.symbol
-            by_yf.setdefault(yf, sec.currency or h.currency or "USD")
-            # News universe uses the plain BROKER symbol (e.g. `1299`), not the
-            # exchange-suffixed yf_symbol (`1299.HK`) — news APIs key off the bare
-            # ticker, matching what the retired robodashboard producer published.
-            if sec.symbol:
-                broker_symbols.add(sec.symbol.strip().upper())
+        held_secs.extend((secs[h.ticker], h.currency) for h in held if h.ticker in secs)
+    # Decide, here at the producer, whether a held security no vendor has ever priced
+    # belongs in the universe at all (alpha-engine-config-I16363) — before it is read.
+    _flag_never_priced(session, list({sec.id: sec for sec, _ in held_secs}.values()), today=today)
+    for sec, held_ccy in held_secs:
+        if sec.yf_unlisted:
+            # No public listing to price (e.g. a 401(k) plan-level CIT) — the
+            # broker snapshot is the price authority, so publishing it would only
+            # make the data spine's yfinance pull fail every run (config#1029). Such
+            # instruments also have no tradable news feed, so they're excluded from
+            # the news-universe `tickers` for the same reason.
+            skipped_unlisted.add(sec.symbol)
+            continue
+        yf = sec.yf_symbol or sec.symbol
+        by_yf.setdefault(yf, sec.currency or held_ccy or "USD")
+        # News universe uses the plain BROKER symbol (e.g. `1299`), not the
+        # exchange-suffixed yf_symbol (`1299.HK`) — news APIs key off the bare
+        # ticker, matching what the retired robodashboard producer published.
+        if sec.symbol:
+            broker_symbols.add(sec.symbol.strip().upper())
     if skipped_unlisted:
         logger.info(
             "holdings universe: %d unlisted instrument(s) excluded (broker-snapshot-priced): %s",

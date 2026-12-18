@@ -606,3 +606,62 @@ class TestMarkUnlistedCommand:
 
     def test_unknown_symbol_updates_nothing(self, db_session):
         assert maintenance.mark_unlisted(db_session, "NOPE") == 0
+
+
+class TestNeverPricedHoldingFlag:
+    """alpha-engine-config-I16363: a held security no vendor can price used to enter
+    the universe and stay there until the consumer's coverage guard failed days later.
+    The publish now decides it: after UNPRICED_FLAG_AFTER_SESSIONS sessions with no
+    cached close it is set yf_unlisted, logged and alerted once. Synthetic symbols."""
+
+    MON = date(2024, 6, 3)  # sessions after it: Tue 4, Wed 5, Thu 6
+
+    @pytest.fixture
+    def alerts(self, monkeypatch):
+        sent: list[dict] = []
+        monkeypatch.setattr(data_spine.alerting, "send_alert", lambda text, **kw: sent.append({"text": text, **kw}))
+        return sent
+
+    def _published(self, session, day):
+        return {h["yf_symbol"] for h in data_spine.build_holdings_universe(session, today=day)["holdings"]}
+
+    def test_never_priced_holding_is_flagged_and_alerted_once(self, db_session, alerts, caplog):
+        _seed_holding(db_session, pf_name="P1", symbol="ZZUNP", currency="USD", yf_symbol="ZZUNP")
+        assert self._published(db_session, self.MON) == {"ZZUNP"}
+        assert self._published(db_session, date(2024, 6, 5)) == {"ZZUNP"}  # 2 sessions: tolerated
+        assert alerts == []
+
+        with caplog.at_level("WARNING", logger="api.services.data_spine"):
+            assert self._published(db_session, date(2024, 6, 6)) == set()
+        sec = db_session.query(models.Security).filter_by(symbol="ZZUNP").one()
+        assert sec.yf_unlisted is True
+        assert "[unpriced-holding] flagged ZZUNP" in caplog.text
+        assert "broker snapshot prices it: yes" in caplog.text
+        assert len(alerts) == 1
+        assert "ZZUNP" in alerts[0]["text"] and "mark-unlisted <SYMBOL> --undo" in alerts[0]["text"]
+
+        self._published(db_session, date(2024, 6, 7))
+        assert len(alerts) == 1  # once per symbol: a flagged security is no longer judged
+
+    def test_one_missed_pull_never_flags_a_listed_symbol(self, db_session, alerts):
+        _seed_holding(db_session, pf_name="P1", symbol="ZZLST", currency="USD", yf_symbol="ZZLST")
+        self._published(db_session, self.MON)
+        sec = db_session.query(models.Security).filter_by(symbol="ZZLST").one()
+        assert sec.unpriced_since == self.MON
+        db_session.add(models.PriceBar(security_id=sec.id, bar_date=date(2024, 6, 5), close=10.0, currency="USD"))
+        db_session.commit()
+
+        assert self._published(db_session, date(2024, 6, 10)) == {"ZZLST"}
+        assert sec.unpriced_since is None and sec.yf_unlisted is None
+        assert alerts == []
+
+    def test_operator_undo_is_never_overridden(self, db_session, alerts):
+        _seed_holding(db_session, pf_name="P1", symbol="ZZOPR", currency="USD", yf_symbol="ZZOPR")
+        self._published(db_session, self.MON)
+        maintenance.mark_unlisted(db_session, "ZZOPR", unlisted=False)
+        sec = db_session.query(models.Security).filter_by(symbol="ZZOPR").one()
+        assert sec.unpriced_since is None  # the evidence clock is reset by the operator
+
+        assert self._published(db_session, date(2024, 6, 14)) == {"ZZOPR"}
+        assert sec.yf_unlisted is False
+        assert alerts == []

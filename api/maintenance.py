@@ -472,6 +472,10 @@ def mark_unlisted(session: Session, symbol: str, *, unlisted: bool = True) -> in
     broker snapshot, never yfinance — flagging it drops it from the published holdings
     universe so the data spine stops asking yfinance for it (config#1029). Matches on
     ``symbol`` OR ``yf_symbol`` (case-insensitive), idempotent, returns rows updated.
+
+    Either way the decision is the operator's: ``--undo`` stores False, which the
+    publish-time auto-flag (``data_spine._flag_never_priced``) never overrides, and the
+    auto-flag's evidence clock is reset (alpha-engine-config-I16363).
     """
     sym = (symbol or "").strip().upper()
     if not sym:
@@ -483,6 +487,7 @@ def mark_unlisted(session: Session, symbol: str, *, unlisted: bool = True) -> in
     ).all()
     for row in rows:
         row.yf_unlisted = unlisted
+        row.unpriced_since = None
     session.commit()
     logger.info("mark_unlisted: %s → yf_unlisted=%s (%d security row(s))", sym, unlisted, len(rows))
     return len(rows)
