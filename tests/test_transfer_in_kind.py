@@ -24,7 +24,16 @@ from portfolio_analytics.broker_io.csv_import import parse_transactions_csv
 from portfolio_analytics.domain import POSITION_SIGN, PURCHASE_TYPES, TRANSFER_TYPES
 from portfolio_analytics.domain import account_performance as ap
 from portfolio_analytics.domain.account_performance import EventKind, WealthObservation
-from portfolio_analytics.domain.ledger import Transaction, TxnType, build_ledger, external_cash_flows
+from portfolio_analytics.domain.ledger import (
+    Transaction,
+    TxnType,
+    apply_broker_lots,
+    build_ledger,
+    external_cash_flows,
+    supply_lot_details,
+)
+from portfolio_analytics.domain.realized import summarize_income_by_year
+from portfolio_analytics.domain.tax import LotMethod, LotPick, TaxRates, hypothetical_sale
 from portfolio_analytics.ingestion.quality import check_snapshot_contract
 
 D0 = date(2025, 3, 3)
@@ -74,14 +83,107 @@ class TestLedger:
         assert ledger.cash == 0.0
         assert ledger.realized == []
 
-    def test_transfer_in_without_a_basis_falls_back_to_transfer_date_value(self):
+    def test_transfer_in_without_a_basis_does_not_use_transfer_date_value_as_basis(self):
         ledger = build_ledger([_txn(TxnType.TRANSFER_IN, quantity=100, amount=10_000.0)])
-        assert ledger.position("XYZ") == pytest.approx((100.0, 100.0))
+        (lot,) = ledger.open_lots["XYZ"]
+        assert lot.basis_known is False
+        assert lot.measured_cost_basis is None
+        assert lot.cost_per_share == 0.0  # placeholder, not the $100 transfer-date value
 
     def test_transfer_in_with_neither_basis_nor_value_still_opens_the_shares(self):
         ledger = build_ledger([_txn(TxnType.TRANSFER_IN, quantity=5)])
         (lot,) = ledger.open_lots["XYZ"]
         assert (lot.quantity, lot.cost_per_share) == (5, 0.0)
+        assert lot.basis_known is False and lot.holding_start_known is False
+
+    def test_basis_and_acquisition_date_are_known_independently(self):
+        acquired = date(2020, 1, 2)
+        ledger = build_ledger([
+            _txn(TxnType.TRANSFER_IN, 0, quantity=10, price=40.0, amount=1_000.0),
+            _txn(TxnType.TRANSFER_IN, 1, quantity=10, amount=1_000.0, acquired=acquired, ticker="ABC"),
+            _txn(TxnType.TRANSFER_IN, 2, quantity=10, price=40.0, amount=1_000.0, acquired=acquired, ticker="DEF"),
+        ])
+        (basis_only,) = ledger.open_lots["XYZ"]
+        assert (basis_only.basis_known, basis_only.holding_start_known) == (True, False)
+        assert basis_only.open_date == D0  # ordering placeholder only
+        (date_only,) = ledger.open_lots["ABC"]
+        assert (date_only.basis_known, date_only.holding_start_known) == (False, True)
+        assert date_only.open_date == acquired
+        (both,) = ledger.open_lots["DEF"]
+        assert (both.basis_known, both.holding_start_known) == (True, True)
+        assert both.open_date == acquired and both.cost_per_share == 40.0
+
+    def test_ordinary_purchases_stay_known(self):
+        ledger = build_ledger([_txn(TxnType.BUY, quantity=10, price=5.0)])
+        (lot,) = ledger.open_lots["XYZ"]
+        assert lot.basis_known and lot.holding_start_known
+
+    def test_100_shares_transferred_at_100_with_40_basis_sold_at_110(self):
+        """The motivating case: $40 carried basis, $100 transfer-date value, unknown date."""
+        ledger = build_ledger([
+            _txn(TxnType.TRANSFER_IN, 0, quantity=100, price=40.0, amount=10_000.0),
+            _txn(TxnType.SELL, 10, quantity=100, price=110.0),
+        ])
+        (r,) = ledger.realized
+        assert r.basis_known and not r.holding_start_known
+        assert r.measured_gain == pytest.approx(7_000.0)  # 11,000 - 4,000, not 11,000 - 10,000
+        assert r.measured_holding_days is None and r.term is None
+        assert ledger.realized_totals() == (0.0, 0.0)  # unplaceable → in neither bucket
+        assert ledger.unknown_realized() == [r]
+
+    def test_unknown_basis_realizes_no_gain(self):
+        ledger = build_ledger([
+            _txn(TxnType.TRANSFER_IN, 0, quantity=100, amount=10_000.0, acquired=date(2020, 1, 2)),
+            _txn(TxnType.SELL, 10, quantity=100, price=110.0),
+        ])
+        (r,) = ledger.realized
+        assert r.measured_gain is None and r.term == "long"
+        assert ledger.realized_totals() == (0.0, 0.0)
+
+    def test_partial_relief_and_split_preserve_the_flags(self):
+        ledger = build_ledger([
+            _txn(TxnType.TRANSFER_IN, 0, quantity=100, price=40.0, amount=10_000.0),
+            _txn(TxnType.SPLIT, 1, quantity=2.0),
+            _txn(TxnType.SELL, 2, quantity=50, price=60.0),
+        ])
+        (r,) = ledger.realized
+        assert (r.basis_known, r.holding_start_known) == (True, False)
+        assert r.measured_gain == pytest.approx(50 * 60.0 - 50 * 20.0)
+        (lot,) = ledger.open_lots["XYZ"]
+        assert lot.quantity == pytest.approx(150)
+        assert (lot.basis_known, lot.holding_start_known) == (True, False)
+
+    def test_mixed_known_and_unknown_lots_keep_the_known_ones_measurable(self):
+        ledger = build_ledger([
+            _txn(TxnType.BUY, 0, quantity=10, price=10.0),
+            _txn(TxnType.TRANSFER_IN, 1, quantity=10, amount=1_000.0),
+            _txn(TxnType.SELL, 800, quantity=20, price=20.0),
+        ])
+        known, unknown = ledger.realized
+        assert known.measured_gain == pytest.approx(100.0) and known.term == "long"
+        assert unknown.measured_gain is None and unknown.term is None
+        assert ledger.realized_totals() == (0.0, pytest.approx(100.0))
+
+    def test_unrealized_skips_a_ticker_holding_an_unknown_basis_lot(self):
+        ledger = build_ledger([_txn(TxnType.TRANSFER_IN, quantity=10, amount=1_000.0)])
+        assert ledger.unrealized({"XYZ": 150.0}) == {}
+
+    def test_broker_lot_supplies_the_missing_basis_and_date(self):
+        ledger = build_ledger([_txn(TxnType.TRANSFER_IN, quantity=100, amount=10_000.0)])
+        (lot,) = ledger.open_lots["XYZ"]
+        # A broker row that merely restates the transfer date supplies no acquisition date.
+        apply_broker_lots([lot], [(100.0, D0, 4_000.0)])
+        assert lot.basis_known and lot.cost_per_share == pytest.approx(40.0)
+        assert not lot.holding_start_known
+        apply_broker_lots([lot], [(100.0, date(2019, 6, 1), 4_000.0)])
+        assert lot.holding_start_known and lot.open_date == date(2019, 6, 1)
+
+    def test_manual_correction_supplies_the_missing_values(self):
+        ledger = build_ledger([_txn(TxnType.TRANSFER_IN, quantity=50, amount=5_000.0)])
+        (lot,) = ledger.open_lots["XYZ"]
+        supply_lot_details(lot, cost_basis=2_000.0, acquired=date(2018, 3, 4))
+        assert (lot.basis_known, lot.holding_start_known) == (True, True)
+        assert lot.cost_per_share == pytest.approx(40.0) and lot.open_date == date(2018, 3, 4)
 
     def test_transfer_out_relieves_fifo_without_realizing_or_moving_cash(self):
         ledger = build_ledger([
@@ -122,6 +224,64 @@ class TestLedger:
             _txn(TxnType.BUY, 3, quantity=1, price=10.0),
         ])
         assert [(f.when, f.amount) for f in flows] == [(d(0), -500.0), (d(1), -1_000.0), (d(2), 250.0)]
+
+
+# ── Hypothetical sales and realized income with unknown lots ─────────────────────
+
+_RATES = TaxRates(short_term=0.30, long_term=0.15)
+
+
+class TestUnknownLotReporting:
+    def test_if_sold_with_unknown_acquisition_date_has_no_term_or_tax(self):
+        ledger = build_ledger([_txn(TxnType.TRANSFER_IN, quantity=100, price=40.0, amount=10_000.0)])
+        sale = hypothetical_sale(
+            ledger.open_lots["XYZ"], quantity=100, price=110.0, asof=d(30), rates=_RATES
+        )
+        (lot,) = sale.lots
+        assert lot.gain == pytest.approx(7_000.0) and lot.term == "Unknown" and lot.holding_days is None
+        assert sale.gain_total == pytest.approx(7_000.0) and sale.cost_basis == pytest.approx(4_000.0)
+        assert (sale.gain_st, sale.gain_lt) == (None, None)
+        assert sale.est_tax_total is None and sale.taxable_st is None
+        assert sale.holding_start_known is False and sale.basis_known is True
+
+    def test_if_sold_with_unknown_basis_has_no_gain(self):
+        ledger = build_ledger([_txn(TxnType.TRANSFER_IN, quantity=100, amount=10_000.0, acquired=d(-400))])
+        sale = hypothetical_sale(
+            ledger.open_lots["XYZ"], quantity=100, price=110.0, asof=d(30), rates=_RATES
+        )
+        (lot,) = sale.lots
+        assert lot.gain is None and lot.cost_basis is None and lot.term == "Long-term"
+        assert sale.proceeds == pytest.approx(11_000.0)
+        assert sale.cost_basis is None and sale.gain_total is None and sale.est_tax_total is None
+
+    def test_if_sold_partial_relief_of_a_mixed_book_keeps_known_lots_measurable(self):
+        ledger = build_ledger([
+            _txn(TxnType.TRANSFER_IN, 0, quantity=50, amount=5_000.0),
+            _txn(TxnType.BUY, 1, quantity=50, price=10.0),
+        ])
+        lots = ledger.open_lots["XYZ"]
+        # Specific-lot sale of only the known lot: fully measurable.
+        known_only = hypothetical_sale(
+            lots, quantity=20, price=20.0, asof=d(500), rates=_RATES,
+            method=LotMethod.SPECIFIC, picks=[LotPick(lot_index=1, quantity=20)],
+        )
+        assert known_only.gain_lt == pytest.approx(200.0) and known_only.est_tax_total == pytest.approx(30.0)
+        assert known_only.basis_known and known_only.holding_start_known
+        # FIFO partial sale reaches into the unknown lot: the aggregates turn unknown.
+        fifo = hypothetical_sale(lots, quantity=60, price=20.0, asof=d(500), rates=_RATES)
+        assert fifo.gain_total is None and fifo.est_tax_total is None
+        assert [s.gain for s in fifo.lots] == [None, pytest.approx(100.0)]
+
+    def test_income_by_year_counts_unknown_lots_instead_of_bucketing_them(self):
+        ledger = build_ledger([
+            _txn(TxnType.BUY, 0, quantity=10, price=10.0),
+            _txn(TxnType.TRANSFER_IN, 1, quantity=10, amount=1_000.0),
+            _txn(TxnType.SELL, 5, quantity=20, price=20.0),
+        ])
+        (row,) = summarize_income_by_year(ledger.realized, {}, {})
+        assert row.realized_st == pytest.approx(100.0) and row.realized_lt == 0.0
+        assert row.n_unknown_realized == 1 and row.unknown_proceeds == pytest.approx(200.0)
+        assert row.realized_complete is False
 
 
 # ── Account basis ─────────────────────────────────────────────────────────────────

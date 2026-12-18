@@ -111,13 +111,17 @@ def build_realized_income(
         {
             "year": r.close_date.year,
             "ticker": r.ticker,
-            "acquired": r.open_date,
+            # An unknown acquisition date / basis is reported as None / "Unknown", never
+            # the transfer date or a zero basis (shares received in kind).
+            "acquired": r.open_date if r.holding_start_known else None,
             "sold": r.close_date,
             "quantity": r.quantity,
             "proceeds": r.proceeds,
-            "cost_basis": r.cost_basis,
-            "gain": r.gain,
-            "term": "Long-term" if r.long_term else "Short-term",
+            "cost_basis": r.cost_basis if r.basis_known else None,
+            "gain": r.measured_gain,
+            "term": {"long": "Long-term", "short": "Short-term"}.get(r.term, "Unknown"),
+            "basis_known": r.basis_known,
+            "holding_start_known": r.holding_start_known,
         }
         for r in sorted(realized, key=lambda r: r.close_date, reverse=True)
     ]

@@ -41,6 +41,7 @@ from portfolio_analytics.domain.ledger import (
     RealizedGain,
     Transaction,
     TxnType,
+    apply_broker_lots,
     build_ledger,
 )
 from portfolio_analytics.domain.realized import YearlyIncome, summarize_income_by_year
@@ -241,14 +242,18 @@ class Holding:
 @dataclass
 class RealizedLot:
     ticker: str
-    open_date: date
+    open_date: date | None   # None when the original acquisition date is unknown
     close_date: date
     quantity: float
     proceeds: float       # native
-    cost_basis: float     # native
-    gain: float           # native
-    long_term: bool
+    cost_basis: float | None     # native; None when the basis is unknown
+    gain: float | None           # native; None when the basis is unknown
+    long_term: bool | None       # None when the acquisition date is unknown
     currency: str = "USD"
+    # Independent known-state flags (shares received in kind may lack either one). When
+    # False the matching figures above are None — never a transfer-date / zero stand-in.
+    basis_known: bool = True
+    holding_start_known: bool = True
     fx_rate: float | None = None     # base per 1 unit of `currency` as of close_date (1.0 for USD)
     # Base-currency conversion at the close-date rate; None when that rate isn't cached
     # (no fabrication — the native gain is still shown).
@@ -420,7 +425,10 @@ class IncompleteHistory:
 
 
 def build_portfolio_ledger(
-    txns: list[tuple[uuid.UUID | None, Transaction]], *, log: bool = True
+    txns: list[tuple[uuid.UUID | None, Transaction]],
+    *,
+    log: bool = True,
+    broker_lots: dict[tuple[uuid.UUID | None, str], list[tuple[float, date, float]]] | None = None,
 ) -> tuple[Ledger, list[IncompleteHistory]]:
     """Replay transactions into one merged ``Ledger``, FIFO **per (account, ticker)**.
 
@@ -435,6 +443,11 @@ def build_portfolio_ledger(
 
     Cash-only transactions (deposits/dividends/interest/fees, no ticker) group per
     account under ticker ``""`` and can never raise.
+
+    ``broker_lots`` maps ``(account_id, TICKER)`` to the broker's reported open lots
+    ``(quantity, open_date, total_cost_basis)``. They fill in the basis / acquisition date
+    of a lot received in kind that the transfer row did not carry (see
+    ``ledger.apply_broker_lots``); lots already known are untouched.
     """
     groups: dict[tuple[uuid.UUID | None, str], list[Transaction]] = {}
     for account_id, txn in txns:
@@ -453,6 +466,9 @@ def build_portfolio_ledger(
                     ticker, account_id, e,
                 )
             continue
+        if broker_lots:
+            for t, lots in ledger.open_lots.items():
+                apply_broker_lots(lots, broker_lots.get((account_id, t), []))
         for t, lots in ledger.open_lots.items():
             merged.open_lots.setdefault(t, []).extend(lots)
         merged.realized.extend(ledger.realized)
@@ -474,9 +490,20 @@ def load_ledger(
     transactions. Returns ``(ledger, incomplete)`` — ``incomplete`` flags the
     per-(account, ticker) groups whose history could not be replayed (already
     WARN-logged); the ledger carries everything else."""
-    return build_portfolio_ledger(
-        engine_transactions_by_account(session, tenant_id, portfolio_id, account_id, account_ids)
-    )
+    txns = engine_transactions_by_account(session, tenant_id, portfolio_id, account_id, account_ids)
+    broker_lots: dict[tuple[uuid.UUID | None, str], list[tuple[float, date, float]]] = {}
+    if any(t.type is TxnType.TRANSFER_IN for _aid, t in txns):
+        # Broker lot-level open positions can supply what a transfer row lacks.
+        scope = _scoped_account_ids(session, portfolio_id, account_id, account_ids)
+        for row in session.scalars(
+            select(models.OpenLot).where(
+                models.OpenLot.tenant_id == tenant_id, models.OpenLot.account_id.in_(list(scope))
+            )
+        ).all() if scope else []:
+            broker_lots.setdefault((row.account_id, row.ticker.upper()), []).append(
+                (float(row.quantity), row.open_date, float(row.cost_basis))
+            )
+    return build_portfolio_ledger(txns, broker_lots=broker_lots)
 
 
 def _position_rows(
@@ -1400,18 +1427,20 @@ def _realized(
         out.append(
             RealizedLot(
                 ticker=r.ticker,
-                open_date=r.open_date,
+                open_date=r.open_date if r.holding_start_known else None,
                 close_date=r.close_date,
                 quantity=r.quantity,
                 proceeds=r.proceeds,
-                cost_basis=r.cost_basis,
-                gain=r.gain,
-                long_term=r.long_term,
+                cost_basis=r.cost_basis if r.basis_known else None,
+                gain=r.measured_gain,
+                long_term=(r.term == "long") if r.holding_start_known else None,
                 currency=currency,
+                basis_known=r.basis_known,
+                holding_start_known=r.holding_start_known,
                 fx_rate=rate,
-                gain_base=(r.gain * rate) if rate is not None else None,
+                gain_base=(r.gain * rate) if rate is not None and r.basis_known else None,
                 proceeds_base=(r.proceeds * rate) if rate is not None else None,
-                cost_basis_base=(r.cost_basis * rate) if rate is not None else None,
+                cost_basis_base=(r.cost_basis * rate) if rate is not None and r.basis_known else None,
             )
         )
     return out
@@ -1423,7 +1452,25 @@ def realized_lots_export(
     portfolio_id: uuid.UUID,
     year: int,
 ) -> dict:
-    """The realized-lots export for ``year``, TAXABLE accounts only, conforming to the
+    """The contract payload of :func:`realized_lots_export_with_unknown` (lots with an
+    unknown basis or acquisition date are not in it)."""
+    return realized_lots_export_with_unknown(session, tenant_id, portfolio_id, year)[0]
+
+
+def realized_lots_export_with_unknown(
+    session: Session,
+    tenant_id: uuid.UUID,
+    portfolio_id: uuid.UUID,
+    year: int,
+) -> tuple[dict, list[realized_lots_export_domain.ExportLot]]:
+    """The realized-lots export plus the lots it could NOT carry.
+
+    The contract needs a numeric ``cost_basis`` and a ``term`` per row and has no way to
+    say "unknown", so a closed lot whose basis or original acquisition date is unknown
+    (shares received in kind) is left out of the payload and returned in the second
+    element instead — never exported with a fabricated basis or term.
+
+    The realized-lots export for ``year``, TAXABLE accounts only, conforming to the
     telos ``realized_lots`` contract v1.0.0 (metron-ops#127; consumer: telos#6
     ``engine.reconcile_lots``).
 
@@ -1476,15 +1523,20 @@ def realized_lots_export(
                 date_acquired=lot.open_date,
                 date_sold=lot.close_date,
                 proceeds=proceeds,
-                cost_basis=cost_basis,
+                cost_basis=cost_basis if cost_basis is not None else 0.0,  # unused when unknown
                 long_term=lot.long_term,
                 source=source,
                 asset_class=asset_class_by_symbol.get(lot.ticker),
+                basis_known=lot.basis_known,
+                holding_start_known=lot.holding_start_known,
             )
         )
 
     export_lots.sort(key=lambda lot: (lot.date_sold, lot.description))
-    return realized_lots_export_domain.build_export(export_lots)
+    return (
+        realized_lots_export_domain.build_export(export_lots),
+        realized_lots_export_domain.unmeasurable(export_lots),
+    )
 
 
 def transactions(
@@ -1663,6 +1715,14 @@ class PortfolioSummary:
     # accounts with a KNOWN cash figure (never fabricates an unknown account's cash as
     # 0); None when no account in scope has one yet.
     cash: float | None = None
+    # Closed lots whose gain or term is unknown (cost basis / acquisition date not known —
+    # shares received in kind). They are in none of the realized figures above, so when
+    # this is > 0 those figures and ``taxable_income`` cover only the known lots.
+    n_unknown_realized: int = 0
+
+    @property
+    def realized_complete(self) -> bool:
+        return self.n_unknown_realized == 0
 
     @property
     def realized_total(self) -> float:
@@ -1775,6 +1835,8 @@ def _income(
                 quantity=r.quantity,
                 proceeds=r.proceeds * rate,
                 cost_basis=r.cost_basis * rate,
+                basis_known=r.basis_known,
+                holding_start_known=r.holding_start_known,
             )
         )
 
@@ -1955,17 +2017,21 @@ def summary(
         total_cost_basis=sum(h.cost_basis_base for h in convertible),
         # Base-currency realized gains (close-date FX); a lot with no cached rate is
         # excluded rather than mixed into the base total at native face value.
-        realized_st=sum(r.gain_base for r in closed if not r.long_term and r.gain_base is not None),
-        realized_lt=sum(r.gain_base for r in closed if r.long_term and r.gain_base is not None),
+        # A lot with an unknown basis has no gain_base; one with an unknown acquisition
+        # date has no term (``long_term`` None) and is in neither bucket — both are
+        # counted in ``n_unknown_realized`` so the totals read as incomplete.
+        realized_st=sum(r.gain_base for r in closed if r.long_term is False and r.gain_base is not None),
+        realized_lt=sum(r.gain_base for r in closed if r.long_term is True and r.gain_base is not None),
+        n_unknown_realized=sum(1 for r in closed if r.gain is None or r.long_term is None),
         # YTD realized, split by tax treatment for the Overview cards. Taxable carries the
         # ST/LT breakdown (the tax-relevant figure); tax-advantaged is a single no-tax total.
         realized_st_ytd=sum(
             r.gain_base for r in taxable_lots
-            if not r.long_term and r.gain_base is not None and r.close_date.year == this_year
+            if r.long_term is False and r.gain_base is not None and r.close_date.year == this_year
         ),
         realized_lt_ytd=sum(
             r.gain_base for r in taxable_lots
-            if r.long_term and r.gain_base is not None and r.close_date.year == this_year
+            if r.long_term is True and r.gain_base is not None and r.close_date.year == this_year
         ),
         realized_ytd_taxadv=sum(
             r.gain_base for r in adv_lots

@@ -44,6 +44,11 @@ _TYPE_MAP = {
     "DEPOSIT": TxnType.DEPOSIT,
     "WITHDRAWAL": TxnType.WITHDRAWAL,
     "FEE": TxnType.FEE,
+    # Canonical in-kind transfers (metron-ops#378), round-tripped by ``CanonicalReader``.
+    # A TRANSFER_IN lot's basis/acquisition date are known only when the row carries them
+    # (``price`` > 0 / ``acquired_date``); the market value is never used as either.
+    "TRANSFER_IN": TxnType.TRANSFER_IN,
+    "TRANSFER_OUT": TxnType.TRANSFER_OUT,
 }
 
 
@@ -123,6 +128,7 @@ def _to_transaction(a: dict) -> Transaction | None:
         amount=abs(_f(a.get("amount"))),
         fees=abs(_f(a.get("fee"))),
         currency=_extract_currency(a),
+        acquired=_parse_date(a.get("acquired_date")) if txn_type is TxnType.TRANSFER_IN else None,
     )
 
 

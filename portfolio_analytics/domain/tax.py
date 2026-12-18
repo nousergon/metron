@@ -12,8 +12,11 @@ flat-rate tax estimate. The user supplies the action; this module supplies only 
 measurement.
 
 Conventions: gains/losses and values are USD. Tax is charged on gains only
-(losses incur none); an Unknown holding period is treated as short-term — the
-conservative (higher-rate) assumption — and labeled as such.
+(losses incur none). ``tax_on_gain`` prices an Unknown term at the short-term rate when a
+caller asks it to, but nothing here books an unknown basis or acquisition date into a
+short- or long-term figure: a lot whose basis or acquisition date is unknown (shares
+received in kind) yields an unknown gain/term, and every aggregate or tax estimate that
+depends on it is None.
 """
 
 from __future__ import annotations
@@ -117,12 +120,14 @@ class SoldLot:
     lot_index: int
     open_date: date
     quantity: float
-    cost_per_share: float
+    cost_per_share: float | None   # None when the basis is unknown
     proceeds: float
-    cost_basis: float
-    gain: float
-    holding_days: int
-    term: str
+    cost_basis: float | None       # None when the basis is unknown
+    gain: float | None             # None when the basis is unknown
+    holding_days: int | None       # None when the acquisition date is unknown
+    term: str                      # UNKNOWN when the acquisition date is unknown
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -135,34 +140,45 @@ class HypotheticalSale:
     hypothetical ALONE: it ignores other gains/losses realized in the year, carryforwards,
     brackets, NIIT and AMT, and a net loss shows zero tax (its deduction value is not
     estimated).
+
+    A figure that depends on an unknown value is None, never a guess: ``cost_basis`` and
+    ``gain_total`` when any sold lot's basis is unknown; ``gain_st``/``gain_lt`` when any
+    sold lot's basis OR acquisition date is unknown (its term, or gain, can't be placed);
+    and the taxable/tax figures in either case (the netting needs every lot). Per-lot rows
+    in ``lots`` stay measurable wherever their own inputs are known, and ``proceeds`` is
+    always known. ``basis_known`` / ``holding_start_known`` are False when any sold lot is
+    unknown in that respect.
     """
 
     method: LotMethod
     quantity: float
     price: float
     proceeds: float
-    cost_basis: float
-    gain_st: float
-    gain_lt: float
-    gain_total: float
-    taxable_st: float
-    taxable_lt: float
-    est_tax_st: float
-    est_tax_lt: float
-    est_tax_state: float
-    est_tax_total: float
+    cost_basis: float | None
+    gain_st: float | None
+    gain_lt: float | None
+    gain_total: float | None
+    taxable_st: float | None
+    taxable_lt: float | None
+    est_tax_st: float | None
+    est_tax_lt: float | None
+    est_tax_state: float | None
+    est_tax_total: float | None
     lots: tuple[SoldLot, ...]
+    basis_known: bool = True
+    holding_start_known: bool = True
 
 
 @dataclass(frozen=True)
 class SaleDelta:
-    """``selected − baseline`` for the headline figures (e.g. specific-lot vs FIFO)."""
+    """``selected − baseline`` for the headline figures (e.g. specific-lot vs FIFO).
+    A delta is None when either side's figure is unknown."""
 
-    cost_basis: float
-    gain_st: float
-    gain_lt: float
-    gain_total: float
-    est_tax_total: float
+    cost_basis: float | None
+    gain_st: float | None
+    gain_lt: float | None
+    gain_total: float | None
+    est_tax_total: float | None
 
 
 _EPS = 1e-9
@@ -217,7 +233,13 @@ def hypothetical_sale(
     else:
         chosen = _validated_picks(lots, quantity, picks)
 
-    copies = [Lot(lots[i].ticker, lots[i].open_date, q, lots[i].cost_per_share) for i, q in chosen]
+    copies = [
+        Lot(
+            lots[i].ticker, lots[i].open_date, q, lots[i].cost_per_share,
+            basis_known=lots[i].basis_known, holding_start_known=lots[i].holding_start_known,
+        )
+        for i, q in chosen
+    ]
     realized = relieve_lots(copies, quantity, close_date=asof, proceeds_per_share=price)
 
     sold: list[SoldLot] = []
@@ -227,23 +249,36 @@ def hypothetical_sale(
                 lot_index=index,
                 open_date=gain.open_date,
                 quantity=gain.quantity,
-                cost_per_share=lots[index].cost_per_share,
+                cost_per_share=lots[index].cost_per_share if gain.basis_known else None,
                 proceeds=gain.proceeds,
-                cost_basis=gain.cost_basis,
-                gain=gain.gain,
-                holding_days=gain.holding_days,
-                term=classify_term(gain.holding_days),
+                cost_basis=gain.cost_basis if gain.basis_known else None,
+                gain=gain.measured_gain,
+                holding_days=gain.measured_holding_days,
+                term=classify_term(gain.measured_holding_days),
+                basis_known=gain.basis_known,
+                holding_start_known=gain.holding_start_known,
             )
         )
 
-    gain_st = sum(s.gain for s in sold if s.term != LONG_TERM)
-    gain_lt = sum(s.gain for s in sold if s.term == LONG_TERM)
-    taxable_st, taxable_lt = net_capital_gains(gain_st, gain_lt)
-    tax_st = tax_on_gain(taxable_st, SHORT_TERM, short_term_rate=rates.short_term, long_term_rate=rates.long_term)
-    tax_lt = tax_on_gain(taxable_lt, LONG_TERM, short_term_rate=rates.short_term, long_term_rate=rates.long_term)
-    tax_state = (taxable_st + taxable_lt) * rates.state
     proceeds = sum(s.proceeds for s in sold)
-    cost_basis = sum(s.cost_basis for s in sold)
+    all_basis = all(s.basis_known for s in sold)
+    all_dated = all(s.holding_start_known for s in sold)
+    cost_basis = sum(s.cost_basis for s in sold if s.cost_basis is not None) if all_basis else None
+    gain_total = sum(s.gain for s in sold if s.gain is not None) if all_basis else None
+    gain_st = gain_lt = None
+    taxable_st = taxable_lt = tax_st = tax_lt = tax_state = tax_total = None
+    if all_basis and all_dated:
+        gain_st = sum(s.gain for s in sold if s.gain is not None and s.term != LONG_TERM)
+        gain_lt = sum(s.gain for s in sold if s.gain is not None and s.term == LONG_TERM)
+        taxable_st, taxable_lt = net_capital_gains(gain_st, gain_lt)
+        tax_st = tax_on_gain(
+            taxable_st, SHORT_TERM, short_term_rate=rates.short_term, long_term_rate=rates.long_term
+        )
+        tax_lt = tax_on_gain(
+            taxable_lt, LONG_TERM, short_term_rate=rates.short_term, long_term_rate=rates.long_term
+        )
+        tax_state = (taxable_st + taxable_lt) * rates.state
+        tax_total = tax_st + tax_lt + tax_state
     return HypotheticalSale(
         method=method,
         quantity=quantity,
@@ -252,14 +287,16 @@ def hypothetical_sale(
         cost_basis=cost_basis,
         gain_st=gain_st,
         gain_lt=gain_lt,
-        gain_total=gain_st + gain_lt,
+        gain_total=gain_total,
         taxable_st=taxable_st,
         taxable_lt=taxable_lt,
         est_tax_st=tax_st,
         est_tax_lt=tax_lt,
         est_tax_state=tax_state,
-        est_tax_total=tax_st + tax_lt + tax_state,
+        est_tax_total=tax_total,
         lots=tuple(sold),
+        basis_known=all_basis,
+        holding_start_known=all_dated,
     )
 
 
@@ -290,10 +327,14 @@ def _validated_picks(
 
 def sale_delta(selected: HypotheticalSale, baseline: HypotheticalSale) -> SaleDelta:
     """Difference ``selected − baseline`` (e.g. a specific-lot hypothetical vs FIFO)."""
+
+    def diff(a: float | None, b: float | None) -> float | None:
+        return None if a is None or b is None else a - b
+
     return SaleDelta(
-        cost_basis=selected.cost_basis - baseline.cost_basis,
-        gain_st=selected.gain_st - baseline.gain_st,
-        gain_lt=selected.gain_lt - baseline.gain_lt,
-        gain_total=selected.gain_total - baseline.gain_total,
-        est_tax_total=selected.est_tax_total - baseline.est_tax_total,
+        cost_basis=diff(selected.cost_basis, baseline.cost_basis),
+        gain_st=diff(selected.gain_st, baseline.gain_st),
+        gain_lt=diff(selected.gain_lt, baseline.gain_lt),
+        gain_total=diff(selected.gain_total, baseline.gain_total),
+        est_tax_total=diff(selected.est_tax_total, baseline.est_tax_total),
     )
