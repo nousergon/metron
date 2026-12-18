@@ -31,6 +31,7 @@ import logging
 import time
 import uuid
 from datetime import UTC, date, datetime
+from typing import Any
 
 from krepis.trading_calendar import TradingCalendarPrecedesCoverageError, TradingCalendarRangeError
 from sqlalchemy import select
@@ -77,7 +78,7 @@ def touch_ui_heartbeat(
     session: Session | None = None,
     tenant_id: uuid.UUID | None = None,
     portfolio_id: uuid.UUID | None = None,
-    s3_client=None,
+    s3_client: Any = None,  # pyright: ignore[reportExplicitAny]  # boto3 client: untyped at this boundary
     now: datetime | None = None,
 ) -> bool:
     """Record that the app is actively in use (throttled; fail-soft; flag-gated).
@@ -118,7 +119,9 @@ def touch_ui_heartbeat(
     return True
 
 
-def _write_s3_json(bucket: str, key: str, obj: dict, s3_client=None) -> None:
+def _write_s3_json(
+    bucket: str, key: str, obj: dict, s3_client: Any = None  # pyright: ignore[reportExplicitAny]  # boto3 client: untyped at this boundary
+) -> None:
     """Write ``obj`` as compact JSON to ``s3://bucket/key``. Fail-loud — the caller
     decides whether the failure is fatal (the daily-refresh wrapper treats it as
     best-effort). ``s3_client`` is injectable for tests."""
@@ -324,7 +327,7 @@ def build_holdings_universe(session: Session, *, today: date | None = None) -> d
 
 
 def publish_holdings_universe(
-    session: Session, *, s3_client=None, today: date | None = None, bucket: str | None = None
+    session: Session, *, s3_client: Any = None, today: date | None = None, bucket: str | None = None  # pyright: ignore[reportExplicitAny]  # boto3 client: untyped at this boundary
 ) -> dict:
     """Publish the held-ticker universe to S3 for `alpha-engine-data` to consume.
     Returns the published payload. Raises ``DataSpineUnavailable`` on S3 failure."""
@@ -439,7 +442,7 @@ def build_personal_returns(session: Session, *, now: datetime | None = None) -> 
 
 
 def publish_personal_returns(
-    session: Session, *, s3_client=None, now: datetime | None = None, bucket: str | None = None
+    session: Session, *, s3_client: Any = None, now: datetime | None = None, bucket: str | None = None  # pyright: ignore[reportExplicitAny]  # boto3 client: untyped at this boundary
 ) -> dict:
     """Publish ``build_personal_returns`` to S3. Raises ``DataSpineUnavailable`` on S3
     failure and ``ValueError`` on mixed base currencies; the daily refresh treats both as
@@ -504,7 +507,7 @@ def build_watchlist_universe(session: Session, *, today: date | None = None) -> 
 
 
 def publish_watchlist_universe(
-    session: Session, *, s3_client=None, today: date | None = None, bucket: str | None = None
+    session: Session, *, s3_client: Any = None, today: date | None = None, bucket: str | None = None  # pyright: ignore[reportExplicitAny]  # boto3 client: untyped at this boundary
 ) -> dict:
     """Publish the watchlist-only-ticker universe to S3 for `alpha-engine-data` to consume.
     Returns the published payload. Raises ``DataSpineUnavailable`` on S3 failure."""
@@ -544,7 +547,9 @@ def build_wallet_addresses(session: Session) -> dict:
     }
 
 
-def publish_wallet_addresses(session: Session, *, s3_client=None, bucket: str | None = None) -> dict:
+def publish_wallet_addresses(
+    session: Session, *, s3_client: Any = None, bucket: str | None = None  # pyright: ignore[reportExplicitAny]  # boto3 client: untyped at this boundary
+) -> dict:
     """Publish the wallet-address fetch universe to S3 for the crypto-balances producer.
     Returns the published payload. Raises ``DataSpineUnavailable`` on S3 failure — callers on
     the request path treat it as best-effort (WARN, never break the add/delete)."""
