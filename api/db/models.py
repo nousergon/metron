@@ -193,8 +193,17 @@ class Security(Base):
     # CIT (PCKM, the TRP Retirement Blend trust): the broker snapshot is the price
     # authority. Excluded from the published holdings universe so the data spine never
     # asks yfinance for it (config#1029 Flow Doctor storm). Nullable so the column
-    # auto-ALTERs onto an existing SQLite DB; NULL/False both mean "listed".
+    # auto-ALTERs onto an existing SQLite DB; NULL/False both mean "listed". NULL is
+    # undecided: the universe publish sets True on a held security no vendor ever priced
+    # (alpha-engine-config-I16363). False is the operator's ``mark-unlisted --undo``,
+    # which that auto-flag never overrides.
     yf_unlisted: Mapped[bool | None] = mapped_column(nullable=True, default=None)
+    # First market date the holdings-universe publish found this HELD security with no
+    # cached close at all (alpha-engine-config-I16363). The evidence clock for
+    # ``data_spine._flag_never_priced``: a security the data spine has still never
+    # priced UNPRICED_FLAG_AFTER_SESSIONS later is set ``yf_unlisted`` there. Cleared
+    # once any close is cached and by ``mark_unlisted``. NULL = priced, or not yet seen.
+    unpriced_since: Mapped[date | None] = mapped_column(nullable=True, default=None)
     asset_class: Mapped[str | None] = mapped_column(String(40), nullable=True)  # equity | etf | cash | …
     sector: Mapped[str | None] = mapped_column(String(60), nullable=True)  # canonical GICS label; resolved lazily
     # Country of domicile (yfinance ``Ticker.info['country']``, Title-Case, e.g.

@@ -21,9 +21,12 @@ from __future__ import annotations
 
 import argparse
 import logging
+import uuid
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -51,7 +54,12 @@ from api.services import prices as price_service
 from api.services.demo import REFERENCE_PORTFOLIO_ID
 from api.services.demo_namespace import is_demo_symbol
 from api.services.security_perf import market_today
-from portfolio_analytics.prices import fetch_latest_closes
+from portfolio_analytics.prices import PriceSource, fetch_latest_closes
+
+if TYPE_CHECKING:
+    from api.services import snapshot_gap
+
+_T = TypeVar("_T")
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +84,7 @@ def session_today() -> date:
     return market_today(_now())
 
 
-def _market_closes_published(today: date, *, source=None) -> bool:
+def _market_closes_published(today: date, *, source: PriceSource | None = None) -> bool:
     """True when the spine has published the EOD close for ``today``'s OWN session — the
     precondition for stamping a NAV snapshot under ``today`` without back-dating stale
     prices. SPY is the market-freshness proxy (always in the spine, always priceable).
@@ -196,7 +204,7 @@ def daily_refresh(
             logger.warning("demo household live pricing failed (non-fatal): %s", e)
             session.rollback()
 
-    def _best_effort(label: str, portfolio_id, fn):
+    def _best_effort(label: str, portfolio_id: uuid.UUID, fn: Callable[[], _T]) -> _T | None:
         """Run a derived backfill; on failure log a WARN and roll back its partial work
         so the next portfolio (and the already-committed price refresh) is unaffected.
         Returns the callable's result, or None if it raised.
@@ -472,6 +480,10 @@ def mark_unlisted(session: Session, symbol: str, *, unlisted: bool = True) -> in
     broker snapshot, never yfinance — flagging it drops it from the published holdings
     universe so the data spine stops asking yfinance for it (config#1029). Matches on
     ``symbol`` OR ``yf_symbol`` (case-insensitive), idempotent, returns rows updated.
+
+    Either way the decision is the operator's: ``--undo`` stores False, which the
+    publish-time auto-flag (``data_spine._flag_never_priced``) never overrides, and the
+    auto-flag's evidence clock is reset (alpha-engine-config-I16363).
     """
     sym = (symbol or "").strip().upper()
     if not sym:
@@ -483,6 +495,7 @@ def mark_unlisted(session: Session, symbol: str, *, unlisted: bool = True) -> in
     ).all()
     for row in rows:
         row.yf_unlisted = unlisted
+        row.unpriced_since = None
     session.commit()
     logger.info("mark_unlisted: %s → yf_unlisted=%s (%d security row(s))", sym, unlisted, len(rows))
     return len(rows)
@@ -590,7 +603,9 @@ def flex_sync_all(session: Session) -> int:
     return synced
 
 
-def _backfill_snapshot_gap(start: date, end: date, *, apply: bool, undo: bool, options=None) -> int:
+def _backfill_snapshot_gap(
+    start: date, end: date, *, apply: bool, undo: bool, options: snapshot_gap.Options | None = None
+) -> int:
     """CLI body for ``backfill-snapshot-gap``. Prints one JSON object (ids only, no names).
 
     ``options`` (a ``snapshot_gap.Options``) carries the opt-in methods of metron-ops-I361;
@@ -690,7 +705,7 @@ def _leg_prices_file(path: str) -> dict[str, dict[date, float]]:
     return out
 
 
-def _gap_options(args):
+def _gap_options(args: argparse.Namespace) -> snapshot_gap.Options:
     from api.services import snapshot_gap
 
     return snapshot_gap.Options(
