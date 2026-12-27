@@ -1,0 +1,5 @@
+/node_modules/
+/coverage/
+/local/
+/.next/
+/next-env.d.ts
