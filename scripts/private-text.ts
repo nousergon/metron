@@ -6,6 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, readlinkSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const CURRENCIES = 'USD SEK EUR GBP NOK DKK CHF JPY CAD AUD NZD HKD SGD CNY INR KRW BRL MXN ZAR PLN'.split(' ');
@@ -25,7 +26,7 @@ const SIGN = `(?:\\$(?!\\{)|(?<![A-Za-z])(?:${CURRENCIES.join('|')})(?![A-Za-z])
 const NUMBER = '([1-9]\\d{0,2}(?:[,._ \\u00a0\\u202f]\\d{3})+(?!\\d)|\\d+)';
 const AMOUNTS = [
   new RegExp(`${SIGN}\\s*[-+−]?${NUMBER}`, 'g'),
-  new RegExp(`(?<!\\d|\\d,|${POINT})${NUMBER}(?:[.,]\\d+)?\\s*${SIGN}`, 'g'),
+  new RegExp(`(?<!\\d|${POINT})${NUMBER}(?:[.,]\\d+)?\\s*${SIGN}`, 'g'),
 ];
 
 const DAY = '(?:3[01]|[12]\\d|0?[1-9])';
@@ -37,6 +38,7 @@ const NAMED_DAY = `${DAY}(?:st|nd|rd|th)?`;
 /** The year first, the year last with day and month in either order, and the month by its name. */
 const DATES = [
   `(?<!\\d)(?<year>\\d{4})([-/.])${MONTH}\\2${DAY}(?!\\d)`,
+  `(?<!\\d)(?<year>\\d{4})[- ]+${MONTH_NAME}[- ]*${NAMED_DAY}(?!\\d)`,
   `(?<!\\d)${DAY}([-/.])${DAY}\\1(?<year>\\d{4})(?!\\d)`,
   `(?<!\\d)${NAMED_DAY}[- ]+${MONTH_NAME},?[- ]*(?<year>\\d{4})(?!\\d)`,
   `${MONTH_NAME}[- ]*${NAMED_DAY}(?!\\d),?[- ]+(?<year>\\d{4})(?!\\d)`,
@@ -107,7 +109,7 @@ function messages(): string[] {
   });
 }
 
-if (import.meta.main) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: { text: { type: 'string' } } });
   let found: string[];
   if (values.text === undefined) {

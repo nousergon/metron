@@ -1,7 +1,7 @@
 /** The bad examples are made from parts while the tests run, so that this file passes the check itself. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -59,6 +59,11 @@ test('a small number or a template is refused as money', () => {
   assert.deepEqual(rules(`.${100} USD, USD .${100}`), []);
 });
 
+test('an amount in its own field of a comma-separated line gets in', () => {
+  const text = ['ZQAA', '2', `${['1500', '00'].join('.')} USD`].join(',');
+  assert.deepEqual(rules(text), ['amount of money']);
+});
+
 test('an answer is refused for its money', () => {
   assert.deepEqual(rules(`USD ${amount}`, ANSWER), []);
 });
@@ -79,6 +84,14 @@ test('a real date gets in when written another way', () => {
     `15th Mar ${year}`,
     ['15', 'Mar', year].join('-'),
   ];
+  for (const [index, text] of written(2027).entries()) {
+    assert.deepEqual(rules(text, 'src/core/a.ts'), ['date before 2028'], `example ${index}`);
+  }
+  for (const text of written(2028)) assert.deepEqual(rules(text, 'src/core/a.ts'), []);
+});
+
+test('a date with the year first and the month by name gets in', () => {
+  const written = (year: number) => [[year, 'March', 15].join(' '), [year, 'Mar', 15].join('-')];
   for (const [index, text] of written(2027).entries()) {
     assert.deepEqual(rules(text, 'src/core/a.ts'), ['date before 2028'], `example ${index}`);
   }
@@ -122,6 +135,10 @@ function run(files: Record<string, string>, args: string[] = [], prepare: string
     rmSync(folder, { recursive: true });
   }
 }
+
+test('the script does not depend on import.meta.main', () => {
+  assert.ok(!readFileSync(SCRIPT, 'utf8').includes('import.meta.main'));
+});
 
 const commit = (message: string) => ['commit', '--quiet', '--allow-empty', '--no-verify', '-m', message];
 const onMain = [commit('start'), ['update-ref', 'refs/remotes/origin/main', 'HEAD']];
