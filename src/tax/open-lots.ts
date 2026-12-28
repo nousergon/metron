@@ -70,7 +70,7 @@ export function openInDollars({
       leftOut.add(lot.account);
       continue;
     }
-    const price = prices[lot.symbol];
+    const price = Object.hasOwn(prices, lot.symbol) ? prices[lot.symbol] : undefined;
     const costRate =
       lot.acquired === null ? (lot.currency === 'USD' ? 1 : null) : rateOn(ratesByDay, lot.currency, lot.acquired);
     const valueRate = rateOn(ratesByDay, lot.currency, day);

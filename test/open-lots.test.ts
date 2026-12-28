@@ -135,3 +135,23 @@ test('a lot with an unknown day and a gain counts as short-term', () => {
   same(result.lots[0], { term: 'unknown', cost: 200, value: 300, gain: 100, loss: 0 });
   same(result, { shortTerm: 100, longTerm: 0, byLot: 100, total: 100 });
 });
+
+test('an inherited property does not supply a lot price', () => {
+  const result = openInDollars({
+    lots: [
+      { account: 'one', symbol: 'constructor', acquired: '2030-02-04', quantity: 5, costPerShare: 10, currency: 'USD' },
+    ],
+    taxableAccounts: ['one'],
+    prices: {},
+    ratesByDay: {},
+    day: '2030-12-02',
+    withoutHistory: [],
+  });
+  same(result, {
+    lots: [{ cost: 50, value: null, gain: null, loss: null }],
+    withoutPrice: 1,
+    shortTerm: 0,
+    losses: 0,
+    total: 0,
+  });
+});
