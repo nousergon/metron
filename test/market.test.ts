@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type TestContext, test } from 'node:test';
+import { zstdCompressSync } from 'node:zlib';
+import { type ColumnSource, parquetWriteBuffer } from 'hyparquet-writer';
+import { about, dayReturns, type History, history, quotes, rate } from '../src/data/market.ts';
+import { same } from './same.ts';
+
+function market(t: TestContext) {
+  const folder = mkdtempSync(join(tmpdir(), 'market-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  mkdirSync(join(folder, 'portfolio'));
+  mkdirSync(join(folder, 'rates'));
+  return folder;
+}
+
+const first = '2029-01-02';
+const last = '2029-01-03';
+const collector = { currency: 'USD', first, last };
+const columns: ColumnSource[] = [
+  { name: 'day', data: [last, first] },
+  { name: 'close', data: [51, 100], type: 'DOUBLE' },
+  { name: 'dividend', data: [0.5, null], type: 'DOUBLE' },
+  { name: 'split', data: [2, null], type: 'DOUBLE' },
+  { name: 'spin_off', data: [null, null], type: 'DOUBLE' },
+  { name: 'source', data: ['sample', 'sample'] },
+];
+
+function parquet(folder: string, path: string, columnData = columns, metadata: object = collector) {
+  const bytes = parquetWriteBuffer({
+    columnData,
+    codec: 'ZSTD',
+    compressors: { ZSTD: zstdCompressSync },
+    kvMetadata: [{ key: 'collector', value: JSON.stringify(metadata) }],
+  });
+  writeFileSync(join(folder, path), new Uint8Array(bytes));
+}
+
+test('a dividend on each new share counts twice after a split, even with newest rows first', async (t) => {
+  const folder = market(t);
+  parquet(folder, 'portfolio/ZQAA.parquet');
+  const prices = await history(folder, 'ZQAA');
+  assert.ok(prices);
+  same(prices, {
+    ...collector,
+    rows: [
+      { day: first, close: 100, source: 'sample' },
+      { day: last, close: 51 },
+    ],
+  });
+  same(dayReturns(prices, { dividends: true }), [0.03]);
+  same(dayReturns(prices, { dividends: false }), [0.02]);
+});
+
+test('a spin-off offsets the fall in price only on its own day', () => {
+  const prices: History = { ...collector, rows: [] };
+  const options = { dividends: true };
+  const row = { day: first, close: 100, dividend: null, split: null, spin_off: null, source: 'sample' };
+  same(dayReturns(prices, options), []);
+  prices.rows.push(row);
+  same(dayReturns(prices, options), []);
+  prices.rows.push({ ...row, day: last, close: 80, spin_off: 1.25 }, { ...row, day: '2029-01-04', close: 88 });
+  same(dayReturns(prices, options), [0, 0.1]);
+});
+
+test('a bad factor spoils one return and a bad close spoils both returns that use it', () => {
+  const rows = [100, 50, 55, 60, 66, 0, 10, 12].map((close, i) => ({
+    day: `2029-02-0${i + 1}`,
+    close,
+    dividend: null,
+    split: i === 1 ? 0 : null,
+    spin_off: i === 3 ? -1 : null,
+    source: 'sample',
+  }));
+  same(dayReturns({ ...collector, rows }, { dividends: true }), [null, 0.1, null, 0.1, null, null, 0.2]);
+});
+
+test('rates use the currency file and reject two closes for one day', async (t) => {
+  const folder = market(t);
+  parquet(folder, 'rates/EUR.parquet');
+  same(await rate(folder, 'EUR'), { ...collector, rows: [{ close: 100 }, { close: 51 }] });
+  parquet(folder, 'rates/EUR.parquet', [{ name: 'day', data: [first, first] }, ...columns.slice(1)]);
+  await assert.rejects(rate(folder, 'EUR'), /rates duplicate day/);
+});
+
+test('missing files are unknown and paths cannot stand in for names', async (t) => {
+  const folder = market(t);
+  assert.equal(await history(folder, 'ZQAA'), null);
+  assert.equal(await rate(folder, 'EUR'), null);
+  assert.equal(await about(folder), null);
+  assert.equal(await quotes(folder), null);
+  for (const name of ['../ZQAA', 'ZQAA/ZQBB', '..\\ZQAA']) {
+    await assert.rejects(history(folder, name), /Invalid symbol/);
+    await assert.rejects(rate(folder, name), /Invalid symbol/);
+  }
+});
+
+test('file errors identify the fault without disclosing the symbol', async (t) => {
+  const folder = market(t);
+  const path = 'portfolio/ZQAA.parquet';
+  writeFileSync(join(folder, path), 'ZQAA');
+  await assert.rejects(history(folder, 'ZQAA'), { message: 'Cannot read portfolio parquet metadata' });
+  parquet(folder, path, columns, { first, last });
+  await assert.rejects(history(folder, 'ZQAA'), { message: 'portfolio missing currency' });
+  parquet(folder, path, columns.slice(0, -1));
+  await assert.rejects(history(folder, 'ZQAA'), { message: 'portfolio missing column source' });
+  parquet(
+    folder,
+    path,
+    columns.map((column) => (column.name === 'close' ? { name: 'close', data: ['51', '100'] } : column)),
+  );
+  await assert.rejects(history(folder, 'ZQAA'), { message: 'Invalid portfolio column close' });
+  writeFileSync(join(folder, 'quotes.json'), 'ZQAA');
+  await assert.rejects(quotes(folder), { message: 'Invalid JSON in quotes.json' });
+});
+
+test('a suspect quote survives but one conflicting with history is listed separately', async (t) => {
+  const folder = market(t);
+  parquet(folder, 'portfolio/ZQAA.parquet');
+  parquet(folder, 'portfolio/ZQBB.parquet', columns, { ...collector, currency: 'EUR' });
+  const details = { name: 'Sample', kind: 'stock', sector: 'sample', currency: 'USD', last, problem: 'no update' };
+  const portfolio = { symbols: { ZQAA: details, ZQBB: details } };
+  writeFileSync(join(folder, 'portfolio.json'), JSON.stringify(portfolio));
+  assert.deepEqual(await about(folder), portfolio);
+  const quote = {
+    last: 51,
+    at: `${last}T12:00:00Z`,
+    day: last,
+    previous: 50,
+    previous_day: first,
+    currency: 'USD',
+    suspect: true,
+  };
+  writeFileSync(join(folder, 'quotes.json'), JSON.stringify({ quotes: { ZQAA: quote, ZQBB: quote } }));
+  assert.deepEqual(await quotes(folder), { quotes: { ZQAA: quote }, otherCurrency: ['ZQBB'] });
+});
