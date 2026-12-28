@@ -42,8 +42,8 @@ interface Payment {
   time: number;
 }
 
-/** The sign of the discounted sum, 0 if it is zero up to rounding, `null` out of range. */
-function signAt(payments: Payment[], rate: number): number | null {
+/** The sign of the discounted sum, and whether it is zero up to rounding; `null` out of range. */
+function signAt(payments: Payment[], rate: number): { sign: number; nearZero: boolean } | null {
   let sum = 0;
   let size = 0;
   for (const payment of payments) {
@@ -52,7 +52,7 @@ function signAt(payments: Payment[], rate: number): number | null {
     size += Math.abs(term);
   }
   if (!Number.isFinite(size)) return null;
-  return Math.abs(sum) <= size * ROUNDING_PART ? 0 : Math.sign(sum);
+  return { sign: Math.sign(sum), nearZero: Math.abs(sum) <= size * ROUNDING_PART };
 }
 
 /**
@@ -84,30 +84,32 @@ function slopeOf(payments: Payment[]): Payment[] | null {
  * `turns`, the zeros of its slope.
  */
 function ratesBetween(payments: Payment[], turns: number[]): number[] | null {
-  const marks: { rate: number; sign: number }[] = [];
+  const marks: { rate: number; sign: number; nearZero: boolean }[] = [];
   for (const rate of [RATE_LOW, ...turns, RATE_HIGH]) {
-    const sign = signAt(payments, rate);
-    if (sign === null) return null;
-    marks.push({ rate, sign });
+    const at = signAt(payments, rate);
+    if (at === null) return null;
+    marks.push({ rate, ...at });
   }
 
   const rates: number[] = [];
   for (const [index, mark] of marks.entries()) {
-    if (mark.sign === 0) rates.push(mark.rate);
+    // At a turn the sum can only touch zero, so there rounding is allowed for.
+    if (mark.nearZero) rates.push(mark.rate);
     const next = marks[index + 1];
     if (!next || mark.sign * next.sign >= 0) continue;
     let low = mark.rate;
     let high = next.rate;
+    // Halved to the end: beside large terms, a sum that is zero up to rounding can still be far from zero.
     for (let round = 0; round < 200; round++) {
       const middle = (low + high) / 2;
       if (middle === low || middle === high) break;
-      const sign = signAt(payments, middle);
-      if (sign === null) return null;
-      if (sign === 0) {
+      const at = signAt(payments, middle);
+      if (at === null) return null;
+      if (at.sign === 0) {
         low = high = middle;
         break;
       }
-      if (sign === mark.sign) low = middle;
+      if (at.sign === mark.sign) low = middle;
       else high = middle;
     }
     rates.push((low + high) / 2);
@@ -115,19 +117,26 @@ function ratesBetween(payments: Payment[], turns: number[]): number[] | null {
   return rates;
 }
 
-/** As `ratesBetween`, with the turns found from slope to slope: a loop, as payments can change sign very often. */
-function allRates(payments: Payment[]): number[] | null {
-  const slopes = [payments];
-  for (let next = slopeOf(payments); next; next = slopeOf(next)) slopes.push(next);
+/**
+ * The rates of `payments`, with the turns found from its slope, the slope of that one, and so on for `count` of them;
+ * `turns` are the rates of the one after the last. Slopes are made again when needed: keeping all of them takes memory
+ * by the square of the number of payments.
+ */
+function ratesThrough(payments: Payment[], count: number, turns: number[]): number[] | null {
+  if (count === 1) return ratesBetween(payments, turns);
+  const half = Math.floor(count / 2);
+  let middle = payments;
+  for (let index = 0; index < half; index++) middle = slopeOf(middle) as Payment[];
+  const found = ratesThrough(middle, count - half, turns);
+  return found && ratesThrough(payments, half, found);
+}
 
-  // The last has no change of sign, so no rate.
-  let rates: number[] = [];
-  for (let index = slopes.length - 2; index >= 0; index--) {
-    const found = ratesBetween(slopes[index] as Payment[], rates);
-    if (!found) return null;
-    rates = found;
-  }
-  return rates;
+/** As `ratesBetween`, with the turns found from slope to slope. */
+function allRates(payments: Payment[]): number[] | null {
+  // Counted in a loop, as payments can change sign very often. The last slope has no change of sign, so no rate.
+  let count = 0;
+  for (let next = slopeOf(payments); next; next = slopeOf(next)) count++;
+  return count === 0 ? [] : ratesThrough(payments, count, []);
 }
 
 /** The rate at which the dated payments are worth nothing today. */
@@ -212,11 +221,10 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
   return { perYear: fitting[0] ?? null };
 }
 
-function perYear(value: number | null, days: number): number | null {
-  if (value === null || days < 30) return null;
-  const base = 1 + value;
-  if (!(base > 0)) return null;
-  const result = base ** (365 / days) - 1;
+/** `logGrowth` is the logarithm of what one became: as a return it can round to -1. */
+function perYear(logGrowth: number, days: number): number | null {
+  if (days < 30 || logGrowth === -Infinity) return null;
+  const result = Math.expm1((logGrowth * 365) / days);
   return Number.isFinite(result) ? result : null;
 }
 
@@ -237,16 +245,21 @@ export function returns(points: Point[]): Returns {
   }
 
   const daily: number[] = [];
+  let growth = 1;
+  // Kept beside the product, which can round to 0 although not everything was lost.
+  let logGrowth = 0;
+  let belowZero = false;
   for (const [index, point] of points.entries()) {
     if (index === 0) continue;
     const before = points[index - 1];
     if (before && before.value > 0) {
-      daily.push((point.value - point.flow) / before.value - 1);
+      const factor = (point.value - point.flow) / before.value;
+      daily.push(factor - 1);
+      growth *= factor;
+      logGrowth += Math.log(Math.abs(factor));
+      if (factor < 0) belowZero = !belowZero;
     }
   }
-
-  let growth = 1;
-  for (const one of daily) growth *= 1 + one;
   const timeWeighted = growth - 1;
 
   let netFlow = 0;
@@ -269,7 +282,7 @@ export function returns(points: Point[]): Returns {
   return {
     daily,
     timeWeighted,
-    timeWeightedPerYear: perYear(timeWeighted, days),
+    timeWeightedPerYear: belowZero ? null : perYear(logGrowth, days),
     moneyWeighted,
     moneyWeightedPerYear: days < 30 ? null : rate,
     netFlow,

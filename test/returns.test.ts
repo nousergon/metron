@@ -134,3 +134,22 @@ test('yearly-rate: a huge payment beside a small one gives null, not a full call
   ];
   same(yearlyRate(flows), { perYear: null });
 });
+
+test('yearly-rate: a sum that is small only beside large terms does not end the halving early', () => {
+  const flows = [
+    { day: '2001-01-01', amount: -100 },
+    { day: '2002-01-01', amount: 12.5 },
+    { day: '2020-12-27', amount: -100 },
+    { day: '2021-12-27', amount: 12.5 },
+  ];
+  same(yearlyRate(flows), { perYear: -0.875 }, { perYear: 1e-6 });
+});
+
+test('returns: a period return that rounds to -1 keeps its yearly figure', () => {
+  const points = Array.from({ length: 21 }, (_, index) => ({
+    day: `${2001 + index}-01-01`,
+    value: 100,
+    flow: index === 0 ? 0 : 90,
+  }));
+  same(returns(points), { timeWeighted: -1, timeWeightedPerYear: -0.89984227 }, { timeWeightedPerYear: 1e-6 });
+});
