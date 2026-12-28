@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Account, AccountPosition, Activity, Balance } from 'snaptrade-typescript-sdk';
+import { readTransactions } from '../core/transactions.ts';
 import { readLine, type Statement } from '../data/statement.ts';
 
 type Details = Pick<Account, 'raw_type' | 'sync_status'>;
@@ -120,11 +121,11 @@ function positions({ positions, balances }: Answers) {
 }
 
 function transaction(one: Entry) {
-  if (one.instrument?.kind.includes('option')) return null;
+  if (one.instrument?.kind?.includes('option')) return null;
   const key = one.external_reference_id || one.id || one.transaction_id;
   const symbol = one.instrument?.symbol;
   const currency = one.priced_in?.code ?? one.instrument?.currency;
-  const base = { key, date: one.date.slice(0, 10), currency, symbol };
+  const base = { key, date: one.date?.slice(0, 10), currency, symbol };
   const signed = Number(one.amount);
   const amount = Math.abs(signed);
   const units = Number(one.units);
@@ -145,7 +146,8 @@ function transaction(one: Entry) {
     case 'SUBSTITUTE_DIVIDEND':
     case 'CAPITAL_GAINS_LONG':
     case 'CAPITAL_GAINS_SHORT':
-      return { ...base, kind: 'dividend', amount };
+      // A reversal has no kind of ours: as a dividend it would add the income a second time.
+      return signed < 0 ? null : { ...base, kind: 'dividend', amount };
     case 'INTEREST':
     case 'FEE':
     case 'TAX':
@@ -162,6 +164,34 @@ function transaction(one: Entry) {
     default:
       return null;
   }
+}
+
+function readable(row: NonNullable<ReturnType<typeof transaction>>, account: string) {
+  if (!row.key) return false;
+  try {
+    readTransactions([{ ...row, account }]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Gives rows that share a key, such as a dividend and its reinvestment, each their own. */
+function ownKeys<T extends { key: string; kind: string }>(rows: T[]): T[] {
+  const sharing = new Map<string, number>();
+  for (const { key } of rows) sharing.set(key, (sharing.get(key) ?? 0) + 1);
+  const used = new Map<string, number>();
+  // Count from the oldest, so that a newer row doesn't move the keys of those before it.
+  return rows
+    .toReversed()
+    .map((row) => {
+      if (sharing.get(row.key) === 1) return row;
+      const key = `${row.key}:${row.kind}`;
+      const count = (used.get(key) ?? 0) + 1;
+      used.set(key, count);
+      return { ...row, key: count === 1 ? key : `${key}:${count}` };
+    })
+    .toReversed();
 }
 
 export function readAccount(answers: Answers | Failed, account: Omit<Statement['account'], 'taxType'>): Result {
@@ -199,22 +229,22 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
       age <= 3 * 86_400_000;
     const skipped = new Map<string, number>();
     const seen = new Set<string>();
-    const transactions = [];
+    const read = [];
     for (const one of answers.transactions) {
       const row = transaction(one);
-      if (!row) {
+      if (!row || !readable(row, account.id)) {
         skipped.set(one.type, (skipped.get(one.type) ?? 0) + 1);
         continue;
       }
-      // A broker reference or a distinct execution time distinguishes otherwise identical purchases.
-      if (!one.external_reference_id && one.id) {
-        const { key, ...fields } = row;
-        const signature = JSON.stringify([one.date, fields]);
-        if (seen.has(signature)) continue;
-        seen.add(signature);
+      // Pages can overlap: only a row repeated whole, with their id, is the same one.
+      if (one.id) {
+        const whole = JSON.stringify(one);
+        if (seen.has(whole)) continue;
+        seen.add(whole);
       }
-      transactions.push(row);
+      read.push(row as typeof row & { key: string });
     }
+    const transactions = ownKeys(read);
     const statement = readLine({ ...empty, holdings: { complete, rows }, cash, transactions });
     if (statement.type !== 'statement') throw new Error('Invalid statement');
     return {

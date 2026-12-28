@@ -54,20 +54,68 @@ test('incomplete, unavailable and expired holdings cannot clear an account', () 
   }
 });
 
-test('a replacement id keeps the first key while two equally sized purchases keep their broker references', () => {
-  const transactions = [
-    buy,
-    { ...buy, id: 'replacement' },
-    { ...buy, id: 'second', external_reference_id: 'trade-a' },
-    { ...buy, id: 'third', external_reference_id: 'trade-b' },
-  ];
+test('two real purchases of the same size at the same time stay two', () => {
+  const transactions = [buy, { ...buy, id: 'second' }];
   same(readAccount({ ...answers, transactions }, account), {
     transactionsComplete: true,
     transactions: [
       { kind: 'buy', key: 'first', quantity: 2, price: 6, amount: 12 },
-      { key: 'trade-a' },
-      { key: 'trade-b' },
+      { kind: 'buy', key: 'second', quantity: 2, price: 6, amount: 12 },
     ],
+  });
+});
+
+test('the broker reference is the key before their id, which can change', () => {
+  const transactions = [{ ...buy, external_reference_id: 'trade-a' }];
+  same(readAccount({ ...answers, transactions }, account).transactions, [{ key: 'trade-a' }]);
+});
+
+test('rows sharing a broker reference are all kept under their own keys', () => {
+  const one = { ...buy, external_reference_id: 'shared' };
+  const transactions = [
+    { ...one, type: 'REI' },
+    { ...one, id: 'income', type: 'DIVIDEND', amount: '12' },
+    { ...one, id: 'second' },
+    { ...one, id: 'third' },
+  ];
+  same(readAccount({ ...answers, transactions }, account), {
+    transactionsComplete: true,
+    transactions: [
+      { key: 'shared:reinvest' },
+      { key: 'shared:dividend' },
+      { key: 'shared:buy:2' },
+      { key: 'shared:buy' },
+    ],
+  });
+});
+
+test('a row repeated by overlapping pages is read once', () => {
+  same(readAccount({ ...answers, transactions: [buy, { ...buy }] }, account).transactions, [{ key: 'first' }]);
+});
+
+test('a row that cannot be read is counted and leaves the rest of the account', () => {
+  const transactions = [
+    { ...buy, type: 'FEE', amount: '0' },
+    { type: 'DIVIDEND', date, instrument, id: 'no-amount' },
+    { ...buy, type: 'INTEREST', amount: '0' },
+    { ...buy, id: undefined },
+    buy,
+  ];
+  same(readAccount({ ...answers, transactions }, account), {
+    holdings: { complete: true },
+    cash: [],
+    transactions: [{ key: 'first' }],
+    transactionsComplete: false,
+    skipped: { FEE: 1, DIVIDEND: 1, INTEREST: 1, BUY: 1 },
+  });
+});
+
+test('a reversed dividend is not recorded as a second one', () => {
+  const transactions = ['DIVIDEND', 'SUBSTITUTE_DIVIDEND'].map((type) => ({ ...buy, type, amount: '-3' }));
+  same(readAccount({ ...answers, transactions }, account), {
+    transactions: [],
+    transactionsComplete: false,
+    skipped: { DIVIDEND: 1, SUBSTITUTE_DIVIDEND: 1 },
   });
 });
 
