@@ -52,3 +52,27 @@ test('a position weighs days held by shares and has no cost if one lot has none'
     { account: 'two', shares: 3, cost: null, averageCost: null, firstDay: null, meanDaysHeld: null },
   ]);
 });
+
+test('less than 1e-9 of a share is never bought, sold or brought back by a split', () => {
+  const one = { account: 'one', symbol: 'ZQAA' };
+  const result = lots(
+    readTransactions([
+      { ...one, date: '2030-01-07', kind: 'buy', quantity: 1e-6, price: 10 },
+      { ...one, date: '2030-01-08', kind: 'buy', quantity: 10_000, price: 1 },
+      { ...one, date: '2030-02-04', kind: 'split', ratio: 0.0001 },
+      { ...one, date: '2030-03-04', kind: 'split', ratio: 10_000 },
+      { ...one, date: '2030-04-01', kind: 'buy', quantity: 1e-10, price: 2, fees: 1 },
+      { ...one, date: '2030-06-03', kind: 'sell', quantity: 1e-10, price: 2, fees: 1 },
+      { ...one, date: '2030-06-03', kind: 'sell', quantity: 1, price: 2 },
+    ]),
+  );
+  same(
+    result.closed.map((part) => part.acquired),
+    ['2030-01-08'],
+  );
+  same(
+    result.open.map((lot) => lot.quantity),
+    [9999],
+  );
+  same(result.cash, { one: -9998.00001 });
+});

@@ -119,6 +119,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
     switch (one.kind) {
       case 'buy':
       case 'reinvest': {
+        if (one.quantity < NOTHING) break;
         const fees = one.fees ?? 0;
         // Without a price the amount is the cost, and the fees are already in it.
         const cost = one.price ? one.quantity * one.price + fees : (one.amount ?? 0);
@@ -131,6 +132,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
         break;
       }
       case 'sell': {
+        if (one.quantity < NOTHING) break;
         const sold = holdingOf(account, one.symbol);
         const perShare = one.price - (one.fees ?? 0) / one.quantity;
         const parts = take(sold.lots, one.quantity);
@@ -145,12 +147,16 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
         move(one.quantity * perShare);
         break;
       }
-      case 'split':
-        for (const lot of holdingOf(account, one.symbol).lots) {
+      case 'split': {
+        const split = holdingOf(account, one.symbol);
+        for (const lot of split.lots) {
           lot.quantity *= one.ratio;
           if (lot.costPerShare !== null) lot.costPerShare /= one.ratio;
         }
+        // A reverse split can leave a lot with nothing: it is gone, so no sale or later split finds it.
+        split.lots = split.lots.filter((lot) => lot.quantity >= NOTHING);
         break;
+      }
       case 'transfer-in': {
         const { symbol, quantity, costPerShare } = one;
         const known =
@@ -207,8 +213,6 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
       continue;
     }
     for (const { acquired, quantity, costPerShare } of held) {
-      // A reverse split can leave less than nothing worth naming.
-      if (quantity < NOTHING) continue;
       const cost = costPerShare === null ? null : quantity * costPerShare;
       open.push({ account, symbol, acquired, quantity, costPerShare, cost });
     }
