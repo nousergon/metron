@@ -7,5 +7,13 @@ Being built. Needs Node 24 or newer.
 | Command         | What it does                                         |
 | --------------- | ---------------------------------------------------- |
 | `npm ci`        | Installs the packages                                |
-| `npm run check` | Runs the linter, the type check and the tests        |
+| `npm run check` | Checks boundaries, lint, types, tests and the build  |
 | `npm run fix`   | Corrects the format, and what the linter can correct |
+
+## Add a feature
+
+1. Copy `src/features/about/` to `src/features/{name}/`.
+2. In `feature.ts`, set the folder name, menu title and `uses` from `holdings`, `history` and `market`.
+3. Export the page component as default in `page.tsx`. Its props are the data named in `uses`.
+4. Add `(await import('./{name}/feature.ts')).default,` to `src/features/list.ts`. List order sets the menu and the first page opens at `/`.
+5. Run `npm run check`, then `npm run start:web` and visit `http://localhost:3000/{name}`.
