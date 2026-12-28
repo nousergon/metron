@@ -41,3 +41,14 @@ test('returns: fewer than two points give null for every return', () => {
     });
   }
 });
+
+test('returns: a late first deposit after an empty start gives no false huge rate', () => {
+  const points = [
+    { day: '2030-01-01', value: 0, flow: 0 },
+    { day: '2030-07-20', value: 500, flow: 500 },
+    { day: '2031-07-20', value: 50, flow: 0 },
+  ];
+  // A tenth is left after one year, and the period is 565 days long.
+  const expected = { moneyWeighted: 0.1 ** (565 / 365) - 1, moneyWeightedPerYear: -0.9 };
+  same(returns(points), expected, LOOSER);
+});

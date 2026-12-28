@@ -30,12 +30,14 @@ function daysBetween(from: string, to: string): number {
 
 /** The rate at which the dated payments are worth nothing today. */
 export function yearlyRate(flows: Flow[]): { perYear: number | null } {
-  const hasIn = flows.some((one) => one.amount < 0);
-  const hasOut = flows.some((one) => one.amount > 0);
-  const first = flows[0];
+  // An amount of zero is no payment: counted as the first one, it lets a huge rate pass for a root.
+  const paid = flows.filter((one) => one.amount !== 0);
+  const hasIn = paid.some((one) => one.amount < 0);
+  const hasOut = paid.some((one) => one.amount > 0);
+  const first = paid[0];
   if (!first || !hasIn || !hasOut) return { perYear: null };
 
-  const payments = flows.map((one) => ({
+  const payments = paid.map((one) => ({
     amount: one.amount,
     time: daysBetween(first.day, one.day) / 365,
   }));
