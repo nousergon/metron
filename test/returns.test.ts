@@ -38,6 +38,15 @@ test('yearly-rate: a day whose payments cancel up to rounding is no payment', ()
   same(yearlyRate(flows), { perYear: null }, { perYear: 1e-6 });
 });
 
+test('yearly-rate: a day that sums to exactly the cutoff is still a payment', () => {
+  const flows = [
+    { day: '2030-01-01', amount: -15_000_000_000 },
+    { day: '2030-01-01', amount: 14_999_999_985 },
+    { day: '2031-01-01', amount: 16.5 },
+  ];
+  same(yearlyRate(flows), { perYear: 0.1 }, { perYear: 1e-6 });
+});
+
 test('yearly-rate: a rate outside the allowed range is null', () => {
   for (const amount of [151, 0.00005]) {
     const flows = [

@@ -23,7 +23,9 @@ export interface Returns {
 }
 
 const DAY_MS = 86_400_000;
-const DAY_PART = 1e-9;
+// A day's sum is zero if this many times it is still below the day's largest payment.
+// Multiplying by it is safe at the cutoff: `largest * 1e-9` can round up past a sum that is exactly there.
+const DAY_PARTS = 1e9;
 const RATE_LOW = 0.0001;
 const RATE_HIGH = 101;
 const RATE_POINTS = 1001;
@@ -53,7 +55,7 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
   }
   // A day that sums to zero is no payment: counted as the first one, it lets a huge rate pass for a root.
   const paid = Array.from(byDay, ([day, { amount, largest }]) => ({ day, amount, largest }))
-    .filter((one) => one.amount !== 0 && Math.abs(one.amount) >= one.largest * DAY_PART)
+    .filter((one) => one.amount !== 0 && Math.abs(one.amount) * DAY_PARTS >= one.largest)
     .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   const hasIn = paid.some((one) => one.amount < 0);
   const hasOut = paid.some((one) => one.amount > 0);
