@@ -1,10 +1,13 @@
 import { type Flow, yearlyRate } from './returns.ts';
 import type { Transaction } from './transactions.ts';
 
-export type Observation = {
+type Cash = number | Record<string, number> | null;
+type RatesByDay = Readonly<Record<string, Readonly<Record<string, number>>>>;
+
+export type Observation<T extends Cash = number | null> = {
   day: string;
   holdings: number;
-  cash: number | null;
+  cash: T;
   shares: Record<string, number>;
   cashFrom?: string;
 };
@@ -19,22 +22,59 @@ type Day = {
   addsUp: boolean;
 };
 
+function balances(cash: Cash) {
+  return new Map(Object.entries(typeof cash === 'number' ? { USD: cash } : (cash ?? {})));
+}
+
+function add(cash: Map<string, number>, currency: string, amount: number) {
+  cash.set(currency, (cash.get(currency) ?? 0) + amount);
+}
+
+function rateOn(ratesByDay: RatesByDay, currency: string, day: string): number | null {
+  if (currency === 'USD') return 1;
+  const rates = ratesByDay[currency];
+  if (!rates) return null;
+  if (rates[day] !== undefined) return rates[day];
+  let latest = '';
+  for (const date of Object.keys(rates)) {
+    if (date < day && date > latest) latest = date;
+  }
+  return rates[latest] ?? null;
+}
+
+function value(one: Observation<Cash>, rates: RatesByDay): number | null {
+  if (one.cash === null) return null;
+  let total = one.holdings;
+  for (const [currency, amount] of balances(one.cash)) {
+    if (amount === 0) continue;
+    const rate = rateOn(rates, currency, one.day);
+    if (rate === null) return null;
+    total += amount * rate;
+  }
+  return total;
+}
+
 /** Adds the accounts observed on one evening. */
-export function together(observations: readonly Observation[]): Observation {
+export function together(observations: readonly Observation[]): Observation;
+export function together(observations: readonly Observation<Cash>[]): Observation<Cash>;
+export function together(observations: readonly Observation<Cash>[]): Observation<Cash> {
   const first = observations[0];
   if (!first) throw new Error('Expected an account to combine');
   const shares = new Map<string, number>();
   let holdings = 0;
-  let cash: number | null = 0;
+  const totals = new Map<string, number>();
   for (const one of observations) {
     if (one.day !== first.day) throw new Error('Accounts must be observed on the same day');
     holdings += one.holdings;
-    cash = cash === null || one.cash === null ? null : cash + one.cash;
+    for (const [currency, amount] of balances(one.cash)) add(totals, currency, amount);
     for (const [symbol, quantity] of Object.entries(one.shares)) {
       shares.set(symbol, (shares.get(symbol) ?? 0) + quantity);
     }
   }
-  const result: Observation = { day: first.day, holdings, cash, shares: Object.fromEntries(shares) };
+  let cash: Cash = Object.fromEntries(totals);
+  if (observations.some((one) => one.cash === null)) cash = null;
+  else if (observations.every((one) => typeof one.cash === 'number')) cash = totals.get('USD') ?? 0;
+  const result: Observation<Cash> = { day: first.day, holdings, cash, shares: Object.fromEntries(shares) };
   if (observations.some((one) => one.cashFrom !== first.cashFrom)) {
     // Sorted, so that the order of the accounts is no change of source.
     result.cashFrom = JSON.stringify(observations.map((one) => one.cashFrom).toSorted());
@@ -48,30 +88,56 @@ function close(actual: number, expected: number, tolerance: number): boolean {
   return Math.abs(actual - expected) <= tolerance + 1e-12 * Math.max(Math.abs(actual), Math.abs(expected));
 }
 
-function changes(from: Observation, to: Observation, transactions: Transaction[], flows: Flow[]) {
+function matches(expected: Map<string, number>, actual: Map<string, number>, tolerance: number) {
+  const keys = new Set([...expected.keys(), ...actual.keys()]);
+  return Array.from(keys).every((key) => close(actual.get(key) ?? 0, expected.get(key) ?? 0, tolerance));
+}
+
+function changes(
+  from: Observation<Cash>,
+  to: Observation<Cash>,
+  transactions: Transaction[],
+  flows: Flow[],
+  rates: RatesByDay,
+) {
+  const cash = balances(from.cash);
+  let missingRate: string | null = null;
   const shares = new Map(Object.entries(from.shares));
   let missingValue = false;
   let outsideMoney = 0;
-  let price = to.holdings - from.holdings;
   let income = 0;
   let costs = 0;
   // Each account records a split for itself, but the combined shares split only once.
   const splits = new Map<string, string>();
   for (const one of transactions) {
+    const currency = one.currency ?? 'USD';
+    const rate = one.kind === 'split' ? 1 : rateOn(rates, currency, one.date);
+    if (rate === null) {
+      missingRate ??= one.date;
+      continue;
+    }
     let outside = 0;
     switch (one.kind) {
       case 'deposit':
-        outside = one.amount;
+      case 'withdrawal': {
+        const amount = one.kind === 'deposit' ? one.amount : -one.amount;
+        add(cash, currency, amount);
+        outside = amount * rate;
         break;
-      case 'withdrawal':
-        outside = -one.amount;
+      }
+      case 'exchange':
+        if (rateOn(rates, one.toCurrency, one.date) === null) missingRate ??= one.date;
+        add(cash, currency, -one.amount);
+        add(cash, one.toCurrency, one.toAmount);
         break;
       case 'dividend':
       case 'interest':
-        income += one.amount;
+        add(cash, currency, one.amount);
+        income += one.amount * rate;
         break;
       case 'fee':
-        costs += one.amount;
+        add(cash, currency, -one.amount);
+        costs += one.amount * rate;
         break;
       case 'split': {
         const split = JSON.stringify([one.date, one.symbol, one.ratio]);
@@ -85,8 +151,7 @@ function changes(from: Observation, to: Observation, transactions: Transaction[]
         const sign = one.kind === 'transfer-in' ? 1 : -1;
         shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
         if (one.marketValue === undefined || one.marketValue === null) missingValue = true;
-        else outside = sign * one.marketValue;
-        price -= outside;
+        else outside = sign * one.marketValue * rate;
         break;
       }
       case 'buy':
@@ -96,8 +161,9 @@ function changes(from: Observation, to: Observation, transactions: Transaction[]
         shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
         const fees = one.fees ?? 0;
         // An amount given in place of a purchase price already includes the fees.
-        price -= sign * (one.price ? one.quantity * one.price : (one.amount ?? 0) - fees);
-        costs += fees;
+        const amount = one.price ? sign * one.quantity * one.price + fees : (one.amount ?? 0);
+        add(cash, currency, -amount);
+        costs += fees * rate;
         break;
       }
     }
@@ -107,12 +173,9 @@ function changes(from: Observation, to: Observation, transactions: Transaction[]
     }
   }
 
-  const actual = new Map(Object.entries(to.shares));
-  const symbols = new Set([...shares.keys(), ...actual.keys()]);
-  const sharesMatch = Array.from(symbols).every((symbol) =>
-    close(actual.get(symbol) ?? 0, shares.get(symbol) ?? 0, 1e-6),
-  );
-  return { outsideMoney, price, income, costs, sharesMatch, missingValue };
+  const sharesMatch = matches(shares, new Map(Object.entries(to.shares)), 1e-6);
+  const cashMatches = matches(cash, balances(to.cash), 0.01);
+  return { outsideMoney, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
 }
 
 function unavailable(days: Day[], reason: string) {
@@ -120,18 +183,21 @@ function unavailable(days: Day[], reason: string) {
 }
 
 /** Whole-account returns, with outside money invested from the start of each interval. */
-export function accountReturn(input: { observations: readonly Observation[]; transactions: readonly Transaction[] }) {
+export function accountReturn(input: {
+  observations: readonly Observation<Cash>[];
+  transactions: readonly Transaction[];
+  ratesByDay?: RatesByDay;
+}) {
   const observations = input.observations.toSorted((a, b) => a.day.localeCompare(b.day));
   const transactions = input.transactions.toSorted((a, b) => a.date.localeCompare(b.date));
-  if (transactions.some((one) => (one.currency ?? 'USD') !== 'USD' || one.kind === 'exchange')) {
-    throw new Error('Account returns require USD transactions');
-  }
+  const rates = input.ratesByDay ?? {};
   let from = observations[0];
   if (!from || observations.length < 2) return unavailable([], 'Need at least two observations');
 
   const days: Day[] = [];
   const flows: Flow[] = [];
-  if (from.cash !== null) flows.push({ day: from.day, amount: -(from.holdings + from.cash) });
+  let opening = value(from, rates);
+  if (opening !== null) flows.push({ day: from.day, amount: -opening });
   let reason: string | null = null;
   let after = 1;
   let before = 1;
@@ -149,8 +215,9 @@ export function accountReturn(input: { observations: readonly Observation[]; tra
   through(from.day);
   for (const to of observations.slice(1)) {
     if (from.day === to.day) throw new Error('Duplicate observation day');
-    const change = changes(from, to, through(to.day), flows);
-    const { outsideMoney, price, income, sharesMatch } = change;
+    const change = changes(from, to, through(to.day), flows, rates);
+    const closing = value(to, rates);
+    const { outsideMoney, income, sharesMatch } = change;
     const day: Day = {
       to: to.day,
       outsideMoney,
@@ -165,17 +232,19 @@ export function accountReturn(input: { observations: readonly Observation[]; tra
       day.income = null;
       day.costs = null;
       reason ??= from.cashFrom !== to.cashFrom ? `${to.day} cash source changed` : `${to.day} cash unknown`;
+    } else if (opening === null || closing === null || change.missingRate !== null) {
+      day.income = null;
+      day.costs = null;
+      const missing = opening === null ? from.day : (change.missingRate ?? to.day);
+      reason ??= `${to.day} missing exchange rate${missing === to.day ? '' : ` for ${missing}`}`;
     } else {
-      const opening = from.holdings + from.cash;
-      const closing = to.holdings + to.cash;
       const base = opening + outsideMoney;
       if (change.missingValue) reason ??= `${to.day} shares transferred without market value`;
       else if (!sharesMatch) reason ??= `${to.day} shares do not add up`;
-      else if (!close(closing, base + price + income - change.costs, 0.01))
-        reason ??= `${to.day} value does not add up`;
+      else if (!change.cashMatches) reason ??= `${to.day} value does not add up`;
       else {
         day.addsUp = true;
-        day.price = price;
+        day.price = closing - base - income + change.costs;
       }
       if (day.addsUp && base <= 0) reason ??= `${to.day} starting value with outside money is zero or less`;
       else if (day.addsUp) {
@@ -186,10 +255,11 @@ export function accountReturn(input: { observations: readonly Observation[]; tra
         costs += change.costs;
       }
     }
+    opening = closing;
     from = to;
   }
   if (reason !== null) return unavailable(days, reason);
-  if (from.cash !== null) flows.push({ day: from.day, amount: from.holdings + from.cash });
+  if (opening !== null) flows.push({ day: from.day, amount: opening });
   return {
     days,
     reason,
