@@ -58,10 +58,15 @@ export type ValuesResult = {
   };
 };
 
+function own<T>(map: Record<string, T | undefined> | undefined, key: string): T | undefined {
+  if (map === undefined || !Object.hasOwn(map, key)) return undefined;
+  return map[key];
+}
+
 function rateOf(currency: string, rates: ValuesInput['rates']): number | null {
   if (currency === 'USD') return 1;
-  const rate = rates[currency];
-  return typeof rate === 'number' ? rate : null;
+  const rate = own(rates, currency);
+  return typeof rate === 'number' && rate !== 1 ? rate : null;
 }
 
 /** Values each holding in its own currency and in dollars, and sums the known ones. */
@@ -78,8 +83,8 @@ export function values(input: ValuesInput): ValuesResult {
   let previousValueSum = 0;
 
   for (const holding of input.holdings) {
-    const quote = input.quotes?.[holding.symbol];
-    const close = input.closes[holding.symbol];
+    const quote = own(input.quotes, holding.symbol);
+    const close = own(input.closes, holding.symbol);
     const rate = rateOf(holding.currency, input.rates);
 
     let price: number | null = null;
@@ -101,7 +106,8 @@ export function values(input: ValuesInput): ValuesResult {
 
     if (holding.brokerValue !== undefined && price !== null) {
       const byPrice = holding.quantity * price;
-      if (byPrice < holding.brokerValue * 0.5 || byPrice > holding.brokerValue * 2) {
+      const tolerance = Math.max(Math.abs(byPrice), Math.abs(holding.brokerValue)) * 1e-9;
+      if (byPrice < holding.brokerValue * 0.5 - tolerance || byPrice > holding.brokerValue * 2 + tolerance) {
         price = holding.brokerValue / holding.quantity;
         priceDay = holding.brokerDay ?? null;
         priceFrom = 'broker';
@@ -115,13 +121,7 @@ export function values(input: ValuesInput): ValuesResult {
     const gain = value !== null && cost !== null ? value - cost : null;
     const gainShare =
       valueLocal !== null && costLocal !== null && costLocal !== 0 ? (valueLocal - costLocal) / costLocal : null;
-    // After the split check the shares don't fit the quote: take those that the broker's value stands for.
-    let dayQuantity: number | null = holding.quantity;
-    if (quote && priceFrom === 'broker') {
-      dayQuantity = valueLocal !== null && quote.last !== 0 ? valueLocal / quote.last : null;
-    }
-    const dayChange =
-      quote && rate !== null && dayQuantity !== null ? dayQuantity * (quote.last - quote.previous) * rate : null;
+    const dayChange = quote && rate !== null ? holding.quantity * (quote.last - quote.previous) * rate : null;
     const dayShare = quote && quote.previous !== 0 ? quote.last / quote.previous - 1 : null;
 
     holdings.push({
@@ -144,10 +144,10 @@ export function values(input: ValuesInput): ValuesResult {
     if (value !== null) totalValue += value;
     if (cost !== null) totalCost += cost;
     if (gain !== null) totalGain += gain;
-    if (quote && rate !== null && dayQuantity !== null && dayChange !== null) {
+    if (quote && rate !== null && dayChange !== null) {
       dayChangeSum += dayChange;
       dayChangeCount += 1;
-      previousValueSum += dayQuantity * quote.previous * rate;
+      previousValueSum += holding.quantity * quote.previous * rate;
     }
   }
 

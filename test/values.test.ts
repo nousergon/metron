@@ -50,9 +50,41 @@ test('a split does not scale the change of the day by the split factor', () => {
     quotes: { ZQAA: { last: 26, previous: 25, day: '2030-06-04' } },
     rates: {},
   });
-  const dayChange = 2500 - 2500 / 1.04;
   same(result, {
-    holdings: [{ value: 2500, priceFrom: 'broker', dayChange, dayShare: 0.04 }],
-    total: { dayChange, dayShare: 0.04 },
+    holdings: [{ value: 2500, priceFrom: 'broker', dayChange: 10, dayShare: 0.04 }],
+    total: { dayChange: 10, dayShare: 0.04 },
+  });
+});
+
+test('the split limits are accepted despite floating-point rounding', () => {
+  const result = values({
+    holdings: [{ symbol: 'ZQAA', quantity: 3, cost: 1, currency: 'USD', brokerValue: 4.2 }],
+    closes: { ZQAA: { close: 0.7, day: '2030-06-03' } },
+    rates: {},
+  });
+  same(result, { holdings: [{ price: 0.7, priceFrom: 'close' }] });
+});
+
+test('an inherited property is not market data', () => {
+  const result = values({
+    holdings: [{ symbol: 'constructor', quantity: 5, cost: 50, currency: 'USD' }],
+    closes: {},
+    rates: {},
+  });
+  same(result, {
+    holdings: [{ price: null, value: null, gain: null }],
+    total: { value: 0, cost: 50, gain: 0, withoutPrice: ['constructor'] },
+  });
+});
+
+test('a foreign rate of one is not used', () => {
+  const result = values({
+    holdings: [{ symbol: 'ZQSE', quantity: 100, cost: 3000, currency: 'SEK' }],
+    closes: { ZQSE: { close: 36, day: '2030-06-03' } },
+    rates: { SEK: 1 },
+  });
+  same(result, {
+    holdings: [{ value: null, cost: null }],
+    total: { value: 0, cost: 0, gain: 0, withoutRate: ['ZQSE'] },
   });
 });
