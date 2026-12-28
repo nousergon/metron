@@ -5,6 +5,7 @@
 ## This repository is public
 
 Never commit or write in an issue: credentials or where they are kept; account ids, resource names, hostnames or instance ids; text from a private repository; prices, vendor terms or customers; personal data. Such facts belong in the operator's private configuration, and code reads them from there. CI scans for common shapes as a backstop.
+Everything in tests and samples is invented. Invented symbols start with `ZQ` and invented dates are in 2028 or later. Public currency codes and index funds such as SPY keep their names.
 
 ## Working here
 
