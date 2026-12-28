@@ -48,3 +48,22 @@ test('a small probability loses its digits', () => {
   const expected = 1.2897979759321672e-12;
   assert.ok(Math.abs(actual / expected - 1) < 1e-11, `${actual} and not ${expected}`);
 });
+
+test('a single negative return over enough days still has a Sortino ratio', () => {
+  const result = ratios({
+    start: { day: '2030-01-02', index: null },
+    days: [{ day: '2030-02-01', return: -0.02, index: null }],
+  });
+  same(result.sortino, -3.48926926447);
+});
+
+test('a first index close of zero leaves both index figures null', () => {
+  const result = ratios({
+    start: { day: '2030-01-02', index: null },
+    days: [
+      { day: '2030-01-03', return: 0, index: 0 },
+      { day: '2030-01-04', return: 0, index: 101 },
+    ],
+  });
+  same([result.index, result.overIndex], [null, null]);
+});

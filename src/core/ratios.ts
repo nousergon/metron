@@ -150,7 +150,7 @@ function sharpeProbabilityOf(returns: number[], average: number, deviation: numb
 function figuresOf(returns: number[], days: number): RiskFigures {
   const worstFall = worstFallOf(returns);
   const worstTail = worstTailOf(returns);
-  if (days < MIN_DAYS || returns.length < 2) {
+  if (days < MIN_DAYS || returns.length === 0) {
     return {
       volatility: null,
       sharpe: null,
@@ -188,7 +188,8 @@ export function ratios(input: RatioInput): Ratios {
   }
   const firstClose = closes[0];
   const lastClose = closes[closes.length - 1];
-  const index = firstClose === undefined || lastClose === undefined ? null : lastClose / firstClose - 1;
+  const index =
+    firstClose === undefined || lastClose === undefined || firstClose === 0 ? null : lastClose / firstClose - 1;
   const compounded = returns.reduce((product, value) => product * (1 + value), 1) - 1;
   const overIndex = index === null ? null : compounded - index;
 
