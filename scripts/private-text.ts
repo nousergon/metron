@@ -22,11 +22,11 @@ const POINT = '(?<![A-Za-z.])\\.';
 const ACCOUNT = new RegExp(`(?<!\\d|${POINT})\\d{7}`);
 
 const SIGN = `(?:\\$(?!\\{)|(?<![A-Za-z])(?:${CURRENCIES.join('|')})(?![A-Za-z]))`;
-/** With or without separators between the thousands. */
+/** With or without separators between the thousands. More than two digits after a comma are not decimals. */
 const NUMBER = '([1-9]\\d{0,2}(?:[,._ \\u00a0\\u202f]\\d{3})+(?!\\d)|\\d+)';
 const AMOUNTS = [
   new RegExp(`${SIGN}\\s*[-+−]?${NUMBER}`, 'g'),
-  new RegExp(`(?<!\\d|${POINT})${NUMBER}(?:[.,]\\d+)?\\s*${SIGN}`, 'g'),
+  new RegExp(`(?<!\\d|${POINT})${NUMBER}(?:\\.\\d+|,\\d{1,2}(?!\\d))?\\s*${SIGN}`, 'g'),
 ];
 
 const DAY = '(?:3[01]|[12]\\d|0?[1-9])';

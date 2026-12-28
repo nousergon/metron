@@ -60,8 +60,10 @@ test('a small number or a template is refused as money', () => {
 });
 
 test('an amount in its own field of a comma-separated line gets in', () => {
-  const text = ['ZQAA', '2', `${['1500', '00'].join('.')} USD`].join(',');
-  assert.deepEqual(rules(text), ['amount of money']);
+  for (const number of [['1500', '00'].join('.'), '15'.padEnd(4, '0')]) {
+    const text = ['ZQAA', '2', `${number} USD`].join(',');
+    assert.deepEqual(rules(text), ['amount of money'], `${number.length} long`);
+  }
 });
 
 test('an answer is refused for its money', () => {
