@@ -62,29 +62,45 @@ function cashKind(type: string | undefined, amount: number) {
     case 'Commission Adjustments':
     case 'Withholding Tax':
     case 'Fees':
-      return 'fee';
+      // A refund is money received, but not money from outside.
+      return amount > 0 ? 'interest' : 'fee';
     case 'Deposits/Withdrawals':
     case 'Deposits & Withdrawals':
       return amount > 0 ? 'deposit' : 'withdrawal';
   }
 }
 
+/** A row that gives nothing here is counted as unknown: zero is no price and no amount. */
 function execution(row: Fields) {
   const { symbol, currency, buySell } = row;
-  if (buySell !== 'BUY' && buySell !== 'SELL') return;
+  if (buySell !== 'BUY' && buySell !== 'SELL') return [];
   const buy = buySell === 'BUY';
   const quantity = Math.abs(Number(row.quantity));
   const price = Number(row.tradePrice);
-  if (row.assetCategory === 'CASH') {
+  if (quantity === 0 || price === 0) return [];
+  const forex = row.assetCategory === 'CASH';
+  // Options and futures are priced per unit of the underlying, bonds in percent: the proceeds are neither.
+  const value = Math.abs(money(row.proceeds) ?? quantity * price * (money(row.multiplier) ?? 1));
+  if (value === 0) return [];
+  const commission = money(row.ibCommission) ?? 0;
+  const paidIn = row.ibCommissionCurrency || (forex ? undefined : currency);
+  if (commission !== 0 && !paidIn) return [];
+  // Negative is a charge, positive a rebate. Only a charge in the trade's own currency fits in its fees.
+  const inTrade = !forex && commission < 0 && paidIn === currency;
+  const separate =
+    commission === 0 || inTrade
+      ? []
+      : [{ kind: commission < 0 ? 'fee' : 'interest', currency: paidIn, amount: Math.abs(commission) }];
+  if (forex) {
     const [base, quote] = symbol?.split('.') ?? [];
-    if (!base || quote !== currency) return;
-    const value = Math.abs(money(row.proceeds) ?? quantity * price);
-    return buy
+    if (!base || quote !== currency) return [];
+    const exchange = buy
       ? { kind: 'exchange', currency, amount: value, toCurrency: base, toAmount: quantity }
       : { kind: 'exchange', currency: base, amount: quantity, toCurrency: currency, toAmount: value };
+    return [exchange, ...separate];
   }
-  const fees = Math.abs(money(row.ibCommission) ?? 0);
-  return { kind: buy ? 'buy' : 'sell', symbol, quantity, price, ...(fees !== 0 && { fees }) };
+  const trade = { kind: buy ? 'buy' : 'sell', symbol, quantity, price: value / quantity };
+  return [{ ...trade, ...(inTrade && { fees: -commission }) }, ...separate];
 }
 
 function transaction(name: string, row: Fields) {
@@ -93,15 +109,16 @@ function transaction(name: string, row: Fields) {
   if (name === 'CashTransaction') {
     const amount = Number(row.amount);
     const kind = cashKind(row.type, amount);
-    if (kind) return { kind, amount: Math.abs(amount), ...(symbol && { symbol }) };
+    if (kind && amount !== 0) return [{ kind, amount: Math.abs(amount), ...(symbol && { symbol }) }];
   }
   if (name === 'Transfer' && (direction === 'IN' || direction === 'OUT')) {
-    return {
-      kind: direction === 'IN' ? 'transfer-in' : 'transfer-out',
-      symbol,
-      quantity: Math.abs(Number(row.quantity)),
-    };
+    const cash = row.assetCategory === 'CASH';
+    const size = Math.abs(Number(cash ? row.cashTransfer : row.quantity));
+    if (size === 0) return [];
+    if (cash) return [{ kind: direction === 'IN' ? 'deposit' : 'withdrawal', amount: size }];
+    return [{ kind: direction === 'IN' ? 'transfer-in' : 'transfer-out', symbol, quantity: size }];
   }
+  return [];
 }
 
 function statement({ fields, children }: Element, account: Statement['account']): FlexStatement {
@@ -164,13 +181,13 @@ function statement({ fields, children }: Element, account: Statement['account'])
         continue;
       }
       const details = transaction(name, row);
-      if (details) {
-        transactions.push({
-          key: key(name, row),
-          date: day(row.dateTime || row.date || row.tradeDate),
-          currency,
-          ...details,
-        });
+      if (details.length) {
+        const id = key(name, row);
+        const date = day(row.dateTime || row.date || row.tradeDate);
+        for (const [index, one] of details.entries()) {
+          // The second one is the commission of the same trade.
+          transactions.push({ key: index ? `${id}:commission` : id, date, currency, ...one });
+        }
         continue;
       }
       if (section.name === 'OpenPositions') positionsKnown = false;

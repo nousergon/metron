@@ -115,6 +115,70 @@ test('transfers use direction and unsigned quantities', () => {
   );
 });
 
+test('a cash transfer cannot fail the report or lose its amount', () => {
+  const cash = `<Transfer assetCategory="CASH" currency="USD" date="20300102" quantity="0"`;
+  same(
+    read(`<Transfers>
+    ${cash} direction="IN" cashTransfer="40"/>
+    ${cash} direction="OUT" cashTransfer="-15"/>
+  </Transfers>`).transactions,
+    [
+      { kind: 'deposit', amount: 40 },
+      { kind: 'withdrawal', amount: 15 },
+    ],
+  );
+});
+
+test('a price or amount of zero is counted and cannot fail the report', () => {
+  const result = read(`<Trades>
+    <Trade ${stock} ${date} levelOfDetail="EXECUTION" buySell="SELL" quantity="-1" tradePrice="0"/>
+  </Trades><CashTransactions>
+    <CashTransaction ${date} currency="USD" type="Other Fees" amount="0"/>
+  </CashTransactions><Transfers/>`);
+  same(result, { transactions: [], transactionsComplete: false, unknownTypes: { EXECUTION: 1, 'Other Fees': 1 } });
+});
+
+test('a refunded fee or tax is not recorded as paid', () => {
+  const types = ['Withholding Tax', 'Other Fees', 'Commission Adjustments', 'Fees'];
+  const rows = types.map((type) => `<CashTransaction ${date} currency="USD" type="${type}" amount="2"/>`);
+  same(
+    read(`<CashTransactions>${rows.join('')}</CashTransactions>`).transactions,
+    types.map(() => ({ kind: 'interest', amount: 2 })),
+  );
+});
+
+test('a commission cannot be lost on an exchange or charged when it is a rebate', () => {
+  const trade = `<Trade ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="10" tradePrice="2"`;
+  const forex = `${trade} assetCategory="CASH" symbol="EUR.USD" currency="USD"`;
+  same(
+    read(`<Trades>
+    ${forex} ibCommission="-2" ibCommissionCurrency="GBP"/>
+    ${trade} ${stock} ibCommission="0.5"/>
+  </Trades>`).transactions,
+    [
+      { kind: 'exchange' },
+      { kind: 'fee', currency: 'GBP', amount: 2 },
+      { kind: 'buy', price: 2 },
+      { kind: 'interest', currency: 'USD', amount: 0.5 },
+    ],
+  );
+  same(read(`<Trades>${forex} ibCommission="-2"/></Trades>`), { transactions: [], transactionsComplete: false });
+});
+
+test('an option or a bond is not valued at quantity times the quoted price', () => {
+  const trade = `<Trade ${stock} ${date} levelOfDetail="EXECUTION"`;
+  same(
+    read(`<Trades>
+    ${trade} buySell="BUY" quantity="1" tradePrice="2.5" multiplier="100"/>
+    ${trade} buySell="SELL" quantity="-1000" tradePrice="99" multiplier="1" proceeds="990"/>
+  </Trades>`).transactions,
+    [
+      { kind: 'buy', quantity: 1, price: 250 },
+      { kind: 'sell', quantity: 1000, price: 0.99 },
+    ],
+  );
+});
+
 test('cash excludes the total in the base currency', () => {
   same(
     read(`<CashReport>
