@@ -30,10 +30,10 @@ for (const one of (answers('yearly-rate') as { cases: RateCase[] }).cases) {
 
 test('yearly-rate: a day whose payments cancel up to rounding is no payment', () => {
   const flows = [
-    { day: '2020-01-01', amount: -0.1 },
-    { day: '2020-01-01', amount: -0.2 },
-    { day: '2020-01-01', amount: 0.3 },
-    { day: '2030-01-01', amount: 1000 },
+    { day: '2048-01-01', amount: -0.1 },
+    { day: '2048-01-01', amount: -0.2 },
+    { day: '2048-01-01', amount: 0.3 },
+    { day: '2058-01-01', amount: 1000 },
   ];
   same(yearlyRate(flows), { perYear: null }, { perYear: 1e-6 });
 });
@@ -69,9 +69,9 @@ test('yearly-rate: small amounts still give the same rate', () => {
 
 test('yearly-rate: a sum that is only small beside large payments does not make the upper bound a rate', () => {
   const flows = [
-    { day: '2026-01-02', amount: -1 },
-    { day: '2030-01-01', amount: -1_000_000 },
-    { day: '2031-01-01', amount: 500_000 },
+    { day: '2054-01-02', amount: -1 },
+    { day: '2058-01-01', amount: -1_000_000 },
+    { day: '2059-01-01', amount: 500_000 },
   ];
   same(yearlyRate(flows), { perYear: -0.50000003125 }, { perYear: 1e-6 });
 });
@@ -121,9 +121,9 @@ test('returns: a deposit that cancels the closing value gives no invented money-
 
 test('returns: a money-weighted return out of range over a long period is null, not Infinity', () => {
   const points = [
-    { day: '2000-01-01', value: 0, flow: 0 },
-    { day: '2030-01-01', value: 100, flow: 100 },
-    { day: '2030-01-02', value: 110, flow: 0 },
+    { day: '2028-01-01', value: 0, flow: 0 },
+    { day: '2058-01-01', value: 100, flow: 100 },
+    { day: '2058-01-02', value: 110, flow: 0 },
   ];
   same(returns(points), { moneyWeighted: null, moneyWeightedPerYear: null });
 });
@@ -146,17 +146,17 @@ test('yearly-rate: a huge payment beside a small one gives null, not a full call
 
 test('yearly-rate: a sum that is small only beside large terms does not end the halving early', () => {
   const flows = [
-    { day: '2001-01-01', amount: -100 },
-    { day: '2002-01-01', amount: 12.5 },
-    { day: '2020-12-27', amount: -100 },
-    { day: '2021-12-27', amount: 12.5 },
+    { day: '2029-01-01', amount: -100 },
+    { day: '2030-01-01', amount: 12.5 },
+    { day: '2048-12-27', amount: -100 },
+    { day: '2049-12-27', amount: 12.5 },
   ];
   same(yearlyRate(flows), { perYear: -0.875 }, { perYear: 1e-6 });
 });
 
 test('returns: a period return that rounds to -1 keeps its yearly figure', () => {
   const points = Array.from({ length: 21 }, (_, index) => ({
-    day: `${2001 + index}-01-01`,
+    day: `${2029 + index}-01-01`,
     value: 100,
     flow: index === 0 ? 0 : 90,
   }));
