@@ -18,6 +18,7 @@ export type OpenLot = {
 export type ClosedLot = {
   account: string;
   symbol: string;
+  currency: string;
   acquired: string | null;
   closed: string;
   quantity: number;
@@ -141,7 +142,17 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
           const proceeds = quantity * perShare;
           const cost = costPerShare === null ? null : quantity * costPerShare;
           const gain = cost === null ? null : proceeds - cost;
-          const part = { account, symbol: one.symbol, acquired, closed: date, quantity, proceeds, cost, gain };
+          const part = {
+            account,
+            symbol: one.symbol,
+            currency,
+            acquired,
+            closed: date,
+            quantity,
+            proceeds,
+            cost,
+            gain,
+          };
           sales.push({ holding: sold, part: { ...part, term: term(acquired, date) } });
         }
         move(one.quantity * perShare);
