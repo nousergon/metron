@@ -38,6 +38,7 @@ type TransactionRow = {
   fees: number | null;
   ratio: number | null;
   cost_per_share: number | null;
+  cost_per_share_given: boolean | null;
   market_value: number | null;
   acquired: string | null;
   to_amount: number | null;
@@ -78,9 +79,9 @@ function textValue(value: unknown): string | null {
 }
 
 function sourceOf(source: string): string {
-  if (source === 'ibkr') return 'flex';
-  if (source === 'sample' || source === 'file' || source === 'flex' || source === 'snaptrade') return source;
-  return 'file';
+  if (source === 'ibkr' || source === 'flex') return 'flex';
+  if (source === 'sample' || source === 'file' || source === 'snaptrade') return source;
+  throw new Error('source is invalid');
 }
 
 function safeLineError(at: number, error: unknown): Error {
@@ -119,7 +120,9 @@ async function readEntries(input: Input): Promise<Entry[]> {
           throw new Error(`Line ${at} is not valid JSON`);
         }
         try {
-          entries.push({ at, value: readLine(value) });
+          const read = readLine(value);
+          if (read.type === 'statement') sourceOf(read.source);
+          entries.push({ at, value: read });
         } catch (error) {
           throw safeLineError(at, error);
         }
@@ -127,7 +130,9 @@ async function readEntries(input: Input): Promise<Entry[]> {
     } else {
       at++;
       try {
-        entries.push({ at, value: readLine(item) });
+        const read = readLine(item);
+        if (read.type === 'statement') sourceOf(read.source);
+        entries.push({ at, value: read });
       } catch (error) {
         throw safeLineError(at, error);
       }
@@ -148,6 +153,7 @@ function transactionRow(transaction: Statement['transactions'][number]): Transac
     fees: null,
     ratio: null,
     cost_per_share: null,
+    cost_per_share_given: null,
     market_value: null,
     acquired: null,
     to_amount: null,
@@ -160,6 +166,7 @@ function transactionRow(transaction: Statement['transactions'][number]): Transac
   if ('fees' in transaction && transaction.fees !== undefined) row.fees = transaction.fees;
   if ('ratio' in transaction) row.ratio = transaction.ratio;
   if (transaction.kind === 'transfer-in') {
+    row.cost_per_share_given = transaction.costPerShare !== undefined;
     if (transaction.costPerShare !== undefined) row.cost_per_share = transaction.costPerShare;
     if (transaction.marketValue !== undefined) row.market_value = transaction.marketValue;
     if (transaction.acquired !== undefined) row.acquired = transaction.acquired;
@@ -184,6 +191,10 @@ function transactionFromDb(row: Record<string, unknown>): TransactionRow {
     fees: numberValue(row.fees),
     ratio: numberValue(row.ratio),
     cost_per_share: numberValue(row.cost_per_share),
+    cost_per_share_given:
+      row.cost_per_share_given === null || row.cost_per_share_given === undefined
+        ? null
+        : Boolean(row.cost_per_share_given),
     market_value: numberValue(row.market_value),
     acquired: dayValue(row.acquired),
     to_amount: numberValue(row.to_amount),
@@ -215,9 +226,26 @@ function lotFromDb(row: Record<string, unknown>): LotRow {
   };
 }
 
+async function usedLotKeys(db: Db, accountId: string, extra: Iterable<string> = []): Promise<Set<string>> {
+  const { rows } = await db.query<{ key: string }>('select key from lot where account = $1', [accountId]);
+  const used = new Set(rows.map((row) => row.key));
+  for (const key of extra) used.add(key);
+  return used;
+}
+
+function freeLotKey(base: string, used: Set<string>): string {
+  if (!used.has(base)) return base;
+  let suffix = 1;
+  while (used.has(`${base}:${suffix}`)) suffix++;
+  return `${base}:${suffix}`;
+}
+
 async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, touched: Set<string>): Promise<void> {
   const accountId = statement.account.id;
-  touched.add(accountId);
+  if (!touched.has(accountId)) {
+    touched.add(accountId);
+    counts.accounts++;
+  }
 
   const existingRows = await db.query<StoredStatement>(
     'select day, holdings_complete, lots_complete, holdings_day, lots_day from statement where account = $1',
@@ -226,7 +254,7 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
   const existing = existingRows.rows[0];
   const existingDay = existing ? dayValue(existing.day) : null;
   const older = existingDay !== null && statement.day < existingDay;
-  const hadCompleteHoldings = existing?.holdings_complete === true;
+  const hadCompleteHoldings = existing !== undefined && dayValue(existing.holdings_day) !== null;
 
   const accountRows = await db.query('select id from account where id = $1', [accountId]);
   if (accountRows.rows.length === 0) {
@@ -237,7 +265,6 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
       statement.account.taxType,
       sourceOf(statement.source),
     ]);
-    counts.accounts++;
   } else if (!older) {
     await db.query('update account set portfolio = $2, name = $3, tax_type = $4, source = $5 where id = $1', [
       accountId,
@@ -249,9 +276,9 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
   }
 
   if (!older) {
-    const holdingsComplete = statement.holdings.complete ? true : (existing?.holdings_complete ?? false);
+    const holdingsComplete = statement.holdings.complete;
     const holdingsDay = statement.holdings.complete ? statement.day : existing ? dayValue(existing.holdings_day) : null;
-    const lotsComplete = statement.openLots.complete ? true : (existing?.lots_complete ?? false);
+    const lotsComplete = statement.openLots.complete;
     const lotsDay = statement.openLots.complete ? statement.day : existing ? dayValue(existing.lots_day) : null;
     const cash = statement.cash === null ? null : JSON.stringify(statement.cash);
 
@@ -283,8 +310,15 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
 
     if (statement.openLots.complete) {
       await db.query('delete from lot where account = $1 and closed is null', [accountId]);
+      const used = await usedLotKeys(
+        db,
+        accountId,
+        statement.closedLots.map((lot) => lot.key),
+      );
       for (const [index, lot] of statement.openLots.rows.entries()) {
-        const key = `open:${index}:${lot.symbol}:${lot.acquired ?? ''}`;
+        const base = `open:${index}:${lot.symbol}:${lot.acquired ?? ''}`;
+        const key = freeLotKey(base, used);
+        used.add(key);
         await db.query(
           `insert into lot (account, key, symbol, acquired, closed, quantity, cost, proceeds, currency)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -298,7 +332,7 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
     const row = transactionRow(transaction);
     const existingTransaction = await db.query(
       `select date, currency, kind, symbol, quantity, price, amount, fees, ratio,
-              cost_per_share, market_value, acquired, to_amount, to_currency
+              cost_per_share, cost_per_share_given, market_value, acquired, to_amount, to_currency
        from "transaction" where account = $1 and key = $2`,
       [accountId, transaction.key],
     );
@@ -310,8 +344,8 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
       await db.query(
         `insert into "transaction"
          (account, key, date, currency, kind, symbol, quantity, price, amount, fees, ratio,
-          cost_per_share, market_value, acquired, to_amount, to_currency, counted_on)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+          cost_per_share, cost_per_share_given, market_value, acquired, to_amount, to_currency, counted_on)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
         [
           accountId,
           transaction.key,
@@ -325,6 +359,7 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
           row.fees,
           row.ratio,
           row.cost_per_share,
+          row.cost_per_share_given,
           row.market_value,
           row.acquired,
           row.to_amount,
@@ -342,7 +377,13 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
       'select symbol, acquired, closed, quantity, cost, proceeds, currency from lot where account = $1 and key = $2',
       [accountId, lot.key],
     );
-    const stored = existingLot.rows[0];
+    let stored = existingLot.rows[0];
+    if (stored && stored.closed === null) {
+      const used = await usedLotKeys(db, accountId);
+      const moved = freeLotKey(lot.key, used);
+      await db.query('update lot set key = $3 where account = $1 and key = $2', [accountId, lot.key, moved]);
+      stored = undefined;
+    }
     if (stored) {
       if (!isDeepStrictEqual(lotFromDb(stored), row)) counts.differed++;
     } else {
