@@ -128,7 +128,7 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
   for (const symbol of Object.keys(input.quotes ?? {})) symbols.add(symbol);
   for (const symbol of Object.keys(input.histories ?? {})) symbols.add(symbol);
 
-  const prices: Record<string, PriceNow> = {};
+  const prices = new Map<string, PriceNow>();
   for (const symbol of symbols) {
     const quote = own(input.quotes, symbol);
     const { newest, before } = newestRows(own(input.histories, symbol));
@@ -173,8 +173,8 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
       if (Number.isFinite(value)) sinceOpen = value;
     }
 
-    prices[symbol] = { last, previous, day: priceDay, from, overnight, sinceOpen };
+    prices.set(symbol, { last, previous, day: priceDay, from, overnight, sinceOpen });
   }
 
-  return { state, at, day, prices };
+  return { state, at, day, prices: Object.fromEntries(prices) };
 }

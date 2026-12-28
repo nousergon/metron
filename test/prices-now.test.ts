@@ -150,3 +150,19 @@ test('values says close when the price comes from a close', () => {
   });
   same(valued, { holdings: [{ price: 26.4, priceFrom: 'close' }] });
 });
+
+test('a symbol named __proto__ keeps its price in JSON and in values', () => {
+  const symbol = '__proto__';
+  const { prices } = pricesNow({
+    now: '2030-06-04T15:02:00Z',
+    quotes: { [symbol]: { last: 26, day: '2030-06-04' } },
+  });
+  assert.equal(JSON.parse(JSON.stringify(prices))[symbol].last, 26);
+  const valued = values({
+    holdings: [{ symbol, quantity: 10, currency: 'USD' }],
+    closes: {},
+    quotes: prices,
+    rates: {},
+  });
+  assert.equal(valued.total.value, 260);
+});
