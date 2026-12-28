@@ -1,3 +1,4 @@
+import { type ComponentType, createElement } from 'react';
 import type { sample } from '../data/sample.ts';
 import type { Feature, Props } from './types.ts';
 
@@ -17,5 +18,6 @@ export function findFeature(list: readonly Feature[], name?: string) {
 export async function show<K extends keyof typeof sample>(feature: Feature<K>, data: typeof sample) {
   const { default: page } = await feature.page();
   const props = Object.fromEntries(feature.uses.map((key) => [key, data[key]]));
-  return page(props as Props<K>);
+  // Rendered by React, not called: the page may be a client component.
+  return createElement(page as ComponentType<Props<K>>, props as Props<K>);
 }

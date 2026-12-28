@@ -12,4 +12,5 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: ['/', '/:feature'] };
+// Every address that can answer with a page, also one that is not found.
+export const config = { matcher: ['/((?!_next/static/).*)'] };

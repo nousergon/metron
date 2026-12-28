@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Component } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { sample } from '../src/data/sample.ts';
 import { features, findFeature, menu, show } from '../src/features/list.ts';
 import type { Feature } from '../src/features/types.ts';
@@ -9,7 +11,14 @@ test('adding one feature adds its menu link and address in list order', async ()
     name: 'aardvark',
     title: 'Aardvark',
     uses: ['market'],
-    page: async () => ({ default: (props) => Object.keys(props).join() }),
+    // A class fails if show() calls the page instead of letting React render it.
+    page: async () => ({
+      default: class extends Component {
+        override render() {
+          return Object.keys(this.props).join();
+        }
+      },
+    }),
   };
   const first = features[0];
   assert.ok(first);
@@ -21,7 +30,7 @@ test('adding one feature adds its menu link and address in list order', async ()
   assert.equal(findFeature(list), list[0]);
   const found = findFeature(list, 'aardvark');
   assert.ok(found);
-  assert.equal(await show(found, sample), 'market');
+  assert.equal(renderToStaticMarkup(await show(found, sample)), 'market');
   assert.equal(findFeature(list, 'missing'), undefined);
 });
 
