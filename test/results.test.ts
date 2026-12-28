@@ -130,3 +130,32 @@ test('results: ratesByDay is accepted and the input is not changed', () => {
   same(overPeriod({ ...input, from: first.day, to: second.day }), { afterCosts: 0, afterCostsPerYear: 0 });
   assert.deepEqual(input, before);
 });
+
+test('results: a zero purchase price uses the amount less fees for holdings alone', () => {
+  const opening = { ...first, cash: 22 };
+  const last = { ...first, day: '2030-01-31', holdings: 120, cash: 0, shares: { ZQAA: 6 } };
+  for (const kind of ['buy', 'reinvest']) {
+    const transactions = readTransactions([
+      { date: last.day, account: 'one', kind, symbol: 'ZQAA', quantity: 1, price: 0, amount: 22, fees: 2 },
+    ]);
+    const result = overPeriod({ observations: [opening, last], transactions, from: opening.day, to: last.day });
+    same(result, { gain: -2, holdingsAlone: 0 });
+  }
+});
+
+test('results: selling all shares named constructor leaves zero shares', () => {
+  const opening = { ...first, shares: { constructor: 5 } };
+  const last = { day: '2030-01-31', holdings: 0, cash: 110, shares: {} };
+  const transactions = readTransactions([
+    { date: last.day, account: 'one', kind: 'sell', symbol: 'constructor', quantity: 5, price: 20 },
+  ]);
+  const result = overPeriod({ observations: [opening, last], transactions, from: opening.day, to: last.day });
+  same(result, { afterCosts: 0, holdingsAlone: 0 });
+});
+
+test('results: a duplicate closing evening is rejected for both a period and a year', () => {
+  const last = { ...first, day: '2030-12-31' };
+  const input = { observations: [first, last, { ...last, holdings: 120 }], transactions: [] };
+  assert.throws(() => overPeriod({ ...input, from: first.day, to: last.day }), /Duplicate observation day/);
+  assert.throws(() => byYear(input), /Duplicate observation day/);
+});

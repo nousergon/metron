@@ -96,7 +96,7 @@ function holdingsAlone(observations: readonly Observation[], transactions: reado
           const sign = one.kind === 'sell' ? -1 : 1;
           shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
           const fees = one.fees ?? 0;
-          const value = one.price !== undefined ? one.quantity * one.price : (one.amount ?? 0) - fees;
+          const value = one.price ? one.quantity * one.price : (one.amount ?? 0) - fees;
           flow += sign * value;
           break;
         }
@@ -120,9 +120,10 @@ function holdingsAlone(observations: readonly Observation[], transactions: reado
       }
     }
 
-    const symbols = new Set([...shares.keys(), ...Object.keys(after.shares)]);
+    const actual = new Map(Object.entries(after.shares));
+    const symbols = new Set([...shares.keys(), ...actual.keys()]);
     for (const symbol of symbols) {
-      if (!close(after.shares[symbol] ?? 0, shares.get(symbol) ?? 0, 1e-6)) return null;
+      if (!close(actual.get(symbol) ?? 0, shares.get(symbol) ?? 0, 1e-6)) return null;
     }
     points.push({ day: after.day, value: after.holdings, flow });
   }
@@ -136,7 +137,7 @@ export function overPeriod(input: PeriodInput): PeriodResult | null {
   if (from === to) return null;
   const observations = input.observations.toSorted((a, b) => a.day.localeCompare(b.day));
   const fromIndex = observations.findIndex((one) => one.day === from);
-  const toIndex = observations.findIndex((one) => one.day === to);
+  const toIndex = observations.findLastIndex((one) => one.day === to);
   if (fromIndex < 0 || toIndex < 0 || fromIndex >= toIndex) return null;
   const selected = observations.slice(fromIndex, toIndex + 1);
   const first = selected[0];
