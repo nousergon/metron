@@ -49,6 +49,14 @@ test('a small probability loses its digits', () => {
   assert.ok(Math.abs(actual / expected - 1) < 1e-11, `${actual} and not ${expected}`);
 });
 
+test('a single return gets a volatility of zero', () => {
+  const long = ratios({
+    start: { day: '2030-01-02', index: null },
+    days: [{ day: '2030-03-01', return: 0.01, index: null }],
+  });
+  same([long.volatility, long.sharpe], [null, null]);
+});
+
 test('a single negative return over enough days still has a Sortino ratio', () => {
   const result = ratios({
     start: { day: '2030-01-02', index: null },

@@ -165,7 +165,8 @@ function figuresOf(returns: number[], days: number): RiskFigures {
   const deviation = standardDeviation(returns, average);
   const periods = n / (days / YEAR_DAYS);
   const rootPeriods = Math.sqrt(periods);
-  const volatility = deviation * rootPeriods;
+  // One return has no spread to measure.
+  const volatility = n < 2 ? null : deviation * rootPeriods;
   const sharpe = deviation === 0 ? null : (average / deviation) * rootPeriods;
   const down = Math.sqrt(returns.reduce((sum, value) => sum + (value < 0 ? value * value : 0), 0) / n);
   const sortino = down === 0 ? null : (average / down) * rootPeriods;
