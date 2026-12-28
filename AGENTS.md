@@ -14,6 +14,7 @@ Everything in tests and samples is invented. Invented symbols start with `ZQ` an
 - Add a feature in one folder under `src/features/` and one line in `src/features/list.ts`. Keep the description in `feature.ts` and load `page.tsx` lazily.
 - A feature never uses another feature's folder. What two need moves to a shared folder.
 - Calculations read no database, no file and no clock. They get everything from their caller.
+- Database steps only add so an older release can still run after a rollback.
 - Use a dependency only when Node's own library can't do the job.
 - Keep a test only if it is the one that would catch a failure, and name it for that failure.
 - Log a key step once, as one JSON line with the run id. Never log a secret or an outside service's raw error text.
