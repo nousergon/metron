@@ -76,7 +76,12 @@ export function evening(input: EveningInput): EveningResult {
   const day = input.day;
   const rates = input.rates ?? {};
   const closes = Object.fromEntries(Object.entries(input.closes ?? {}).filter(([, close]) => close?.day === day));
-  const valued = values({ holdings: input.holdings, closes, rates });
+  const holdings = input.holdings.map((holding) => {
+    if (holding.brokerValue === undefined || holding.brokerDay === day) return holding;
+    const { brokerValue, brokerDay, ...rest } = holding;
+    return rest;
+  });
+  const valued = values({ holdings, closes, rates });
   const shares = new Map<string, number>();
   for (const holding of input.holdings) {
     shares.set(holding.symbol, (shares.get(holding.symbol) ?? 0) + holding.quantity);

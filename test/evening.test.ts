@@ -123,6 +123,23 @@ test('a holding without a price is named and left out of the value', () => {
   });
 });
 
+test('only a broker value from the same evening can replace a close or supply a missing price', () => {
+  const holdings = [
+    { symbol: 'ZQAA', quantity: 2, currency: 'USD', brokerValue: 100, brokerDay: tuesday },
+    { symbol: 'ZQBB', quantity: 1, currency: 'USD', brokerValue: 30, brokerDay: tuesday },
+    { symbol: 'ZQCC', quantity: 1, currency: 'USD', brokerValue: 40, brokerDay: monday },
+  ];
+  const before = structuredClone(holdings);
+  const result = evening({
+    day: monday,
+    holdings,
+    transactions: [],
+    closes: { ZQAA: { close: 10, day: monday } },
+  });
+  same(result, { value: 60, withoutPrice: ['ZQBB'] });
+  assert.deepEqual(holdings, before);
+});
+
 test('unknown cash stays unknown and a cash currency without a rate makes the cash unknown', () => {
   const unknown = evening({
     day: monday,
