@@ -48,6 +48,8 @@ function mean(values: number[]): number {
 
 /** Sample standard deviation, divided by n - 1. */
 function standardDeviation(values: number[], average: number): number {
+  // Equal values can have a mean that is off by rounding, which would leave a tiny deviation instead of none.
+  if (values.every((value) => value === values[0])) return 0;
   const squares = values.reduce((sum, value) => sum + (value - average) ** 2, 0);
   return Math.sqrt(squares / (values.length - 1));
 }
@@ -66,14 +68,15 @@ function worstFallOf(returns: number[]): number {
 
 function worstTailOf(returns: number[]): number {
   if (returns.length === 0) return 0;
-  const losses = returns.map((value) => Math.max(0, -value)).sort((a, b) => a - b);
+  // A gain is a loss below zero, so it never reaches the limit.
+  const losses = returns.map((value) => -value).sort((a, b) => a - b);
   const place = 0.95 * (losses.length - 1);
   const lower = Math.floor(place);
   const upper = Math.ceil(place);
   const low = losses[lower] ?? 0;
   const high = losses[upper] ?? low;
   const limit = Math.max(0, low + (high - low) * (place - lower));
-  const tail = losses.filter((loss) => loss > 0 && loss >= limit);
+  const tail = losses.filter((loss) => loss >= limit);
   if (tail.length === 0) return 0;
   const value = -mean(tail);
   return value === 0 ? 0 : value;
@@ -93,7 +96,7 @@ function erfSeries(x: number): number {
   return (2 / Math.sqrt(Math.PI)) * sum;
 }
 
-/** Continued fraction for erfc, for x at least 2.5. */
+/** Continued fraction for erfc, for x at least 1.5. */
 function erfcContinued(x: number): number {
   const tiny = 1e-300;
   let f = x;
@@ -113,15 +116,15 @@ function erfcContinued(x: number): number {
   return Math.exp(-x * x) / Math.sqrt(Math.PI) / f;
 }
 
-function erf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
-  const size = Math.abs(x);
-  if (size < 2.5) return sign * erfSeries(size);
-  return sign * (1 - erfcContinued(size));
+/** 1 - erf(x), without taking a small result as the difference of two numbers near 1. */
+function erfc(x: number): number {
+  if (x >= 1.5) return erfcContinued(x);
+  if (x <= -1.5) return 2 - erfcContinued(-x);
+  return 1 - erfSeries(x);
 }
 
 function normalCdf(x: number): number {
-  return 0.5 * (1 + erf(x / Math.SQRT2));
+  return 0.5 * erfc(-x / Math.SQRT2);
 }
 
 function sharpeProbabilityOf(returns: number[], average: number, deviation: number): number | null {
@@ -129,7 +132,6 @@ function sharpeProbabilityOf(returns: number[], average: number, deviation: numb
   if (n < MIN_RETURNS_FOR_PROBABILITY || deviation === 0) return null;
   const s = average / deviation;
   const populationDeviation = Math.sqrt(returns.reduce((sum, value) => sum + (value - average) ** 2, 0) / n);
-  if (populationDeviation === 0) return null;
   let skew = 0;
   let kurtosis = 0;
   for (const value of returns) {
