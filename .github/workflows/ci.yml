@@ -31,6 +31,16 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version-file: .python-version
+      - name: Test the packaging
+        run: python -m unittest discover -s packaging/tests -v
+      - name: Build the wheel
+        run: |
+          python -m pip install --disable-pip-version-check build
+          npm run bundle
+          python -m build --wheel
       - name: No secrets or deployment facts
         uses: nousergon/nousergon-lib/.github/actions/gitleaks@025333371d7599361da65e36d4bbf7e12b989432 # v0.124.524
         with:

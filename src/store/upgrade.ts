@@ -1,11 +1,20 @@
 import { readdir, readFile } from 'node:fs/promises';
 import type { Db } from './db.ts';
 
-const folder = new URL('../../db/', import.meta.url);
+async function folder(): Promise<URL> {
+  for (const candidate of [new URL('../../db/', import.meta.url), new URL('./db/', import.meta.url)]) {
+    try {
+      await readdir(candidate);
+      return candidate;
+    } catch {}
+  }
+  return new URL('../../db/', import.meta.url);
+}
 
 /** Return any steps from a newer release and leave that database alone. */
 export async function upgrade(db: Db) {
-  const steps = (await readdir(folder)).filter((name) => /^\d+-.*\.sql$/.test(name)).sort();
+  const dbFolder = await folder();
+  const steps = (await readdir(dbFolder)).filter((name) => /^\d+-.*\.sql$/.test(name)).sort();
   let step = 'step';
   try {
     await db.query('begin');
@@ -18,7 +27,7 @@ export async function upgrade(db: Db) {
       for (const name of steps) {
         if (done.includes(name)) continue;
         step = name;
-        const sql = await readFile(new URL(name, folder), 'utf8');
+        const sql = await readFile(new URL(name, dbFolder), 'utf8');
         // PGlite takes one statement per query. End each on its own line.
         for (const statement of sql.split(/;[ \t]*$/m)) {
           if (statement.trim()) await db.query(statement);

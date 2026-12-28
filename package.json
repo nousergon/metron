@@ -10,7 +10,8 @@
   "scripts": {
     "fix": "biome check --write .",
     "check": "node scripts/check.ts",
-    "build": "next build",
+    "build": "next build && node scripts/bundle.ts",
+    "bundle": "node scripts/bundle.ts",
     "start:web": "next start"
   },
   "dependencies": {

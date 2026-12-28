@@ -3,3 +3,9 @@
 /local/
 /.next/
 /next-env.d.ts
+/dist/
+/build/
+/.venv/
+__pycache__/
+*.pyc
+*.egg-info/
