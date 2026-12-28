@@ -17,8 +17,9 @@ export type Close = {
 /** The newest quote of a symbol, with the close before it. */
 export type Quote = {
   last: number;
-  previous: number;
+  previous: number | null;
   day: string;
+  from?: 'quote' | 'close';
 };
 
 export type ValuesInput = {
@@ -93,7 +94,7 @@ export function values(input: ValuesInput): ValuesResult {
     if (quote) {
       price = quote.last;
       priceDay = quote.day;
-      priceFrom = 'quote';
+      priceFrom = quote.from === 'close' ? 'close' : 'quote';
     } else if (close) {
       price = close.close;
       priceDay = close.day;
@@ -121,8 +122,11 @@ export function values(input: ValuesInput): ValuesResult {
     const gain = value !== null && cost !== null ? value - cost : null;
     const gainShare =
       valueLocal !== null && costLocal !== null && costLocal !== 0 ? (valueLocal - costLocal) / costLocal : null;
-    const dayChange = quote && rate !== null ? holding.quantity * (quote.last - quote.previous) * rate : null;
-    const dayShare = quote && quote.previous !== 0 ? quote.last / quote.previous - 1 : null;
+    const dayChange =
+      quote && quote.previous !== null && rate !== null
+        ? holding.quantity * (quote.last - quote.previous) * rate
+        : null;
+    const dayShare = quote && quote.previous !== null && quote.previous !== 0 ? quote.last / quote.previous - 1 : null;
 
     holdings.push({
       symbol: holding.symbol,
@@ -144,7 +148,7 @@ export function values(input: ValuesInput): ValuesResult {
     if (value !== null) totalValue += value;
     if (cost !== null) totalCost += cost;
     if (gain !== null) totalGain += gain;
-    if (quote && rate !== null && dayChange !== null) {
+    if (quote && quote.previous !== null && rate !== null && dayChange !== null) {
       dayChangeSum += dayChange;
       dayChangeCount += 1;
       previousValueSum += holding.quantity * quote.previous * rate;
