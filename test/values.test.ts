@@ -65,6 +65,15 @@ test('the split limits are accepted despite floating-point rounding', () => {
   same(result, { holdings: [{ price: 0.7, priceFrom: 'close' }] });
 });
 
+test('one cent over twice the value of the broker is not taken for rounding', () => {
+  const result = values({
+    holdings: [{ symbol: 'ZQAA', quantity: 1, cost: 1, currency: 'USD', brokerValue: 10_000_000 }],
+    closes: { ZQAA: { close: 20_000_000.01, day: '2030-06-03' } },
+    rates: {},
+  });
+  same(result, { holdings: [{ price: 10_000_000, priceFrom: 'broker' }] });
+});
+
 test('an inherited property is not market data', () => {
   const result = values({
     holdings: [{ symbol: 'constructor', quantity: 5, cost: 50, currency: 'USD' }],

@@ -106,8 +106,8 @@ export function values(input: ValuesInput): ValuesResult {
 
     if (holding.brokerValue !== undefined && price !== null) {
       const byPrice = holding.quantity * price;
-      const tolerance = Math.max(Math.abs(byPrice), Math.abs(holding.brokerValue)) * 1e-9;
-      if (byPrice < holding.brokerValue * 0.5 - tolerance || byPrice > holding.brokerValue * 2 + tolerance) {
+      // The limits allow for rounding and nothing more.
+      if (byPrice < holding.brokerValue * 0.5 * (1 - 1e-12) || byPrice > holding.brokerValue * 2 * (1 + 1e-12)) {
         price = holding.brokerValue / holding.quantity;
         priceDay = holding.brokerDay ?? null;
         priceFrom = 'broker';
