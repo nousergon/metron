@@ -28,6 +28,36 @@ for (const one of (answers('yearly-rate') as { cases: RateCase[] }).cases) {
   });
 }
 
+test('yearly-rate: a day whose payments cancel up to rounding is no payment', () => {
+  const flows = [
+    { day: '2020-01-01', amount: -0.1 },
+    { day: '2020-01-01', amount: -0.2 },
+    { day: '2020-01-01', amount: 0.3 },
+    { day: '2030-01-01', amount: 1000 },
+  ];
+  same(yearlyRate(flows), { perYear: null }, { perYear: 1e-6 });
+});
+
+test('yearly-rate: a rate outside the allowed range is null', () => {
+  for (const amount of [151, 0.00005]) {
+    const flows = [
+      { day: '2030-01-01', amount: -1 },
+      { day: '2031-01-01', amount },
+    ];
+    same(yearlyRate(flows), { perYear: null }, { perYear: 1e-6 });
+  }
+});
+
+test('yearly-rate: small amounts still give the same rate', () => {
+  const flows = [
+    { day: '2030-01-01', amount: -0.001 },
+    { day: '2030-04-01', amount: -0.0005 },
+    { day: '2030-09-15', amount: 0.0002 },
+    { day: '2032-01-01', amount: 0.0017 },
+  ];
+  same(yearlyRate(flows), { perYear: 0.14277401068 }, { perYear: 1e-6 });
+});
+
 test('returns: fewer than two points give null for every return', () => {
   for (const points of [[], [{ day: '2030-01-02', value: 1000, flow: 0 }]]) {
     same(returns(points), {

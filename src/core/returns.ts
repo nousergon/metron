@@ -23,6 +23,11 @@ export interface Returns {
 }
 
 const DAY_MS = 86_400_000;
+const RATE_LOW = -0.9999;
+const RATE_HIGH = 100;
+const NEWTON_TOLERANCE = 1e-7;
+const SUM_PART = 1e-6;
+const DAY_PART = 1e-9;
 
 function daysBetween(from: string, to: string): number {
   return (Date.parse(to) - Date.parse(from)) / DAY_MS;
@@ -31,10 +36,18 @@ function daysBetween(from: string, to: string): number {
 /** The rate at which the dated payments are worth nothing today. */
 export function yearlyRate(flows: Flow[]): { perYear: number | null } {
   // Payments of one day count as their sum: two that cancel would otherwise pass any rate for a root.
-  const byDay = new Map<string, number>();
-  for (const one of flows) byDay.set(one.day, (byDay.get(one.day) ?? 0) + one.amount);
+  const byDay = new Map<string, { amount: number; largest: number }>();
+  for (const one of flows) {
+    if (!Number.isFinite(one.amount)) return { perYear: null };
+    const day = byDay.get(one.day);
+    const amount = (day?.amount ?? 0) + one.amount;
+    const largest = Math.max(day?.largest ?? 0, Math.abs(one.amount));
+    byDay.set(one.day, { amount, largest });
+  }
   // A day that sums to zero is no payment: counted as the first one, it lets a huge rate pass for a root.
-  const paid = Array.from(byDay, ([day, amount]) => ({ day, amount })).filter((one) => one.amount !== 0);
+  const paid = Array.from(byDay, ([day, { amount, largest }]) => ({ day, amount, largest }))
+    .filter((one) => one.amount !== 0 && Math.abs(one.amount) >= one.largest * DAY_PART)
+    .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   const hasIn = paid.some((one) => one.amount < 0);
   const hasOut = paid.some((one) => one.amount > 0);
   const first = paid[0];
@@ -44,6 +57,9 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
     amount: one.amount,
     time: daysBetween(first.day, one.day) / 365,
   }));
+  if (payments.some((one) => !Number.isFinite(one.time))) return { perYear: null };
+  const gross = payments.reduce((total, one) => total + Math.abs(one.amount), 0);
+  if (!Number.isFinite(gross) || !(gross > 0)) return { perYear: null };
 
   const sumAt = (rate: number): { sum: number; slope: number } | null => {
     const base = 1 + rate;
@@ -60,27 +76,41 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
     return { sum, slope };
   };
 
+  const acceptable = (rate: number): boolean => {
+    if (rate < RATE_LOW || rate > RATE_HIGH) return false;
+    const value = sumAt(rate);
+    return value !== null && Math.abs(value.sum) < SUM_PART * gross;
+  };
+
+  let candidate: number | null = null;
   let rate = 0.1;
   for (let round = 0; round < 100; round++) {
     const value = sumAt(rate);
-    if (!value) return { perYear: null };
-    if (Math.abs(value.sum) < 1e-7) return { perYear: rate };
+    if (!value) break;
+    if (Math.abs(value.sum) < NEWTON_TOLERANCE) {
+      candidate = rate;
+      break;
+    }
     if (!Number.isFinite(value.slope) || value.slope === 0) break;
     const step = value.sum / value.slope;
     let next = rate - step;
     if (next <= -1) next = (rate - 1) / 2;
-    if (!Number.isFinite(next)) return { perYear: null };
+    if (!Number.isFinite(next)) break;
     rate = next;
-    if (Math.abs(step) < 1e-7) return { perYear: rate };
+    if (Math.abs(step) < NEWTON_TOLERANCE) {
+      candidate = rate;
+      break;
+    }
   }
+  if (candidate !== null && acceptable(candidate)) return { perYear: candidate };
 
-  let low = -0.9999;
-  let high = 100;
+  let low = RATE_LOW;
+  let high = RATE_HIGH;
   const lowValue = sumAt(low);
   const highValue = sumAt(high);
   if (!lowValue || !highValue) return { perYear: null };
-  if (lowValue.sum === 0) return { perYear: low };
-  if (highValue.sum === 0) return { perYear: high };
+  if (acceptable(low)) return { perYear: low };
+  if (acceptable(high)) return { perYear: high };
   if (Math.sign(lowValue.sum) === Math.sign(highValue.sum)) return { perYear: null };
 
   for (let round = 0; round < 200; round++) {
@@ -88,11 +118,12 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
     if (middle === low || middle === high) break;
     const value = sumAt(middle);
     if (!value) return { perYear: null };
-    if (Math.abs(value.sum) < 1e-7) return { perYear: middle };
+    if (value.sum === 0) return { perYear: middle };
     if (Math.sign(value.sum) === Math.sign(lowValue.sum)) low = middle;
     else high = middle;
   }
-  return { perYear: (low + high) / 2 };
+  const result = (low + high) / 2;
+  return { perYear: acceptable(result) ? result : null };
 }
 
 function perYear(value: number | null, days: number): number | null {
