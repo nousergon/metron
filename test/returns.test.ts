@@ -118,3 +118,19 @@ test('returns: a money-weighted return out of range over a long period is null, 
   ];
   same(returns(points), { moneyWeighted: null, moneyWeightedPerYear: null });
 });
+
+test('yearly-rate: very many changes of sign give null, not a full call stack', () => {
+  const flows = Array.from({ length: 800 }, (_, index) => ({
+    day: new Date(Date.UTC(2030, 0, 1 + index)).toISOString().slice(0, 10),
+    amount: index % 2 === 0 ? -2 : 1,
+  }));
+  same(yearlyRate(flows), { perYear: null });
+});
+
+test('yearly-rate: a huge payment beside a small one gives null, not a full call stack', () => {
+  const flows = [
+    { day: '2030-01-01', amount: -1 },
+    { day: '2035-01-01', amount: 1e308 },
+  ];
+  same(yearlyRate(flows), { perYear: null });
+});

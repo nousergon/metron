@@ -56,11 +56,10 @@ function signAt(payments: Payment[], rate: number): number | null {
 }
 
 /**
- * Every rate in the range at which the discounted sum is zero, lowest first; `null` out of range.
- * `payments` are in the order of their time. Times `(1 + rate)^cut`, the sum only rises or only falls between the
- * zeros of its slope. Those are the zeros of a sum with one change of sign less, found the same way.
+ * The payments of the slope of the discounted sum times `(1 + rate)^cut`, with `cut` at the first change of sign.
+ * They have at least one change of sign less. `null` if there is no change of sign.
  */
-function allRates(payments: Payment[]): number[] | null {
+function slopeOf(payments: Payment[]): Payment[] | null {
   let cut: number | null = null;
   let before: Payment | undefined;
   for (const payment of payments) {
@@ -70,14 +69,21 @@ function allRates(payments: Payment[]): number[] | null {
     }
     before = payment;
   }
-  if (cut === null) return [];
+  if (cut === null) return null;
 
-  const slope = payments.map((one) => ({ amount: one.amount * (cut - one.time), time: one.time }));
-  // Only the zeros matter, so the size is brought back to 1: repeated steps would run out of range.
-  const largest = slope.reduce((most, one) => Math.max(most, Math.abs(one.amount)), 0);
-  const turns = allRates(slope.map((one) => ({ amount: one.amount / largest, time: one.time })));
-  if (!turns) return null;
+  // Only the zeros matter, so the size is brought back to 1, before multiplying: it would run out of range.
+  const largest = payments.reduce((most, one) => Math.max(most, Math.abs(one.amount)), 0);
+  const slope = payments.map((one) => ({ amount: (one.amount / largest) * (cut - one.time), time: one.time }));
+  // An amount too small for the computer has no sign, and would count as a change of sign for ever.
+  return slope.filter((one) => one.amount !== 0);
+}
 
+/**
+ * Every rate in the range at which the discounted sum is zero, lowest first; `null` out of range.
+ * `payments` are in the order of their time. Times `(1 + rate)^cut`, the sum only rises or only falls between the
+ * `turns`, the zeros of its slope.
+ */
+function ratesBetween(payments: Payment[], turns: number[]): number[] | null {
   const marks: { rate: number; sign: number }[] = [];
   for (const rate of [RATE_LOW, ...turns, RATE_HIGH]) {
     const sign = signAt(payments, rate);
@@ -105,6 +111,21 @@ function allRates(payments: Payment[]): number[] | null {
       else high = middle;
     }
     rates.push((low + high) / 2);
+  }
+  return rates;
+}
+
+/** As `ratesBetween`, with the turns found from slope to slope: a loop, as payments can change sign very often. */
+function allRates(payments: Payment[]): number[] | null {
+  const slopes = [payments];
+  for (let next = slopeOf(payments); next; next = slopeOf(next)) slopes.push(next);
+
+  // The last has no change of sign, so no rate.
+  let rates: number[] = [];
+  for (let index = slopes.length - 2; index >= 0; index--) {
+    const found = ratesBetween(slopes[index] as Payment[], rates);
+    if (!found) return null;
+    rates = found;
   }
   return rates;
 }
