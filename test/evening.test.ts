@@ -164,6 +164,38 @@ test('an account that holds nothing has a value and cash of zero', () => {
   });
 });
 
+test('a holding named __proto__ keeps its same-day close', () => {
+  const symbol = '__proto__';
+  const result = evening({
+    day: monday,
+    holdings: [{ symbol, quantity: 10, cost: 100, currency: 'USD' }],
+    cash: 0,
+    transactions: [],
+    closes: { [symbol]: { close: 26, day: monday } },
+    rates: {},
+  });
+  same(result, { value: 260, cost: 100, withoutPrice: [] });
+});
+
+test('a holding without a rate does not discard the value of the others', () => {
+  const result = evening({
+    day: monday,
+    holdings: [
+      { symbol: 'ZQSE', quantity: 100, cost: 3000, currency: 'SEK' },
+      { symbol: 'ZQAA', quantity: 10, cost: 200, currency: 'USD' },
+      { symbol: 'ZQXX', quantity: 5, cost: 50, currency: 'SEK' },
+    ],
+    cash: 0,
+    transactions: [],
+    closes: {
+      ZQSE: { close: 36, day: monday },
+      ZQAA: { close: 25, day: monday },
+    },
+    rates: { SEK: null },
+  });
+  same(result, { value: 250, cost: null, withoutPrice: ['ZQXX'] });
+});
+
 test('a holding without a known cost makes the cost unknown', () => {
   const result = evening({
     day: monday,

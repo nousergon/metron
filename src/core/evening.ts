@@ -75,17 +75,14 @@ function countedKeys(transactions: EveningTransactions, day: string): string[] {
 export function evening(input: EveningInput): EveningResult {
   const day = input.day;
   const rates = input.rates ?? {};
-  const closes: Record<string, Close | undefined> = {};
-  for (const [symbol, close] of Object.entries(input.closes ?? {})) {
-    if (close && close.day === day) closes[symbol] = close;
-  }
+  const closes = Object.fromEntries(Object.entries(input.closes ?? {}).filter(([, close]) => close?.day === day));
   const valued = values({ holdings: input.holdings, closes, rates });
   const shares = new Map<string, number>();
   for (const holding of input.holdings) {
     shares.set(holding.symbol, (shares.get(holding.symbol) ?? 0) + holding.quantity);
   }
   return {
-    value: valued.total.withoutRate.length > 0 ? null : valued.total.value,
+    value: valued.total.value,
     cost: valued.holdings.some((one) => one.cost === null) ? null : valued.total.cost,
     cash: cashInDollars(input.cash, rates),
     shares: Object.fromEntries(shares),
