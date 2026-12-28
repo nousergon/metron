@@ -1,0 +1,8 @@
+{"about": "The yearly rate at which dated payments are worth nothing today (as in a spreadsheet, days divided by 365). Money in is negative, money out and the end value positive.", "cases": [
+{"case": "one-year", "why": "", "from": "old program", "input": {"flows": [{"day": "2030-01-01", "amount": -1000.0}, {"day": "2031-01-01", "amount": 1100.0}]}, "expected": {"perYear": 0.1}},
+{"case": "several-payments", "why": "", "from": "old program", "input": {"flows": [{"day": "2030-01-01", "amount": -1000.0}, {"day": "2030-04-01", "amount": -500.0}, {"day": "2030-09-15", "amount": 200.0}, {"day": "2032-01-01", "amount": 1700.0}]}, "expected": {"perYear": 0.14277401068}},
+{"case": "loss", "why": "", "from": "old program", "input": {"flows": [{"day": "2030-01-01", "amount": -1000.0}, {"day": "2030-12-01", "amount": 600.0}]}, "expected": {"perYear": -0.427783339864}},
+{"case": "very-short", "why": "Two days and a big move give a very high rate, still a number or unknown, never an error", "from": "old program", "input": {"flows": [{"day": "2030-01-01", "amount": -1000.0}, {"day": "2030-01-03", "amount": 1020.0}]}, "expected": {"perYear": 36.113451631}},
+{"case": "only-money-in", "why": "No change of sign: unknown", "from": "old program", "input": {"flows": [{"day": "2030-01-01", "amount": -1000.0}, {"day": "2030-06-01", "amount": -5.0}]}, "expected": {"perYear": null}},
+{"case": "extreme", "why": "A result out of range is unknown, never an error", "from": "old program", "input": {"flows": [{"day": "2030-01-01", "amount": -1.0}, {"day": "2030-01-02", "amount": 900000.0}]}, "expected": {"perYear": null}}
+]}
