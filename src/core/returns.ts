@@ -112,7 +112,9 @@ function ratesBetween(payments: Payment[], turns: number[]): number[] | null {
       if (at.sign === mark.sign) low = middle;
       else high = middle;
     }
-    rates.push((low + high) / 2);
+    // The midpoint can round to the endpoint that fails beside a root, so keep both remaining endpoints.
+    rates.push(low);
+    if (high !== low) rates.push(high);
   }
   return rates;
 }
