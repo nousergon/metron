@@ -1,5 +1,6 @@
 /** Income by calendar year: gains by term, dividends, interest and withdrawals from tax-deferred accounts. */
-import { type EnteredCost, lots } from '../core/lots.ts';
+import type { Closed } from '../core/broker-lots.ts';
+import { type ClosedLot, type EnteredCost, lots } from '../core/lots.ts';
 import type { Transaction } from '../core/transactions.ts';
 import { closedInDollars, type RatesByDay, rateOn } from './dollars.ts';
 
@@ -22,17 +23,25 @@ export type IncomeInput = {
   transactions: readonly Transaction[];
   ratesByDay: RatesByDay;
   taxDeferredAccounts: readonly string[];
+  closed?: readonly Closed[];
   enteredCosts?: readonly EnteredCost[];
 };
 
 type Part = 'shortTerm' | 'longTerm' | 'dividends' | 'interest' | 'distributions';
 
 /** Adds the income of each year, newest first. The input is not changed. */
-export function income({ transactions, ratesByDay, taxDeferredAccounts, enteredCosts }: IncomeInput): IncomeResult {
+export function income({
+  transactions,
+  ratesByDay,
+  taxDeferredAccounts,
+  enteredCosts,
+  closed,
+}: IncomeInput): IncomeResult {
   const deferred = new Set(taxDeferredAccounts);
-  const sold = closedInDollars(lots(transactions, enteredCosts ?? []).closed, ratesByDay);
+  const sales = (closed ?? lots(transactions, enteredCosts).closed).filter((lot) => !deferred.has(lot.account));
+  const known = sales.filter((lot): lot is ClosedLot => lot.closed !== null && lot.proceeds !== null);
   const years = new Map<number, IncomeYear>();
-  let leftOut = 0;
+  let leftOut = sales.length - known.length;
 
   function add(day: string, part: Part, value: number): void {
     const year = Number(day.slice(0, 4));
@@ -45,8 +54,7 @@ export function income({ transactions, ratesByDay, taxDeferredAccounts, enteredC
     row.total += value;
   }
 
-  for (const lot of sold) {
-    if (deferred.has(lot.account)) continue;
+  for (const lot of closedInDollars(known, ratesByDay)) {
     if (lot.gain === null || lot.term === 'unknown') {
       leftOut += 1;
       continue;
