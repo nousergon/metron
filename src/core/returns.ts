@@ -176,7 +176,12 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
   const acceptable = (rate: number): boolean => {
     if (rate < RATE_LOW || rate > RATE_HIGH) return false;
     const value = sumAt(rate);
-    return value !== null && Math.abs(value.sum) < SUM_PART * gross;
+    if (value === null || !(Math.abs(value.sum) < SUM_PART * gross)) return false;
+    const width = 1e-6 * (1 + rate);
+    const below = sumAt(rate - width);
+    const above = sumAt(rate + width);
+    if (!below || !above) return false;
+    return Math.sign(below.sum) !== Math.sign(above.sum) || below.sum === 0 || above.sum === 0;
   };
 
   let candidate: number | null = null;
@@ -266,7 +271,7 @@ export function returns(points: Point[]): Returns {
     timeWeighted,
     timeWeightedPerYear: perYear(timeWeighted, days),
     moneyWeighted,
-    moneyWeightedPerYear: perYear(moneyWeighted, days),
+    moneyWeightedPerYear: days < 30 ? null : rate,
     netFlow,
     gain,
   };
