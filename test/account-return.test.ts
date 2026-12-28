@@ -1,27 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { accountReturn, type Observation, together } from '../src/core/account-return.ts';
+import { accountReturn, together } from '../src/core/account-return.ts';
 import { readTransactions } from '../src/core/transactions.ts';
 import { answers, same } from './same.ts';
 
 type Case = {
   case: string;
-  input: { observations: Observation[]; transactions: unknown };
+  input: Omit<Parameters<typeof accountReturn>[0], 'transactions'> & { transactions: unknown };
   expected: { days: { to: string; addsUp: boolean }[] };
 };
 
-const file = answers('whole-account') as { cases: Case[] };
-for (const one of file.cases) {
-  test(one.case, () => {
-    const input = { observations: one.input.observations, transactions: readTransactions(one.input.transactions) };
-    const before = structuredClone(input);
-    const result = accountReturn(input);
-    same(result, one.expected, { moneyWeightedPerYear: 1e-6 });
-    const failed = one.expected.days.find((day) => !day.addsUp);
-    if (failed) assert.ok(result.reason?.includes(failed.to));
-    else assert.equal(result.reason, null);
-    assert.deepEqual(input, before);
-  });
+for (const name of ['whole-account', 'currencies']) {
+  const file = answers(name) as { cases: Case[] };
+  for (const one of file.cases) {
+    test(one.case, () => {
+      const input = { ...one.input, transactions: readTransactions(one.input.transactions) };
+      const before = structuredClone(input);
+      const result = accountReturn(input);
+      same(result, one.expected, { moneyWeightedPerYear: 1e-6 });
+      const failed = one.expected.days.find((day) => !day.addsUp);
+      if (failed) assert.ok(result.reason?.includes(failed.to));
+      else assert.equal(result.reason, null);
+      assert.deepEqual(input, before);
+    });
+  }
 }
 
 const first = { day: '2030-01-01', holdings: 100, cash: 10, shares: { ZQAA: 5 } };
@@ -124,9 +126,37 @@ test('an unknown annual rate leaves the sale gain and returns intact', () => {
   });
 });
 
-test('foreign currency cannot be counted as dollars', () => {
-  const transactions = readTransactions([{ ...transfer, kind: 'deposit', currency: 'EUR', amount: 10 }]);
-  assert.throws(() => accountReturn({ observations: [first, last], transactions }), /USD/);
+test('combined cash adds a single dollar balance to the dollars alone', () => {
+  const mixed = { ...first, cash: { USD: 3, SEK: 40 } };
+  assert.deepEqual(together([mixed, first, mixed]).cash, { USD: 16, SEK: 80 });
+});
+
+test('offsetting cash errors must each be within one cent of their own currency', () => {
+  function balanced(sek: number) {
+    const observations = [first, { ...last, cash: { USD: 10 - sek * 0.1, SEK: sek } }];
+    const ratesByDay = { SEK: { [last.day]: 0.1 } };
+    return accountReturn({ observations, transactions: [], ratesByDay }).days[0]?.addsUp;
+  }
+  assert.equal(balanced(0.01), true);
+  assert.equal(balanced(0.0101), false);
+});
+
+test('a later rate cannot value a deposit on an earlier day', () => {
+  const transactions = readTransactions([{ ...transfer, kind: 'deposit', currency: 'EUR', amount: 25 }]);
+  const observations = [first, { ...last, cash: { USD: 10, EUR: 25 } }];
+  const ratesByDay = { EUR: { [last.day]: 1.2 } };
+  const result = accountReturn({ observations, transactions, ratesByDay });
+  same(result, { afterCosts: null, days: [{ addsUp: false, return: null, price: null }] });
+  assert.equal(result.reason, `${last.day} missing exchange rate for ${transfer.date}`);
+});
+
+test('a deposit uses the last rate before its day and the close uses its own rate', () => {
+  const transactions = readTransactions([{ ...transfer, kind: 'deposit', currency: 'EUR', amount: 25 }]);
+  const observations = [first, { ...last, cash: { USD: 10, EUR: 25 } }];
+  const ratesByDay = { EUR: { [last.day]: 1.2, [first.day]: 1.1 } };
+  same(accountReturn({ observations, transactions, ratesByDay }), {
+    days: [{ outsideMoney: 27.5, price: 2.5, addsUp: true }],
+  });
 });
 
 test('outside money earns the annual rate from its own date between observations', () => {
