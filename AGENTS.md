@@ -6,6 +6,8 @@
 
 Never commit or write in an issue: credentials or where they are kept; account ids, resource names, hostnames or instance ids; text from a private repository; prices, vendor terms or customers; personal data. Such facts belong in the operator's private configuration, and code reads them from there. CI scans for common shapes as a backstop.
 
+`npm run check` first refuses text that looks private (`scripts/private-text.ts`). Invented symbols start with `ZQ`, and invented dates are in 2028 or later.
+
 ## Working here
 
 - Use a branch and a pull request. Run `npm run check` before pushing.
