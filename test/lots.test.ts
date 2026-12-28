@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { type EnteredCost, lots, positions } from '../src/core/lots.ts';
+import { readTransactions } from '../src/core/transactions.ts';
+import { answers, same } from './same.ts';
+
+type Case = {
+  case: string;
+  input: { transactions: unknown; enteredCosts?: EnteredCost[] };
+  expected: unknown;
+};
+
+for (const name of ['lots', 'transfers']) {
+  const file = answers(name) as { cases: Case[] };
+  for (const one of file.cases) {
+    test(one.case, () => {
+      const transactions = readTransactions(one.input.transactions);
+      const before = JSON.stringify([transactions, one.input.enteredCosts]);
+      const result = lots(transactions, one.input.enteredCosts);
+      assert.deepEqual(lots(transactions, one.input.enteredCosts), result);
+      assert.equal(JSON.stringify([transactions, one.input.enteredCosts]), before);
+      same(result, one.expected);
+    });
+  }
+}
+
+test('an exchange moves money between dollars and another currency', () => {
+  const day = { date: '2030-01-07', account: 'one' };
+  const result = lots(
+    readTransactions([
+      { ...day, kind: 'deposit', amount: 500 },
+      { ...day, kind: 'exchange', currency: 'USD', amount: 110, toAmount: 100, toCurrency: 'EUR' },
+      { ...day, kind: 'dividend', symbol: 'ZQAA', amount: 7, currency: 'EUR' },
+    ]),
+  );
+  same(result.cash, { one: 390 });
+  same(result.otherCash, { one: { EUR: 107 } });
+});
+
+test('a position weighs days held by shares and has no cost if one lot has none', () => {
+  const buy = { account: 'one', kind: 'buy', symbol: 'ZQAA' };
+  const result = lots(
+    readTransactions([
+      { ...buy, date: '2030-01-01', quantity: 1, price: 10 },
+      { ...buy, date: '2030-01-09', quantity: 3, price: 14 },
+      { date: '2030-01-09', account: 'two', kind: 'transfer-in', symbol: 'ZQAA', quantity: 2 },
+      { ...buy, account: 'two', date: '2030-01-09', quantity: 1, price: 10 },
+    ]),
+  );
+  same(positions(result, '2030-01-11'), [
+    { account: 'one', shares: 4, cost: 52, averageCost: 13, firstDay: '2030-01-01', meanDaysHeld: 4 },
+    { account: 'two', shares: 3, cost: null, averageCost: null, firstDay: null, meanDaysHeld: null },
+  ]);
+});
+
+test('less than 1e-9 of a share is never bought, sold or brought back by a split', () => {
+  const one = { account: 'one', symbol: 'ZQAA' };
+  const result = lots(
+    readTransactions([
+      { ...one, date: '2030-01-07', kind: 'buy', quantity: 1e-6, price: 10 },
+      { ...one, date: '2030-01-08', kind: 'buy', quantity: 10_000, price: 1 },
+      { ...one, date: '2030-02-04', kind: 'split', ratio: 0.0001 },
+      { ...one, date: '2030-03-04', kind: 'split', ratio: 10_000 },
+      { ...one, date: '2030-04-01', kind: 'buy', quantity: 1e-10, price: 2, fees: 1 },
+      { ...one, date: '2030-06-03', kind: 'sell', quantity: 1e-10, price: 2, fees: 1 },
+      { ...one, date: '2030-06-03', kind: 'sell', quantity: 1, price: 2 },
+    ]),
+  );
+  same(
+    result.closed.map((part) => part.acquired),
+    ['2030-01-08'],
+  );
+  same(
+    result.open.map((lot) => lot.quantity),
+    [9999],
+  );
+  same(result.cash, { one: -9998.00001 });
+});
