@@ -80,7 +80,7 @@ export async function Table<Row>({
   folded = [],
   nonce,
 }: Props<Row>) {
-  // The proxy's default-src also covers inline styles.
+  // The proxy puts the same nonce on scripts and styles.
   nonce ??= (await headers()).get('content-security-policy')?.match(/'nonce-([^']+)'/)?.[1];
   const by = columns.find((column) => column.id === sort?.column);
   const phone = columns

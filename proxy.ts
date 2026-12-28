@@ -3,7 +3,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 
 export function proxy(request: NextRequest) {
   const nonce = randomBytes(16).toString('base64');
-  const policy = `default-src 'self'; script-src 'nonce-${nonce}'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
+  const policy = `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
   const headers = new Headers(request.headers);
   headers.set('Content-Security-Policy', policy);
   const response = NextResponse.next({ request: { headers } });
