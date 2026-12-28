@@ -24,7 +24,8 @@ test('an account number gets in', () => {
 });
 
 test('the decimals of a long fraction are refused as an account number', () => {
-  assert.deepEqual(rules(`0.${account}`), []);
+  for (const text of [`0.${account}`, `.${account}`, `(.${account})`]) assert.deepEqual(rules(text), []);
+  assert.deepEqual(rules(`no.${account}`), ['account-like number']);
 });
 
 test('a lock file is refused for its numbers', () => {
@@ -45,6 +46,9 @@ test('an amount of money gets in', () => {
     `${amount}.50 SEK`,
     `${100}${dollar}`,
     `SEK 12 ${500}`,
+    `${dollar}  ${100}`,
+    `USD \t ${100}`,
+    `${100}  USD`,
   ];
   for (const [index, text] of texts.entries()) assert.deepEqual(rules(text), ['amount of money'], `example ${index}`);
 });
@@ -52,6 +56,7 @@ test('an amount of money gets in', () => {
 test('a small number or a template is refused as money', () => {
   const dollar = '$';
   assert.deepEqual(rules(`${dollar}99.50, USD 0.${500}, ${200} ${dollar}{total}`), []);
+  assert.deepEqual(rules(`.${100} USD, USD .${100}`), []);
 });
 
 test('an answer is refused for its money', () => {
@@ -62,6 +67,22 @@ test('a real date gets in', () => {
   for (const path of ['src/core/a.ts', 'app/page.tsx', ANSWER]) {
     assert.deepEqual(rules(date(2027), path), ['date before 2028'], path);
   }
+});
+
+test('a real date gets in when written another way', () => {
+  const written = (year: number) => [
+    [year, '03', '15'].join('.'),
+    [year, 3, 5].join('/'),
+    ['03', '15', year].join('/'),
+    ['15', '03', year].join('.'),
+    `March 15, ${year}`,
+    `15th Mar ${year}`,
+    ['15', 'Mar', year].join('-'),
+  ];
+  for (const [index, text] of written(2027).entries()) {
+    assert.deepEqual(rules(text, 'src/core/a.ts'), ['date before 2028'], `example ${index}`);
+  }
+  for (const text of written(2028)) assert.deepEqual(rules(text, 'src/core/a.ts'), []);
 });
 
 test('an invented date, or one outside the code, is refused', () => {

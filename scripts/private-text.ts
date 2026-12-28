@@ -15,18 +15,32 @@ const ALLOWED_WORDS = new Set([...CURRENCIES, ...FUNDS]);
 const LOCK_FILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|[^/]*\.lock)$/;
 /** Hexadecimal with at least one letter, so that a long number is not taken for a hash. */
 const HASH = /\b(?=\d*[a-f])[0-9a-f]{32,}\b/gi;
+/** A dot that starts the decimals of a number such as `0.5` or `.5`, unlike the one in `no.5`. */
+const POINT = '(?<![A-Za-z.])\\.';
 /** Seven digits or more that don't follow a decimal point. */
-const ACCOUNT = /(?<!\d|\d\.)\d{7}/;
+const ACCOUNT = new RegExp(`(?<!\\d|${POINT})\\d{7}`);
 
 const SIGN = `(?:\\$(?!\\{)|(?<![A-Za-z])(?:${CURRENCIES.join('|')})(?![A-Za-z]))`;
 /** With or without separators between the thousands. */
 const NUMBER = '([1-9]\\d{0,2}(?:[,._ \\u00a0\\u202f]\\d{3})+(?!\\d)|\\d+)';
 const AMOUNTS = [
-  new RegExp(`${SIGN}\\s?[-+−]?${NUMBER}`, 'g'),
-  new RegExp(`(?<!\\d|\\d[.,])${NUMBER}(?:[.,]\\d+)?\\s?${SIGN}`, 'g'),
+  new RegExp(`${SIGN}\\s*[-+−]?${NUMBER}`, 'g'),
+  new RegExp(`(?<!\\d|\\d,|${POINT})${NUMBER}(?:[.,]\\d+)?\\s*${SIGN}`, 'g'),
 ];
 
-const DATE = /(?<!\d)(\d{4})([-/])(?:0[1-9]|1[0-2])\2(?:0[1-9]|[12]\d|3[01])(?!\d)/g;
+const DAY = '(?:3[01]|[12]\\d|0?[1-9])';
+const MONTH = '(?:1[0-2]|0?[1-9])';
+const NAMES = 'Jan(?:uary)? Feb(?:ruary)? Mar(?:ch)? Apr(?:il)? May June? July? Aug(?:ust)?'.split(' ');
+const LATE_NAMES = 'Sep(?:t(?:ember)?)? Oct(?:ober)? Nov(?:ember)? Dec(?:ember)?'.split(' ');
+const MONTH_NAME = `(?<![A-Za-z])(?:${[...NAMES, ...LATE_NAMES].join('|')})(?![A-Za-z])\\.?`;
+const NAMED_DAY = `${DAY}(?:st|nd|rd|th)?`;
+/** The year first, the year last with day and month in either order, and the month by its name. */
+const DATES = [
+  `(?<!\\d)(?<year>\\d{4})([-/.])${MONTH}\\2${DAY}(?!\\d)`,
+  `(?<!\\d)${DAY}([-/.])${DAY}\\1(?<year>\\d{4})(?!\\d)`,
+  `(?<!\\d)${NAMED_DAY}[- ]+${MONTH_NAME},?[- ]*(?<year>\\d{4})(?!\\d)`,
+  `${MONTH_NAME}[- ]*${NAMED_DAY}(?!\\d),?[- ]+(?<year>\\d{4})(?!\\d)`,
+].map((date) => new RegExp(date, 'gi'));
 const WORD = /(?<![A-Za-z0-9])[A-Z]{2,6}(?![A-Za-z0-9])/g;
 
 export type Finding = { line: number; rule: string };
@@ -41,7 +55,11 @@ export function privateText(text: string, path = ''): Finding[] {
       'amount of money',
       (line) => !answer && AMOUNTS.some((amount) => [...line.matchAll(amount)].some(([, n = '']) => atLeast100(n))),
     ],
-    ['date before 2028', (line) => dated && [...line.matchAll(DATE)].some(([, year]) => Number(year) < 2028)],
+    [
+      'date before 2028',
+      (line) =>
+        dated && DATES.some((date) => [...line.matchAll(date)].some((found) => Number(found.groups?.year) < 2028)),
+    ],
     [
       'symbol that does not start with ZQ',
       (line) => answer && (line.match(WORD) ?? []).some((word) => !word.startsWith('ZQ') && !ALLOWED_WORDS.has(word)),
