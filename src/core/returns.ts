@@ -25,12 +25,88 @@ export interface Returns {
 const DAY_MS = 86_400_000;
 const RATE_LOW = -0.9999;
 const RATE_HIGH = 100;
+const NEWTON_START = 0.1;
 const NEWTON_TOLERANCE = 1e-7;
 const SUM_PART = 1e-6;
 const DAY_PART = 1e-9;
+/** A sum this small a part of its own terms is zero up to rounding. */
+const ROUNDING_PART = 1e-12;
 
 function daysBetween(from: string, to: string): number {
   return (Date.parse(to) - Date.parse(from)) / DAY_MS;
+}
+
+/** A payment, `time` years after the first one. */
+interface Payment {
+  amount: number;
+  time: number;
+}
+
+/** The sign of the discounted sum, 0 if it is zero up to rounding, `null` out of range. */
+function signAt(payments: Payment[], rate: number): number | null {
+  let sum = 0;
+  let size = 0;
+  for (const payment of payments) {
+    const term = payment.amount / (1 + rate) ** payment.time;
+    sum += term;
+    size += Math.abs(term);
+  }
+  if (!Number.isFinite(size)) return null;
+  return Math.abs(sum) <= size * ROUNDING_PART ? 0 : Math.sign(sum);
+}
+
+/**
+ * Every rate in the range at which the discounted sum is zero, lowest first; `null` out of range.
+ * `payments` are in the order of their time. Times `(1 + rate)^cut`, the sum only rises or only falls between the
+ * zeros of its slope. Those are the zeros of a sum with one change of sign less, found the same way.
+ */
+function allRates(payments: Payment[]): number[] | null {
+  let cut: number | null = null;
+  let before: Payment | undefined;
+  for (const payment of payments) {
+    if (before && Math.sign(before.amount) !== Math.sign(payment.amount)) {
+      cut = (before.time + payment.time) / 2;
+      break;
+    }
+    before = payment;
+  }
+  if (cut === null) return [];
+
+  const slope = payments.map((one) => ({ amount: one.amount * (cut - one.time), time: one.time }));
+  // Only the zeros matter, so the size is brought back to 1: repeated steps would run out of range.
+  const largest = slope.reduce((most, one) => Math.max(most, Math.abs(one.amount)), 0);
+  const turns = allRates(slope.map((one) => ({ amount: one.amount / largest, time: one.time })));
+  if (!turns) return null;
+
+  const marks: { rate: number; sign: number }[] = [];
+  for (const rate of [RATE_LOW, ...turns, RATE_HIGH]) {
+    const sign = signAt(payments, rate);
+    if (sign === null) return null;
+    marks.push({ rate, sign });
+  }
+
+  const rates: number[] = [];
+  for (const [index, mark] of marks.entries()) {
+    if (mark.sign === 0) rates.push(mark.rate);
+    const next = marks[index + 1];
+    if (!next || mark.sign * next.sign >= 0) continue;
+    let low = mark.rate;
+    let high = next.rate;
+    for (let round = 0; round < 200; round++) {
+      const middle = (low + high) / 2;
+      if (middle === low || middle === high) break;
+      const sign = signAt(payments, middle);
+      if (sign === null) return null;
+      if (sign === 0) {
+        low = high = middle;
+        break;
+      }
+      if (sign === mark.sign) low = middle;
+      else high = middle;
+    }
+    rates.push((low + high) / 2);
+  }
+  return rates;
 }
 
 /** The rate at which the dated payments are worth nothing today. */
@@ -83,7 +159,7 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
   };
 
   let candidate: number | null = null;
-  let rate = 0.1;
+  let rate = NEWTON_START;
   for (let round = 0; round < 100; round++) {
     const value = sumAt(rate);
     if (!value) break;
@@ -104,26 +180,10 @@ export function yearlyRate(flows: Flow[]): { perYear: number | null } {
   }
   if (candidate !== null && acceptable(candidate)) return { perYear: candidate };
 
-  let low = RATE_LOW;
-  let high = RATE_HIGH;
-  const lowValue = sumAt(low);
-  const highValue = sumAt(high);
-  if (!lowValue || !highValue) return { perYear: null };
-  if (acceptable(low)) return { perYear: low };
-  if (acceptable(high)) return { perYear: high };
-  if (Math.sign(lowValue.sum) === Math.sign(highValue.sum)) return { perYear: null };
-
-  for (let round = 0; round < 200; round++) {
-    const middle = (low + high) / 2;
-    if (middle === low || middle === high) break;
-    const value = sumAt(middle);
-    if (!value) return { perYear: null };
-    if (value.sum === 0) return { perYear: middle };
-    if (Math.sign(value.sum) === Math.sign(lowValue.sum)) low = middle;
-    else high = middle;
-  }
-  const result = (low + high) / 2;
-  return { perYear: acceptable(result) ? result : null };
+  // Of several rates, the one nearest to where Newton's method starts.
+  const fitting = (allRates(payments) ?? []).filter(acceptable);
+  fitting.sort((a, b) => Math.abs(a - NEWTON_START) - Math.abs(b - NEWTON_START));
+  return { perYear: fitting[0] ?? null };
 }
 
 function perYear(value: number | null, days: number): number | null {

@@ -58,6 +58,25 @@ test('yearly-rate: small amounts still give the same rate', () => {
   same(yearlyRate(flows), { perYear: 0.14277401068 }, { perYear: 1e-6 });
 });
 
+test('yearly-rate: a sum that is only small beside large payments does not make the upper bound a rate', () => {
+  const flows = [
+    { day: '2026-01-02', amount: -1 },
+    { day: '2030-01-01', amount: -1_000_000 },
+    { day: '2031-01-01', amount: 500_000 },
+  ];
+  same(yearlyRate(flows), { perYear: -0.50000003125 }, { perYear: 1e-6 });
+});
+
+test('yearly-rate: two rates between bounds of the same sign are not missed', () => {
+  const flows = [
+    { day: '2030-01-01', amount: -99 },
+    { day: '2031-01-01', amount: 220 },
+    { day: '2032-01-01', amount: -121 },
+  ];
+  // Both 0 and 2/9 fit; 0 is nearer to the start of the search.
+  same(yearlyRate(flows), { perYear: 0 }, { perYear: 1e-6 });
+});
+
 test('returns: fewer than two points give null for every return', () => {
   for (const points of [[], [{ day: '2030-01-02', value: 1000, flow: 0 }]]) {
     same(returns(points), {
