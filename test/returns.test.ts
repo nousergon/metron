@@ -52,3 +52,20 @@ test('returns: a late first deposit after an empty start gives no false huge rat
   const expected = { moneyWeighted: 0.1 ** (565 / 365) - 1, moneyWeightedPerYear: -0.9 };
   same(returns(points), expected, LOOSER);
 });
+
+test('returns: a deposit that cancels the closing value gives no invented money-weighted return', () => {
+  const points = [
+    { day: '2030-01-01', value: 0, flow: 0 },
+    { day: '2031-01-01', value: 500, flow: 500 },
+  ];
+  same(returns(points), { moneyWeighted: null, moneyWeightedPerYear: null, gain: 0 });
+});
+
+test('returns: a money-weighted return out of range over a long period is null, not Infinity', () => {
+  const points = [
+    { day: '2000-01-01', value: 0, flow: 0 },
+    { day: '2030-01-01', value: 100, flow: 100 },
+    { day: '2030-01-02', value: 110, flow: 0 },
+  ];
+  same(returns(points), { moneyWeighted: null, moneyWeightedPerYear: null });
+});

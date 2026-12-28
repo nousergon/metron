@@ -30,8 +30,11 @@ function daysBetween(from: string, to: string): number {
 
 /** The rate at which the dated payments are worth nothing today. */
 export function yearlyRate(flows: Flow[]): { perYear: number | null } {
-  // An amount of zero is no payment: counted as the first one, it lets a huge rate pass for a root.
-  const paid = flows.filter((one) => one.amount !== 0);
+  // Payments of one day count as their sum: two that cancel would otherwise pass any rate for a root.
+  const byDay = new Map<string, number>();
+  for (const one of flows) byDay.set(one.day, (byDay.get(one.day) ?? 0) + one.amount);
+  // A day that sums to zero is no payment: counted as the first one, it lets a huge rate pass for a root.
+  const paid = Array.from(byDay, ([day, amount]) => ({ day, amount })).filter((one) => one.amount !== 0);
   const hasIn = paid.some((one) => one.amount < 0);
   const hasOut = paid.some((one) => one.amount > 0);
   const first = paid[0];
@@ -142,7 +145,9 @@ export function returns(points: Point[]): Returns {
   flows.push({ day: last.day, amount: last.value });
 
   const rate = yearlyRate(flows).perYear;
-  const moneyWeighted = rate === null ? null : (1 + rate) ** (days / 365) - 1;
+  const overPeriod = rate === null ? null : (1 + rate) ** (days / 365) - 1;
+  // A high rate over a long period can run out of range.
+  const moneyWeighted = Number.isFinite(overPeriod) ? overPeriod : null;
 
   return {
     daily,
