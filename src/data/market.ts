@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
 
+export { dayReturns } from '../core/growth.ts';
+
 type Price = {
   day: string;
   close: number;
@@ -106,19 +108,6 @@ export function history(folder: string, symbol: string) {
 
 export function rate(folder: string, currency: string) {
   return prices(folder, 'rates', currency);
-}
-
-/** One return per row after the first. A bad close also rules out using it as the next day's base. */
-export function dayReturns({ rows }: History, { dividends }: { dividends: boolean }): (number | null)[] {
-  return rows.slice(1).map((row, i) => {
-    const previous = rows[i]?.close;
-    const split = row.split ?? 1;
-    const spin = row.spin_off ?? 1;
-    if (!previous || previous <= 0 || row.close <= 0 || split <= 0 || spin <= 0) return null;
-    const dividend = dividends ? (row.dividend ?? 0) : 0;
-    const change = ((row.close + dividend) * split * spin) / previous - 1;
-    return Number.isFinite(change) ? change : null;
-  });
 }
 
 async function entries<T extends { currency: string }>(
