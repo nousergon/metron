@@ -76,7 +76,6 @@ export function values(input: ValuesInput): ValuesResult {
   let dayChangeSum = 0;
   let dayChangeCount = 0;
   let previousValueSum = 0;
-  let previousValueKnown = false;
 
   for (const holding of input.holdings) {
     const quote = input.quotes?.[holding.symbol];
@@ -116,7 +115,13 @@ export function values(input: ValuesInput): ValuesResult {
     const gain = value !== null && cost !== null ? value - cost : null;
     const gainShare =
       valueLocal !== null && costLocal !== null && costLocal !== 0 ? (valueLocal - costLocal) / costLocal : null;
-    const dayChange = quote && rate !== null ? holding.quantity * (quote.last - quote.previous) * rate : null;
+    // After the split check the shares don't fit the quote: take those that the broker's value stands for.
+    let dayQuantity: number | null = holding.quantity;
+    if (quote && priceFrom === 'broker') {
+      dayQuantity = valueLocal !== null && quote.last !== 0 ? valueLocal / quote.last : null;
+    }
+    const dayChange =
+      quote && rate !== null && dayQuantity !== null ? dayQuantity * (quote.last - quote.previous) * rate : null;
     const dayShare = quote && quote.previous !== 0 ? quote.last / quote.previous - 1 : null;
 
     holdings.push({
@@ -139,21 +144,15 @@ export function values(input: ValuesInput): ValuesResult {
     if (value !== null) totalValue += value;
     if (cost !== null) totalCost += cost;
     if (gain !== null) totalGain += gain;
-    if (quote) {
-      if (dayChange !== null) {
-        dayChangeSum += dayChange;
-        dayChangeCount += 1;
-      }
-      if (rate !== null) {
-        previousValueSum += holding.quantity * quote.previous * rate;
-        previousValueKnown = true;
-      }
+    if (quote && rate !== null && dayQuantity !== null && dayChange !== null) {
+      dayChangeSum += dayChange;
+      dayChangeCount += 1;
+      previousValueSum += dayQuantity * quote.previous * rate;
     }
   }
 
   const dayChange = dayChangeCount > 0 ? dayChangeSum : null;
-  const dayShare =
-    dayChange !== null && previousValueKnown && previousValueSum !== 0 ? dayChange / previousValueSum : null;
+  const dayShare = dayChange !== null && previousValueSum !== 0 ? dayChange / previousValueSum : null;
 
   return {
     holdings,

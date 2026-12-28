@@ -42,3 +42,17 @@ test('a holding without a cost is named and left out of the total gain', () => {
     total: { value: 690, cost: 500, gain: -60, withoutCost: ['ZQAA'] },
   });
 });
+
+test('a split does not scale the change of the day by the split factor', () => {
+  const result = values({
+    holdings: [{ symbol: 'ZQAA', quantity: 10, cost: 2000, currency: 'USD', brokerValue: 2500 }],
+    closes: {},
+    quotes: { ZQAA: { last: 26, previous: 25, day: '2030-06-04' } },
+    rates: {},
+  });
+  const dayChange = 2500 - 2500 / 1.04;
+  same(result, {
+    holdings: [{ value: 2500, priceFrom: 'broker', dayChange, dayShare: 0.04 }],
+    total: { dayChange, dayShare: 0.04 },
+  });
+});
