@@ -36,7 +36,8 @@ export function together(observations: readonly Observation[]): Observation {
   }
   const result: Observation = { day: first.day, holdings, cash, shares: Object.fromEntries(shares) };
   if (observations.some((one) => one.cashFrom !== first.cashFrom)) {
-    result.cashFrom = JSON.stringify(observations.map((one) => one.cashFrom));
+    // Sorted, so that the order of the accounts is no change of source.
+    result.cashFrom = JSON.stringify(observations.map((one) => one.cashFrom).toSorted());
   } else if (first.cashFrom !== undefined) {
     result.cashFrom = first.cashFrom;
   }
@@ -54,6 +55,8 @@ function changes(from: Observation, to: Observation, transactions: Transaction[]
   let price = to.holdings - from.holdings;
   let income = 0;
   let costs = 0;
+  // Each account records a split for itself, but the combined shares split only once.
+  const splits = new Map<string, string>();
   for (const one of transactions) {
     let outside = 0;
     switch (one.kind) {
@@ -70,9 +73,13 @@ function changes(from: Observation, to: Observation, transactions: Transaction[]
       case 'fee':
         costs += one.amount;
         break;
-      case 'split':
-        shares.set(one.symbol, (shares.get(one.symbol) ?? 0) * one.ratio);
+      case 'split': {
+        const split = JSON.stringify([one.date, one.symbol, one.ratio]);
+        const account = splits.get(split) ?? one.account;
+        splits.set(split, account);
+        if (account === one.account) shares.set(one.symbol, (shares.get(one.symbol) ?? 0) * one.ratio);
         break;
+      }
       case 'transfer-in':
       case 'transfer-out': {
         const sign = one.kind === 'transfer-in' ? 1 : -1;
@@ -166,10 +173,12 @@ export function accountReturn(input: { observations: readonly Observation[]; tra
       else if (!sharesMatch) reason ??= `${to.day} shares do not add up`;
       else if (!close(closing, base + price + income - change.costs, 0.01))
         reason ??= `${to.day} value does not add up`;
-      else if (base <= 0) reason ??= `${to.day} starting value with outside money is zero or less`;
       else {
         day.addsUp = true;
         day.price = price;
+      }
+      if (day.addsUp && base <= 0) reason ??= `${to.day} starting value with outside money is zero or less`;
+      else if (day.addsUp) {
         day.return = closing / base - 1;
         after *= closing / base;
         before *= (closing + change.costs) / base;

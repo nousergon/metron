@@ -43,6 +43,27 @@ test('shares moved between accounts bring no outside money to the two together',
   same(accountReturn({ observations, transactions }), { days: [{ outsideMoney: 0, price: 0 }], afterCosts: 0 });
 });
 
+test('a split recorded by each of two accounts is applied once', () => {
+  const observations = [
+    together([first, first]),
+    together([last, last].map((one) => ({ ...one, shares: { ZQAA: 10 } }))),
+  ];
+  const split = { date: transfer.date, symbol: 'ZQAA', kind: 'split', ratio: 2 };
+  const transactions = readTransactions([
+    { ...split, account: 'one' },
+    { ...split, account: 'two' },
+  ]);
+  same(accountReturn({ observations, transactions }), { days: [{ addsUp: true }], reason: null });
+});
+
+test('accounts given in another order are no change of cash source', () => {
+  const ledger = { ...first, cashFrom: 'ledger' };
+  const statement = { ...first, cashFrom: 'statement' };
+  const later = [statement, ledger].map((one) => ({ ...one, day: last.day }));
+  const observations = [together([ledger, statement]), together(later)];
+  same(accountReturn({ observations, transactions: [] }), { afterCosts: 0, reason: null });
+});
+
 test('a change of cash source breaks an otherwise balanced period', () => {
   const observations = [
     { ...first, cashFrom: 'ledger' },
@@ -84,7 +105,7 @@ test('a period needs two distinct evenings', () => {
 test('a withdrawal can leave no starting value for the return', () => {
   const transactions = readTransactions([{ ...transfer, kind: 'withdrawal', amount: 110 }]);
   const result = accountReturn({ observations: [first, { ...last, cash: -100 }], transactions });
-  same(result, { days: [{ return: null }], afterCosts: null });
+  same(result, { days: [{ addsUp: true, price: 0, return: null }], afterCosts: null });
   assert.match(result.reason ?? '', /zero/);
 });
 
