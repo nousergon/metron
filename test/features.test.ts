@@ -4,7 +4,7 @@ import { Component } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { sample } from '../src/data/sample.ts';
 import { features, findFeature, menu, show } from '../src/features/list.ts';
-import type { Feature } from '../src/features/types.ts';
+import type { Feature, Props } from '../src/features/types.ts';
 
 test('adding one feature adds its menu link and address in list order', async () => {
   const second: Feature = {
@@ -13,9 +13,9 @@ test('adding one feature adds its menu link and address in list order', async ()
     uses: ['market'],
     // A class fails if show() calls the page instead of letting React render it.
     page: async () => ({
-      default: class extends Component {
+      default: class extends Component<Props<'market'>> {
         override render() {
-          return Object.keys(this.props).join();
+          return `${Object.keys(this.props).join()}: ${this.props.query.period}`;
         }
       },
     }),
@@ -30,7 +30,7 @@ test('adding one feature adds its menu link and address in list order', async ()
   assert.equal(findFeature(list), list[0]);
   const found = findFeature(list, 'aardvark');
   assert.ok(found);
-  assert.equal(renderToStaticMarkup(await show(found, sample)), 'market');
+  assert.equal(renderToStaticMarkup(await show(found, sample, { period: '2028' })), 'market,query: 2028');
   assert.equal(findFeature(list, 'missing'), undefined);
 });
 
