@@ -21,6 +21,9 @@ export async function open(url: string): Promise<Db & { end(): Promise<void> }> 
   address.searchParams.set('sslmode', local ? 'disable' : 'verify-full');
 
   const client = new Client({ connectionString: address.href });
+  // An idle disconnect also marks the client unusable; the next query rejects.
+  // Do not let an unhandled connection event print the server's error details.
+  client.on('error', () => {});
   for (const [oid, parse] of Object.entries(parsers)) client.setTypeParser(Number(oid), parse);
   await client.connect();
   return client;

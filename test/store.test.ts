@@ -16,7 +16,10 @@ after(() => db.close());
 
 test('a second upgrade keeps the account and records the step only once', async () => {
   await upgrade(db);
-  same((await db.query('select name from step')).rows, [{ name: '001-start.sql' }]);
+  same((await db.query('select name from step order by name')).rows, [
+    { name: '001-start.sql' },
+    { name: '002-transaction-cost-per-share.sql' },
+  ]);
   same((await db.query('select id from account')).rows, [{ id: 'one' }]);
 });
 
