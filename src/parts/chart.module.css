@@ -1,0 +1,105 @@
+.chart {
+  max-width: 100%;
+  margin: 0 0 2rem;
+  font:
+    13px / 1.4 system-ui,
+    sans-serif;
+}
+
+.caption {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.legend {
+  display: none;
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.plot {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 720px;
+}
+
+.drawing {
+  flex: 420 1 0;
+  min-width: 0;
+}
+
+.drawingSvg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.ends {
+  flex: 220 1 0;
+  min-width: 0;
+}
+
+.endsSvg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.table {
+  margin-top: 8px;
+  max-width: 100%;
+}
+
+.table summary {
+  cursor: pointer;
+}
+
+.tableScroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.dataTable {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dataTable th,
+.dataTable td {
+  padding: 2px 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dataTable th:first-child {
+  text-align: left;
+}
+
+@media (max-width: 560px) {
+  .ends {
+    display: none;
+  }
+
+  .legend {
+    display: flex;
+  }
+
+  .drawing {
+    flex: 1 1 100%;
+  }
+
+  .plot {
+    max-width: 100%;
+  }
+}

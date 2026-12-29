@@ -153,3 +153,8 @@ test('values are written as percent, dollars or plain numbers', () => {
   assert.equal(formatValue(12.5, 'dollars'), '$12.50');
   assert.equal(formatValue(12.5, 'plain'), '12.5');
 });
+
+test('small plain and percent changes are not rounded away', () => {
+  assert.notEqual(formatValue(100.00392313469087, 'plain'), formatValue(100, 'plain'));
+  assert.notEqual(formatValue(0.0000392313469087, 'percent'), formatValue(0, 'percent'));
+});

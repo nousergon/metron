@@ -85,12 +85,9 @@ function coordinate(value: number): number {
  */
 export function linePath(
   points: readonly Point[],
-  x: ((day: string) => number) | { x: (day: string) => number; y: (value: number) => number },
-  maybeY?: (value: number) => number,
+  scaleX: (day: string) => number,
+  scaleY: (value: number) => number,
 ): string {
-  const scaleX = typeof x === 'function' ? x : x.x;
-  const scaleY = typeof x === 'function' ? maybeY : x.y;
-  if (scaleY === undefined) throw new Error('linePath needs x and y');
   const parts: string[] = [];
   let run: string[] = [];
 
@@ -117,8 +114,6 @@ export function linePath(
   flush();
   return parts.join(' ');
 }
-
-export const path = linePath;
 
 /** Moves names at the side apart so that no two cover each other. */
 export function labelPositions(wanted: readonly number[], minGap: number, top: number, bottom: number): number[] {
@@ -157,8 +152,6 @@ export function labelPositions(wanted: readonly number[], minGap: number, top: n
   for (const item of items) result[item.index] = item.y;
   return result;
 }
-
-export const spreadLabels = labelPositions;
 
 function monthName(day: string): string {
   return MONTHS[Number(day.slice(5, 7)) - 1] ?? '';
@@ -227,12 +220,10 @@ export function dayMarks(days: readonly string[], width: number): DayMark[] {
   return spaced(candidates);
 }
 
-export const axisMarks = dayMarks;
-
 /** Writes a value as a percent, dollars or a plain number. */
 export function formatValue(value: number, format: Format = 'plain'): string {
   if (format === 'percent') {
-    return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value * 100)}%`;
+    return `${new Intl.NumberFormat('en-US', { maximumSignificantDigits: 12 }).format(value * 100)}%`;
   }
   if (format === 'dollars') {
     return new Intl.NumberFormat('en-US', {
@@ -241,5 +232,5 @@ export function formatValue(value: number, format: Format = 'plain'): string {
       maximumFractionDigits: 2,
     }).format(value);
   }
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value);
+  return new Intl.NumberFormat('en-US', { maximumSignificantDigits: 12 }).format(value);
 }
