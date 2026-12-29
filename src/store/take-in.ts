@@ -204,6 +204,11 @@ async function takeEvening(db: Db, row: Evening) {
 
 export class TakeInError extends Error {}
 
+/** Serialize writers before reading the account snapshots, including an absent first statement. */
+export async function lockAccountInput(db: Db): Promise<void> {
+  await db.query("select pg_advisory_xact_lock(hashtext('metron.take-in'))");
+}
+
 /** Takes one JSON-lines input on a connection dedicated to this run. */
 export async function takeIn(db: Db, input: string): Promise<Counts> {
   if (!input) throw new TakeInError('Error: take-in empty input');
@@ -215,8 +220,7 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
   let at = 'starting transaction';
   try {
     await db.query('begin isolation level read committed');
-    // Serialize imports before reading even an account's first (absent) statement.
-    await db.query("select pg_advisory_xact_lock(hashtext('metron.take-in'))");
+    await lockAccountInput(db);
     for (const [index, text] of lines.entries()) {
       at = `line ${index + 1}`;
       const row = readLine(JSON.parse(text));
