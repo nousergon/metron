@@ -3,3 +3,9 @@
 /local/
 /.next/
 /next-env.d.ts
+/dist/
+/packaging/metron/command/
+/packaging/metron/db/
+/packaging/metron/web/
+/packaging/metron/licenses/
+__pycache__/

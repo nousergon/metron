@@ -11,6 +11,7 @@
     "fix": "biome check --write .",
     "check": "node scripts/check.ts",
     "build": "next build",
+    "bundle": "node scripts/bundle.ts",
     "start:web": "next start"
   },
   "dependencies": {
