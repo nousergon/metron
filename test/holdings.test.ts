@@ -129,10 +129,10 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
   const [holding] = sample.holdings;
   assert.ok(holding);
   const cases = [
-    ['ZQFLATUP', 10.004, '<span>$0.00</span>', '<span>0.0%</span>'],
-    ['ZQFLATDOWN', 9.996, '<span>$0.00</span>', '<span>0.0%</span>'],
-    ['ZQUP', 10.006, '<span class="gain">+$0.01</span>', '<span class="gain">+0.1%</span>'],
-    ['ZQDOWN', 9.994, '<span class="loss">-$0.01</span>', '<span class="loss">-0.1%</span>'],
+    ['ZQFLATUP', 10.004, '', '', '0.00', '0.0%'],
+    ['ZQFLATDOWN', 9.996, '', '', '0.00', '0.0%'],
+    ['ZQUP', 10.006, '+', 'gain', '0.01', '0.1%'],
+    ['ZQDOWN', 9.994, '-', 'loss', '0.01', '0.1%'],
   ] as const;
   const html = render({
     ...sample,
@@ -142,9 +142,10 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
       closes: Object.fromEntries(cases.map(([symbol, close]) => [symbol, { close, day: '2029-12-31' }])),
     },
   });
-  for (const [symbol, , dollars, percent] of cases) {
+  for (const [symbol, , sign, colour, dollars, percent] of cases) {
     const row = html.split(`<th scope="row">${symbol}</th>`)[1]?.split('</tr>')[0];
-    assert.ok(row?.endsWith(`<td>${dollars}</td><td>${percent}</td>`), row);
+    const cell = (text: string) => `<td><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
+    assert.ok(row?.endsWith(cell(`$${dollars}`) + cell(percent)), row);
   }
 });
 
