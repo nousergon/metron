@@ -8,6 +8,7 @@ import type {
 } from 'snaptrade-typescript-sdk';
 import { readTransactions } from '../core/transactions.ts';
 import { readLine, type Statement } from '../data/statement.ts';
+import { yahooSymbol } from './symbol.ts';
 
 const types = {
   BUY: 'buy',
@@ -158,6 +159,11 @@ function taxType(raw: string | null | undefined) {
   return null;
 }
 
+function instrumentSymbol(instrument: AccountPosition['instrument'] | null | undefined) {
+  const symbol = instrument?.symbol ?? undefined;
+  return instrument?.kind === 'stock' && typeof symbol === 'string' ? yahooSymbol(symbol) : symbol;
+}
+
 function positions(answers: Answers, complete: boolean) {
   if (!Array.isArray(answers.balances)) throw new Error();
   const cash = new Map<string, number>();
@@ -189,7 +195,7 @@ function positions(answers: Answers, complete: boolean) {
       if (value === null || amount === undefined || currency == null) known = false;
       else cash.set(currency, amount - value);
     }
-    return { symbol: instrument.symbol, currency, quantity, cost, value };
+    return { symbol: instrumentSymbol(instrument), currency, quantity, cost, value };
   });
   return {
     holdings: { complete, rows },
@@ -254,9 +260,9 @@ function transaction(one: Entry, account: string) {
   }
   const result = { ...base, ...row };
   const [validated] = readTransactions([{ ...result, account }]);
-  // A repeated page row can be dropped, but the statement day alone cannot identify a fill.
+  // Identify repeated page rows before rewriting symbols that may normalize to the same ticker.
   const identity = JSON.stringify([stableId ?? id, one.type, one.date, validated]);
-  return { row: result, identity };
+  return { row: { ...result, symbol: instrumentSymbol(one.instrument) }, identity };
 }
 
 /** Turn one account's answers into a draft. Different broker keys are kept for take-in to reconcile. */
