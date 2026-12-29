@@ -101,7 +101,44 @@ test('distinct keys preserve both purchases even with identical execution detail
 test('a changed SDK id does not supersede the external reference', () => {
   const first = { ...buy, external_reference_id: 'ZQReference' };
   const second = { ...first, id: 'ZQChanged' };
-  same(readAccount({ ...answers, transactions: [first, second] }, account).transactions, [{ key: 'ZQReference' }]);
+  for (const one of [first, second]) {
+    same(readAccount({ ...answers, transactions: [one] }, account).transactions, [{ key: 'ZQReference' }]);
+  }
+});
+
+test('same-kind fills sharing a broker key neither invalidate the account nor steal a raw key', () => {
+  const first = { ...buy, external_reference_id: 'ZQBuy' };
+  const second = { ...buy, units: '3', amount: '-18' };
+  const third = { ...first, units: '4', amount: '-24' };
+  const reserved = { ...buy, id: 'ZQBuy:2' };
+  const transactions = [reserved, third, second, second, first];
+  same(readAccount({ ...answers, transactions }, account), {
+    transactionsComplete: true,
+    transactions: [
+      { key: 'ZQBuy', quantity: 2 },
+      { key: 'ZQBuy:3', quantity: 3 },
+      { key: 'ZQBuy:4', quantity: 4 },
+      { key: 'ZQBuy:2', quantity: 2 },
+    ],
+  });
+});
+
+test('fills with the same key and statement fields survive when the broker distinguishes them', () => {
+  const first = { ...buy, external_reference_id: 'ZQBuy' };
+  const second = { ...first, id: 'ZQSecond' };
+  const third = { ...second, transaction_id: 'ZQFillThree' };
+  const repeated = { ...third, id: 'ZQChanged' };
+  const later = { ...first, date: '2030-04-02T13:00:00Z' };
+  const transactions = [later, repeated, third, second, first];
+  same(readAccount({ ...answers, transactions }, account), {
+    transactionsComplete: true,
+    transactions: [
+      { key: 'ZQBuy', quantity: 2 },
+      { key: 'ZQBuy:2', quantity: 2 },
+      { key: 'ZQBuy:3', quantity: 2 },
+      { key: 'ZQBuy:4', quantity: 2 },
+    ],
+  });
 });
 
 test('sales use positive sizes and the documented SDK id when wire ids are absent', () => {

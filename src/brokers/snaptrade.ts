@@ -192,9 +192,10 @@ function transaction(one: Entry, account: string) {
   const kind = Object.hasOwn(types, one.type) ? types[one.type as keyof typeof types] : undefined;
   if (!kind || one.instrument?.kind.includes('option')) return;
   // The SDK also documents a stable `transaction_id` when the two wire references are absent.
-  const key = [one.external_reference_id, one.id, one.transaction_id].find(
-    (value): value is string => typeof value === 'string' && !!value.trim(),
+  const [reference, id, stableId] = [one.external_reference_id, one.id, one.transaction_id].map((value) =>
+    typeof value === 'string' && value.trim() ? value : undefined,
   );
+  const key = reference ?? id ?? stableId;
   const pricedIn = one.priced_in;
   const symbol = one.instrument?.symbol ?? undefined;
   const currency = pricedIn?.kind === 'cash' ? pricedIn.code : pricedIn?.symbol;
@@ -242,8 +243,10 @@ function transaction(one: Entry, account: string) {
       row = { kind, amount: kind === 'dividend' ? signed : amount };
   }
   const result = { ...base, ...row };
-  readTransactions([{ ...result, account }]);
-  return result;
+  const [validated] = readTransactions([{ ...result, account }]);
+  // A repeated page row can be dropped, but the statement day alone cannot identify a fill.
+  const identity = JSON.stringify([stableId ?? id, one.type, one.date, validated]);
+  return { row: result, identity };
 }
 
 /** Turn one account's answers into a draft. Different broker keys are kept for take-in to reconcile. */
@@ -279,9 +282,9 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
     // The API sends newest first, including within a day; lots need oldest first.
     for (const one of answers.transactions.toReversed()) {
       try {
-        const row = transaction(one, account.id);
-        if (row) {
-          transactions.push(row);
+        const entry = transaction(one, account.id);
+        if (entry) {
+          transactions.push(entry);
           continue;
         }
       } catch {
@@ -290,14 +293,25 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
       const type = typeof one?.type === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(one.type) ? one.type : 'unknown';
       unknown.set(type, (unknown.get(type) ?? 0) + 1);
     }
-    // A broker reference can link different events, for example a dividend and its purchase.
-    const firstKinds = new Map<string, string>();
-    for (const row of transactions) {
-      const first = firstKinds.get(row.key);
-      if (first === undefined) firstKinds.set(row.key, row.kind);
-      else if (first !== row.kind) row.key = `${row.key}:${row.kind}`;
-    }
-    const statement = readLine({ ...empty, ...snapshot, transactions });
+    // Reserve raw keys before suffixing, so a generated key cannot take another row's broker key.
+    const used = new Set(transactions.map(({ row }) => row.key));
+    const byKey = new Map<string, { identities: Set<string>; next: number }>();
+    const rows = transactions.flatMap(({ row, identity }) => {
+      const key = row.key;
+      const group = byKey.get(key);
+      if (!group) {
+        byKey.set(key, { identities: new Set([identity]), next: 2 });
+        return [row];
+      }
+      if (group.identities.has(identity)) return [];
+      group.identities.add(identity);
+      do {
+        row.key = `${key}:${group.next++}`;
+      } while (used.has(row.key));
+      used.add(row.key);
+      return [row];
+    });
+    const statement = readLine({ ...empty, ...snapshot, transactions: rows });
     if (statement.type !== 'statement') throw new Error();
     return {
       ...statement,
