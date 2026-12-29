@@ -14,10 +14,7 @@ metron = "metron.__main__:main"
 [tool.setuptools]
 package-dir = {"" = "packaging"}
 packages = ["metron"]
-include-package-data = false
+include-package-data = true
 
 [tool.setuptools.dynamic]
 version = {file = "packaging/version"}
-
-[tool.setuptools.package-data]
-metron = ["command/bin/main.mjs", "db/*.sql", "web/**/*", "web/.next/**/*", "licenses/**/*"]

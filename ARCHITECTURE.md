@@ -31,6 +31,6 @@ One row per folder. A folder arrives with the first file that needs it.
 
 CI builds with `METRON_BASE_PATH=/dash/next`. After the Next.js build, `npm run bundle` stages the standalone server and static files, the esbuild command, SQL steps and licence notices under `packaging/metron`. The command sits in `command/bin` so the upgrade code still finds `../../db`. The sample uses no image optimization, so the platform-specific sharp binaries stay out of the wheel.
 
-`python -m pip wheel --no-deps --wheel-dir dist .` builds version `0.0.N`, where N counts commits reachable from HEAD. CI installs and checks that wheel. A successful CI push on main releases the same artifact on GitHub.
+`python -m pip wheel --no-deps --wheel-dir dist .` builds version `0.0.N`, where N counts commits reachable from HEAD. Setuptools uses `MANIFEST.in` to include the staged trees recursively, including Next.js's hidden `.next` directory. CI installs the wheel, checks that it contains the staged files, and runs the installed smoke check. A successful CI push on main releases the same artifact on GitHub.
 
 The server supplies Node.js 24 and the AWS CLI for parameter reads. Run `metron --node PATH [NAME=/parameter ...] COMMAND [ARGUMENT ...]`. The wrapper reads decrypted values from Systems Manager Parameter Store into the child environment and replaces itself with Node.js. `serve` uses `HOSTNAME` and `PORT`. `check` starts a temporary loopback server and checks the sample page, its security headers and a linked script. Other commands go to the bundled `src/main.ts`.

@@ -63,10 +63,18 @@ class Wheel(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, b"Error: take-in database connection\n")
 
-    def test_wheel_preserves_upgrade_path_and_standalone_files(self):
+    def test_wheel_preserves_upgrade_path_and_staged_payload(self):
         wheel, = Path("dist").glob("*.whl")
         with ZipFile(wheel) as archive:
-            names = archive.namelist()
+            names = set(archive.namelist())
+            staged = Path("packaging/metron")
+            for folder in ("command", "db", "web", "licenses"):
+                expected = {
+                    path.relative_to(staged.parent).as_posix()
+                    for path in (staged / folder).rglob("*") if path.is_file()
+                }
+                missing = expected - names
+                self.assertFalse(missing, f"Wheel omits files from {folder}: {sorted(missing)}")
             command = Path("metron/command/bin/main.mjs")
             self.assertIn(str(command), names)
             self.assertIn(str(command.parents[2] / "db/001-start.sql"), names)
