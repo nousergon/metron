@@ -3,12 +3,3 @@
 /local/
 /.next/
 /next-env.d.ts
-/build/
-/dist/
-/packaging/*.egg-info/
-/packaging/metron/command/
-/packaging/metron/db/
-/packaging/metron/web/
-/packaging/metron/licenses/
-/packaging/version
-__pycache__/

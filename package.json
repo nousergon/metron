@@ -11,8 +11,7 @@
     "fix": "biome check --write .",
     "check": "node scripts/check.ts",
     "build": "next build",
-    "start:web": "next start",
-    "bundle": "node scripts/bundle.ts"
+    "start:web": "next start"
   },
   "dependencies": {
     "fast-xml-parser": "5.12.2",

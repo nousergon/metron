@@ -1,4 +1,0 @@
-graft packaging/metron/command
-graft packaging/metron/db
-graft packaging/metron/web
-graft packaging/metron/licenses

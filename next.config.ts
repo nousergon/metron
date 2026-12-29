@@ -7,5 +7,5 @@ export default function config(): NextConfig {
   if (basePath !== undefined && (!basePath.startsWith('/') || basePath.endsWith('/'))) {
     throw new Error('METRON_BASE_PATH must start with / and must not end with /.');
   }
-  return { output: 'standalone', poweredByHeader: false, basePath: basePath ?? '' };
+  return { poweredByHeader: false, basePath: basePath ?? '' };
 }
