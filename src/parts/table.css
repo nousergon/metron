@@ -1,11 +1,7 @@
 .metron-table {
   width: 100%;
   border-collapse: collapse;
-  color-scheme: light dark;
-  color: CanvasText;
-  background: Canvas;
   overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
 }
 
 .metron-table :is(th, td) {
@@ -31,20 +27,12 @@
   text-decoration: underline dotted;
 }
 
-.metron-table summary:not(.row-toggle) {
+.metron-table td summary {
   list-style: none;
 }
 
-.metron-table summary:not(.row-toggle)::-webkit-details-marker {
+.metron-table td summary::-webkit-details-marker {
   display: none;
-}
-
-.metron-table a {
-  color: inherit;
-}
-
-.metron-table :is(a, summary):focus-visible {
-  outline: 2px solid currentColor;
 }
 
 .metron-table .gain {
@@ -64,7 +52,16 @@
     display: none;
   }
 
-  .metron-table tr.phone-only {
+  .metron-table .row-toggle {
+    display: block;
+  }
+
+  .metron-table .row-toggle summary {
+    min-block-size: 24px;
+    list-style-position: inside;
+  }
+
+  .metron-table tr:has(.row-toggle[open]) + .row-more {
     display: table-row;
   }
 

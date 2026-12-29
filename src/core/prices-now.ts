@@ -41,7 +41,6 @@ export type PricesNowResult = {
   state: 'open' | 'late' | 'closed';
   at: string | null;
   day: string | null;
-  previousDay: string | null;
   prices: Record<string, PriceNow>;
 };
 
@@ -121,12 +120,9 @@ function stateOf(
 export function pricesNow(input: PricesNowInput): PricesNowResult {
   const nowMs = Date.parse(input.now);
   const { state, at, quote: indexQuote } = stateOf(input, nowMs);
-  const { newest: indexNewest, before } = newestRows(input.indexHistory ?? undefined);
+  const indexNewest = newestRows(input.indexHistory ?? undefined).newest;
   let day: string | null = typeof indexQuote?.day === 'string' ? indexQuote.day : null;
   if (indexNewest && (day === null || indexNewest.day > day)) day = indexNewest.day;
-
-  const historyDay = indexNewest?.day === day ? before?.day : indexNewest?.day;
-  const previousDay = (indexQuote?.day === day ? indexQuote.previous_day : undefined) ?? historyDay ?? null;
 
   const symbols = new Set<string>();
   for (const symbol of Object.keys(input.quotes ?? {})) symbols.add(symbol);
@@ -180,5 +176,5 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
     prices.set(symbol, { last, previous, day: priceDay, from, overnight, sinceOpen });
   }
 
-  return { state, at, day, previousDay, prices: Object.fromEntries(prices) };
+  return { state, at, day, prices: Object.fromEntries(prices) };
 }

@@ -1,6 +1,5 @@
 import type { Observation } from '../core/account-return.ts';
 import { lots, positions } from '../core/lots.ts';
-import type { PricesNowInput, QuoteNow } from '../core/prices-now.ts';
 import type { Transaction } from '../core/transactions.ts';
 import { type Close, values } from '../core/values.ts';
 
@@ -75,26 +74,4 @@ function portfolio() {
   return { holdings: all, history: { accounts, transactions }, market: { closes, rates } };
 }
 
-const data = portfolio();
-
-export function sampleAt(moment: 'open' | 'closed' | 'late') {
-  const day = '2030-01-02';
-  const previous_day = Object.values(data.history.accounts)[0]?.at(-1)?.day;
-  if (!previous_day) throw new Error('Missing sample evening');
-  const at = day + (moment === 'closed' ? 'T21:00:00Z' : 'T15:58:00Z');
-  const time = { open: '16:00', closed: '22:00', late: '17:00' };
-  const quotes: Record<string, QuoteNow> = {};
-  for (const { symbol, price } of securities) {
-    const previous = data.market.closes[symbol]?.close ?? price;
-    quotes[symbol] = { day, at, previous_day, previous, open: previous * 1.01, last: previous * 1.02 };
-  }
-  const market: typeof data.market & PricesNowInput = {
-    ...data.market,
-    now: `${day}T${time[moment]}:00Z`,
-    indexQuote: { day, at, last: 50, previous_day },
-    quotes,
-  };
-  return { ...data, market };
-}
-
-export const sample = sampleAt('open');
+export const sample = portfolio();

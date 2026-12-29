@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useId } from 'react';
 import { type Query, readTableAddress, writeTableAddress } from './table-address.ts';
 import './table.css';
 
@@ -60,6 +60,7 @@ function writeFigure(figure: Figure | undefined, format: Format) {
 const phoneLimit = 4;
 
 export function Table<Row>({ columns, sections, total, empty, query, pinLast }: Props<Row>) {
+  const id = useId();
   const [label, ...figures] = columns;
   const { sort, folded } = readTableAddress(query);
   const sorted = sort && columns.find(({ key }) => key === sort.column);
@@ -98,6 +99,7 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
     return { ...column, className: shown ? undefined : 'wide-only' };
   });
 
+  let disclosures = 0;
   function line(row: Row, expanded?: boolean) {
     const name = label.get(row);
     const cells = fields.map((column) => ({
@@ -105,41 +107,50 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
       written: writeFigure(column.get(row), column.format),
     }));
     const more = cells.filter(({ className, written }) => className && written !== null);
+    const panel = more.length ? `${id}-${++disclosures}` : undefined;
+    const fold = expanded === undefined ? undefined : writeTableAddress(query, { section: name });
     return (
       <Fragment key={name}>
         <tr>
-          {expanded === undefined ? (
-            <th scope="row">{name}</th>
-          ) : (
-            <th scope="rowgroup">
-              <a href={writeTableAddress(query, { section: name })} aria-expanded={expanded}>
+          <th scope={fold ? 'rowgroup' : 'row'}>
+            {panel && (
+              <details className="phone-only row-toggle">
+                <summary aria-controls={panel}>{name}</summary>
+              </details>
+            )}
+            {fold ? (
+              <a href={fold} aria-expanded={expanded} className={panel ? 'wide-only' : undefined}>
                 <span aria-hidden="true">{expanded ? '▾' : '▸'} </span>
                 {name}
               </a>
-            </th>
-          )}
+            ) : panel ? (
+              <span className="wide-only">{name}</span>
+            ) : (
+              name
+            )}
+          </th>
           {cells.map(({ key, className, written }) => (
             <td key={key} className={className}>
               {written}
             </td>
           ))}
         </tr>
-        {more.length > 0 && (
-          <tr className="phone-only row-more">
+        {panel && (
+          <tr id={panel} className="phone-only row-more">
             <td colSpan={phoneCount}>
-              <details>
-                <summary className="row-toggle" aria-label={`More for ${name}`}>
-                  More
-                </summary>
-                <dl>
-                  {more.map((cell) => (
-                    <div key={cell.key}>
-                      <dt>{sortLink(cell)}</dt>
-                      <dd>{cell.written}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
+              <dl>
+                {more.map((cell) => (
+                  <div key={cell.key}>
+                    <dt>{sortLink(cell)}</dt>
+                    <dd>{cell.written}</dd>
+                  </div>
+                ))}
+              </dl>
+              {fold && (
+                <a href={fold} aria-expanded={expanded}>
+                  {expanded ? 'Hide' : 'Show'} holdings in {name}
+                </a>
+              )}
             </td>
           </tr>
         )}
