@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { PGlite } from '@electric-sql/pglite';
 import { parquetWriteBuffer } from 'hyparquet-writer';
+import type { Statement } from '../src/data/statement.ts';
 import { recordEvening } from '../src/jobs/evening.ts';
 import { parsers } from '../src/store/db.ts';
 import { takeIn } from '../src/store/take-in.ts';
@@ -50,11 +51,16 @@ function parquet(folder: string, file: string, currency: string, days: string[],
   );
 }
 
-function statement(who = account, holdings = [holding], transactions: (typeof deposit)[] = []) {
+function statement(
+  who = account,
+  holdings: Statement['holdings']['rows'] = [holding],
+  transactions: (typeof deposit)[] = [],
+  day = friday,
+) {
   return JSON.stringify({
     type: 'statement',
     source: 'sample',
-    day: friday,
+    day,
     account: who,
     holdings: { complete: true, rows: holdings },
     openLots: { complete: true, rows: [] },
@@ -173,6 +179,35 @@ test('reruns preserve counted dates, replace the current row, and never fill a m
   benchmark([friday]);
   await assert.rejects(recordEvening(db, folder), /evening checking recorded day$/);
   equal(await snapshot(db), later, 'an older market snapshot rewrote historical data');
+});
+
+test('later shares cannot replace an earlier evening or count pending transactions', async (t) => {
+  const db = await database(t);
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
+  parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday], [100]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday], [0.1]);
+  await takeIn(db, statement());
+  await recordEvening(db, folder);
+  await takeIn(db, statement(account, [{ ...holding, quantity: 3 }], [deposit], tuesday));
+  const before = await snapshot(db);
+  await assert.rejects(recordEvening(db, folder), /evening reading account snapshots$/);
+  equal(await snapshot(db), before, 'a later snapshot changed an earlier evening or counted date');
+});
+
+test('broker values cover missing closes only on the statement day', async (t) => {
+  const db = await database(t);
+  await takeIn(db, statement(account, [{ ...holding, value: 200 }]));
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday, tuesday], [0.1, 0.1]);
+  const result = await recordEvening(db, folder);
+  equal(result.withoutPrice, 0, 'the broker value was counted as missing');
+  const before = await snapshot(db);
+  equal(before.evenings[0]?.value, 20, 'the broker value was lost');
+  parquet(folder, 'portfolio/SPY', 'USD', [friday, tuesday], [250, 252]);
+  await assert.rejects(recordEvening(db, folder), /evening waiting for market closes$/);
+  equal(await snapshot(db), before, 'an older broker value allowed a write');
 });
 
 test('more than half of holding rows missing the close leaves all accounts and transactions untouched', async (t) => {

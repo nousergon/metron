@@ -45,7 +45,10 @@ export async function recordEvening(db: Db, market: string) {
       `select id, cash, holdings_complete, holdings_day from account
        left join statement on statement.account = account.id order by id`,
     );
-    if (!accounts.length || accounts.some((account) => !account.holdings_complete || !account.holdings_day)) {
+    if (
+      !accounts.length ||
+      accounts.some(({ holdings_complete, holdings_day }) => !holdings_complete || !holdings_day || holdings_day > day)
+    ) {
       throw new Error();
     }
     // Keep only this day's close, including a cached miss, not the full history of each holding.
@@ -55,7 +58,6 @@ export async function recordEvening(db: Db, market: string) {
     const rates = new Map<string, number | undefined>();
     const results: { id: string; result: ReturnType<typeof evening> }[] = [];
     let holdings = 0;
-    let missingCloses = 0;
     let withoutPrice = 0;
     for (const { id, cash, holdings_day } of accounts) {
       at = 'reading account snapshots';
@@ -75,9 +77,7 @@ export async function recordEvening(db: Db, market: string) {
           prices.set(symbol, { currency: file?.currency, close: closeOn(file, day) });
         }
         const price = prices.get(symbol);
-        holdings += 1;
         if (price?.close && price.currency === currency) closes.set(symbol, price.close);
-        else missingCloses += 1;
       }
       at = 'reading exchange rates';
       for (const { currency } of [...rows, ...(cash ?? [])]) {
@@ -97,11 +97,12 @@ export async function recordEvening(db: Db, market: string) {
         closes: Object.fromEntries(closes),
         rates: Object.fromEntries(rates),
       });
+      holdings += rows.length;
       withoutPrice += result.withoutPrice.length;
       results.push({ id, result });
     }
     at = 'waiting for market closes';
-    if (missingCloses > holdings / 2) throw new Error();
+    if (withoutPrice > holdings / 2) throw new Error();
 
     at = 'writing evenings';
     for (const {

@@ -17,7 +17,7 @@ try {
   const url = process.env.METRON_DATABASE_URL;
   if (!url) throw new Error();
   const db = await open(url);
-  let counts: Awaited<ReturnType<typeof takeIn>> | Awaited<ReturnType<typeof recordEvening>>;
+  let counts: Record<string, number>;
   try {
     at = 'database upgrade';
     if ((await upgrade(db)).unknown.length) throw new Error();
