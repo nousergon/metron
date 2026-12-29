@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: release-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Release the checked wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh run download "$RUN_ID" --name wheel --dir dist
+          wheels=(dist/*.whl)
+          [[ ${#wheels[@]} == 1 && ${wheels[0]} =~ ^dist/metron-([0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl$ ]]
+          tag="v${BASH_REMATCH[1]}"
+          existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+          [[ -z "$existing" || "$existing" == "$SHA" ]]
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$SHA" --title "$tag" --notes ""
+          fi
+          if [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]]; then
+            test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$SHA"
+            gh release upload "$tag" "${wheels[0]}" --clobber
+            gh release edit "$tag" --draft=false
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$SHA"
+          gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "${wheels[0]##*/}"
