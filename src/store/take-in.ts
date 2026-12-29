@@ -110,20 +110,39 @@ async function takeTransactions(db: Db, statement: Statement, backdate: boolean,
         )
       ).rows
     : [];
-  const superseded = derived.length
-    ? (
-        await db.query<{ key: string }>(
-          'select key from replaced_lot_trade where account = $1 and key = any($2::text[])',
-          [id, derived.map(lotKey)],
-        )
-      ).rows
-    : [];
-  const covered = new Set(superseded.map(({ key }) => key));
+  // Keep one YYYY-MM-DD:symbol key per account and symbol, even when no lots arrived.
+  // Older imports may also have recorded individual lot keys.
+  const through = new Map<string, string>();
+  const covered = new Set<string>();
+  if (symbols.size) {
+    const { rows } = await db.query<{ key: string }>('select key from replaced_lot_trade where account = $1', [id]);
+    for (const { key } of rows) {
+      if (key.startsWith(lotPrefix)) covered.add(key);
+      else through.set(key.slice(11), key.slice(0, 10));
+    }
+  }
+  if (complete) {
+    for (const symbol of reported) {
+      const previous = through.get(symbol);
+      if (previous && previous >= day) continue;
+      const key = `${day}:${symbol}`;
+      if (previous) {
+        await db.query('update replaced_lot_trade set key = $3 where account = $1 and key = $2', [
+          id,
+          `${previous}:${symbol}`,
+          key,
+        ]);
+      } else {
+        await db.query('insert into replaced_lot_trade (account, key) values ($1, $2)', [id, key]);
+      }
+      through.set(symbol, day);
+    }
+  }
   const provisional = stored.filter(({ key }) => key.startsWith(lotPrefix));
   for (const row of stored) {
     if (!row.key.startsWith(lotPrefix)) covered.add(lotKey(row));
   }
-  const candidates = derived.filter((row) => !covered.has(lotKey(row)));
+  const candidates = derived.filter((row) => row.date > (through.get(row.symbol) ?? '') && !covered.has(lotKey(row)));
 
   // Do not replace or double count a daily lot total with an incomplete list of fills.
   const deferred = complete ? new Set<string>() : new Set([...provisional, ...candidates].map(({ symbol }) => symbol));
@@ -137,28 +156,18 @@ async function takeTransactions(db: Db, statement: Statement, backdate: boolean,
     const previous = trade && replaced.get(trade.symbol);
     const countedOn = trade && previous ? inheritedDay(previous, trade) : backdate ? transaction.date : null;
     const result = await addTransaction(db, transaction, transaction.key, countedOn);
-    if (previous && result.differed) throw new Error('Conflicting replacement trade');
     counts.transactions += Number(result.added);
     counts.differed += Number(result.differed);
   }
 
-  const replacedKeys = [...replaced.values()].flatMap((rows) => rows.map(({ key }) => key));
   for (const row of candidates) {
-    const key = lotKey(row);
-    if (complete && reported.has(row.symbol) && row.date <= day) {
-      replacedKeys.push(key);
-    } else {
-      const result = await addTransaction(db, row, key, backdate ? row.date : null);
-      counts.transactions += Number(result.added);
-      counts.lotTrades += Number(result.added);
-      counts.differed += Number(result.differed);
-    }
+    const result = await addTransaction(db, row, lotKey(row), backdate ? row.date : null);
+    counts.transactions += Number(result.added);
+    counts.lotTrades += Number(result.added);
+    counts.differed += Number(result.differed);
   }
+  const replacedKeys = [...replaced.values()].flatMap((rows) => rows.map(({ key }) => key));
   if (replacedKeys.length) {
-    await db.query(
-      `insert into replaced_lot_trade (account, key) select $1, unnest($2::text[]) on conflict do nothing`,
-      [id, replacedKeys],
-    );
     await db.query('delete from "transaction" where account = $1 and key = any($2::text[])', [id, replacedKeys]);
   }
   return !reported.isDisjointFrom(deferred);

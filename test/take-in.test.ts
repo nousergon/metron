@@ -365,6 +365,31 @@ test('an older real buy cannot erase later lot trades or suppress new lot histor
   equal((await takeIn(db, lines(later))).lotTrades, 2, 'real history suppressed a later purchase or sale');
 });
 
+test('complete history without lots covers corrected lot dates and kinds through its day', async (t) => {
+  const db = await database(t);
+  const real = { ...lotHistory, openLots: incomplete, closedLots: [], transactions: [buy] };
+  await takeIn(db, lines(real, { ...real, day: buy.date }));
+  const before = await tradeRows(db);
+  const corrected = { ...bought, acquired: real.day, cost: null };
+  const listing = { ...real, openLots: { complete: true, rows: [corrected] }, transactions: [] };
+  equal((await takeIn(db, lines(listing))).lotTrades, 0, 'an older import reopened covered history');
+  equal(await tradeRows(db), before, 'a corrected lot duplicated a real purchase');
+});
+
+test('a differing real purchase does not block replacement of a later lot sale', async (t) => {
+  const db = await database(t);
+  const early = { ...lotHistory, day: buy.date, openLots: empty, closedLots: [], transactions: [buy] };
+  await takeIn(db, lines({ ...lotHistory, openLots: empty }, early));
+  const corrected = { ...early, day: sale.closed, transactions: [{ ...buy, amount: 7 }, sell] };
+  const result = await takeIn(db, lines(corrected));
+  equal([result.differed, result.transactions], [1, 1], 'history difference or new sale was missed');
+  equal(
+    await tradeRows(db),
+    [buy, sell].map(({ key, date, quantity, amount }) => ({ key, counted_on: date, quantity, amount })),
+    'a correction overwrote the purchase or failed to replace the sale',
+  );
+});
+
 test('a corrected trade date stays uncounted and the superseded lot cannot return', async (t) => {
   const db = await database(t);
   const shifted = { ...buy, date: sale.closed };
