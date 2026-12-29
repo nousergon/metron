@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { readLine, type Statement } from '../data/statement.ts';
+import { reportSymbols } from './symbol.ts';
 
 type Fields = Record<string, string>;
 type Element = { name: string; fields: Fields; children: Element[]; text: string };
@@ -129,6 +130,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
   const transactions = [];
   const cash = [];
   const unknown = new Map<string, number>();
+  const symbols = reportSymbols(unknown);
   const occurrences = new Map<string, number>();
   const hasLots = children.some((section) => section.children.some((row) => row.name === 'Lot'));
   let positionsKnown = sections.has('OpenPositions');
@@ -148,17 +150,18 @@ function statement({ fields, children }: Element, account: Statement['account'])
 
   for (const section of children) {
     for (const { name, fields: row } of section.children) {
-      const { symbol, currency, levelOfDetail: level } = row;
-      if (name === 'OpenPosition') {
-        const position = { symbol, currency, quantity: money(row.position), cost: money(row.costBasisMoney) };
-        if (!level || level === 'SUMMARY') {
-          holdings.push({ ...position, value: money(row.positionValue) });
-          continue;
-        }
-        if (level === 'LOT') {
-          openLots.push({ ...position, acquired: day(row.openDateTime) || null });
-          continue;
-        }
+      const { symbol, currency, listingExchange: exchange, levelOfDetail: level } = row;
+      const listing = { ticker: symbol, currency, exchange };
+      if (name === 'OpenPosition' && (!level || level === 'SUMMARY' || level === 'LOT')) {
+        const position = {
+          symbol: symbols.resolve(listing),
+          currency,
+          quantity: money(row.position),
+          cost: money(row.costBasisMoney),
+        };
+        if (level === 'LOT') openLots.push({ ...position, acquired: day(row.openDateTime) || null });
+        else holdings.push({ ...position, value: money(row.positionValue) });
+        continue;
       }
       if (name === 'CashReportCurrency') {
         if (currency !== 'BASE_SUMMARY') cash.push({ currency, amount: money(row.endingCash) });
@@ -170,7 +173,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
         const gain = money(row.fifoPnlRealized);
         closedLots.push({
           key: key('Lot', row),
-          symbol,
+          symbol: symbols.resolve(listing),
           currency,
           quantity: Math.abs(money(row.quantity) ?? Number.NaN),
           acquired: day(row.openDateTime) || null,
@@ -186,7 +189,15 @@ function statement({ fields, children }: Element, account: Statement['account'])
         const date = day(row.dateTime || row.date || row.tradeDate);
         for (const [index, one] of details.entries()) {
           // The second one is the commission of the same trade.
-          transactions.push({ key: index ? `${id}:commission` : id, date, currency, ...one });
+          const entry = { key: index ? `${id}:commission` : id, date, currency, ...one };
+          if ('symbol' in entry && entry.symbol) {
+            const assign = (value: string) => {
+              entry.symbol = value;
+            };
+            if (name === 'CashTransaction') symbols.defer(listing, assign);
+            else assign(symbols.resolve(listing));
+          }
+          transactions.push(entry);
         }
         continue;
       }
@@ -197,9 +208,10 @@ function statement({ fields, children }: Element, account: Statement['account'])
     }
   }
 
+  symbols.finish();
   const result = readLine({
     type: 'statement',
-    source: 'ibkr',
+    source: 'flex',
     account,
     day: day(fields.toDate),
     holdings: { complete: positionsKnown && (holdings.length > 0 || !openLots.length), rows: holdings },

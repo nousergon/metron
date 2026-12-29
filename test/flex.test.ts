@@ -234,6 +234,93 @@ test('unknown accounts stay out of errors', () => {
   assert.throws(() => readReport(report(statement('', id)), accounts), { message: 'Unknown Flex account' });
 });
 
+test('a foreign holding, its lots, purchase and dividend share one listing symbol', () => {
+  const listed = 'symbol="ZQAB" currency="EUR" listingExchange="SBF"';
+  const result = read(`<OpenPositions>
+    <OpenPosition ${listed} position="2" costBasisMoney="60" positionValue="70"/>
+    <OpenPosition ${listed} levelOfDetail="LOT" position="2" costBasisMoney="60" openDateTime="20290315;090000"/>
+  </OpenPositions><Trades>
+    <Trade ${listed} ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="2" tradePrice="6"/>
+    <Lot ${listed} ${date} openDateTime="20291201" quantity="1" cost="30"/>
+  </Trades><CashTransactions>
+    <CashTransaction ${date} type="Dividends" symbol="ZQAB" currency="USD" amount="2"/>
+  </CashTransactions><Transfers/>`);
+  same(result, {
+    source: 'flex',
+    holdings: { complete: true, rows: [{ symbol: 'ZQAB.PA', currency: 'EUR', quantity: 2 }] },
+    openLots: { complete: true, rows: [{ symbol: 'ZQAB.PA', quantity: 2 }] },
+    closedLots: [{ symbol: 'ZQAB.PA', quantity: 1 }],
+    transactionsComplete: true,
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAB.PA', currency: 'EUR', quantity: 2 },
+      { kind: 'dividend', symbol: 'ZQAB.PA', currency: 'USD', amount: 2 },
+    ],
+    unknownTypes: {},
+  });
+});
+
+test('a USD cash currency cannot hide a known foreign exchange', () => {
+  const listed = 'symbol="ZQAB" currency="USD" listingExchange="SBF"';
+  const result = read(`<OpenPositions>
+    <OpenPosition ${listed} position="1"/>
+    <OpenPosition ${listed} levelOfDetail="LOT" position="1"/>
+  </OpenPositions><Trades>
+    <Trade ${listed} ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="1" tradePrice="5"/>
+  </Trades><CashTransactions>
+    <CashTransaction ${date} type="Dividends" ${listed} amount="1"/>
+  </CashTransactions><Transfers/>`);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAB.PA' }] },
+    openLots: { rows: [{ symbol: 'ZQAB.PA' }] },
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAB.PA' },
+      { kind: 'dividend', symbol: 'ZQAB.PA' },
+    ],
+  });
+});
+
+test('a dividend without an exchange inherits from another cash row of the same ticker', () => {
+  for (const type of ['Dividends', 'Withholding Tax']) {
+    const result = read(`<CashTransactions>
+      <CashTransaction ${date} type="Dividends" symbol="ZQAB" currency="USD" amount="2"/>
+      <CashTransaction ${date} type="${type}" symbol="ZQAB" currency="EUR" listingExchange="SBF" amount="${
+        type === 'Dividends' ? '3' : '-1'
+      }"/>
+    </CashTransactions>`);
+    same(result.transactions, [
+      { kind: 'dividend', symbol: 'ZQAB.PA', currency: 'USD' },
+      { kind: type === 'Dividends' ? 'dividend' : 'fee', symbol: 'ZQAB.PA', currency: 'EUR' },
+    ]);
+  }
+});
+
+test('one ticker in USD and CAD are two holdings and a third-currency dividend inherits neither', () => {
+  const result = read(`<OpenPositions>
+    <OpenPosition ${stock} position="2"/>
+    <OpenPosition symbol="ZQAB" currency="CAD" listingExchange="TSE" position="3"/>
+  </OpenPositions><CashTransactions>
+    <CashTransaction ${date} type="Dividends" symbol="ZQAB" currency="EUR" amount="1"/>
+  </CashTransactions>`);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAB' }, { symbol: 'ZQAB.TO' }] },
+    transactions: [{ kind: 'dividend', symbol: 'ZQAB.EUR', currency: 'EUR' }],
+  });
+});
+
+test('an unknown exchange is counted by its code and never by a symbol', () => {
+  const result = read(`<OpenPositions>
+    <OpenPosition symbol="ZQAA" currency="EUR" listingExchange="ZQEX" position="1"/>
+    <OpenPosition symbol="ZQBB" currency="CAD" listingExchange="ZQEX" position="2"/>
+  </OpenPositions><Trades>
+    <Trade symbol="ZQCC" currency="EUR" listingExchange="ZQEX" exchange="ZQVENUE" ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="1" tradePrice="5"/>
+  </Trades>`);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAA.EUR' }, { symbol: 'ZQBB.TO' }] },
+    transactions: [{ symbol: 'ZQCC.EUR' }],
+    unknownTypes: { ZQEX: 3 },
+  });
+});
+
 test('external entities cannot read files', () => {
   const dtd = `<!DOCTYPE FlexQueryResponse [<!ENTITY outside SYSTEM "${import.meta.url}">]>`;
   assert.throws(() => readReport(dtd + report(statement('<Trades>&outside;</Trades>')), accounts), /Invalid Flex XML/);

@@ -27,8 +27,8 @@ test('cash equivalents remain holdings but reduce only cash of their own currenc
     holdings: {
       complete: true,
       rows: [
-        { symbol: 'ZQAA', quantity: 2.5, cost: 10.25, currency: 'CAD', value: 12.5 },
-        { symbol: 'ZQBB', value: 12.5 },
+        { symbol: 'ZQAA.TO', quantity: 2.5, cost: 10.25, currency: 'CAD', value: 12.5 },
+        { symbol: 'ZQBB.TO', value: 12.5 },
       ],
     },
     cash: [
@@ -36,6 +36,112 @@ test('cash equivalents remain holdings but reduce only cash of their own currenc
       { currency: 'USD', amount: 8 },
     ],
     openLots: { complete: false, rows: [] },
+  });
+});
+
+test('a foreign holding, its tax lot, purchase and dividend share one listing symbol', () => {
+  const foreign = { ...instrument, currency: 'EUR', exchange: 'XPAR' } as const;
+  const position = {
+    instrument: foreign,
+    units: '2',
+    cost_basis: '4',
+    price: '5',
+    currency: 'EUR',
+    tax_lots: [{ original_purchase_date: '2029-03-15', quantity: '2', cost_basis: '8', position_type: 'LONG' }],
+  };
+  const purchase = {
+    ...buy,
+    id: 'ZQBuyForeign',
+    instrument: foreign,
+    priced_in: { kind: 'cash', code: 'EUR' } as const,
+    units: '2',
+    amount: '-8',
+    price: '4',
+  };
+  const dividend = {
+    ...buy,
+    id: 'ZQDividendForeign',
+    type: 'DIVIDEND',
+    instrument: foreign,
+    amount: '3',
+  };
+  const result = readAccount({ ...answers, positions: [position], transactions: [dividend, purchase] }, account);
+  same(result, {
+    holdings: { complete: true, rows: [{ symbol: 'ZQAA.PA', currency: 'EUR', quantity: 2 }] },
+    openLots: { complete: true, rows: [{ symbol: 'ZQAA.PA', quantity: 2, cost: 8, acquired: '2029-03-15' }] },
+    transactionsComplete: true,
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAA.PA', currency: 'EUR' },
+      { kind: 'dividend', symbol: 'ZQAA.PA', currency: 'USD' },
+    ],
+  });
+});
+
+test('a missing instrument currency cannot make a USD position disagree with its trades', () => {
+  const foreign = { ...instrument, exchange: 'XPAR' } as const;
+  const position = { instrument: foreign, currency: 'USD', units: '2', cost_basis: '4', price: '5' };
+  const purchase = { ...buy, id: 'ZQBuyMissingCurrency', instrument: foreign };
+  const dividend = { ...buy, id: 'ZQDividendMissingCurrency', type: 'DIVIDEND', instrument: foreign, amount: '3' };
+  const result = readAccount({ ...answers, positions: [position], transactions: [dividend, purchase] }, account);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAA.PA' }] },
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAA.PA' },
+      { kind: 'dividend', symbol: 'ZQAA.PA' },
+    ],
+  });
+});
+
+test('a dividend with no exchange inherits the only same-ticker listing in another currency', () => {
+  const listed = { ...instrument, exchange: 'XTKS', currency: 'JPY' } as const;
+  const purchase = {
+    ...buy,
+    id: 'ZQBuyTokyo',
+    instrument: listed,
+    priced_in: { kind: 'cash', code: 'JPY' } as const,
+  };
+  const dividend = { ...buy, id: 'ZQDividendTokyo', type: 'DIVIDEND', instrument: { ...instrument }, amount: '3' };
+  const result = readAccount({ ...answers, transactions: [purchase, dividend] }, account);
+  same(result, {
+    transactions: [
+      { kind: 'dividend', symbol: 'ZQAA.T', currency: 'USD' },
+      { kind: 'buy', symbol: 'ZQAA.T', currency: 'JPY' },
+    ],
+  });
+});
+
+test('an unknown exchange is counted by its code and never by a symbol', () => {
+  const listed = { ...instrument, currency: 'CAD', exchange: 'ZQEX' } as const;
+  const position = { instrument: listed, currency: 'CAD', units: '2', cost_basis: '4', price: '5' };
+  const purchase = {
+    ...buy,
+    id: 'ZQBuyUnknownExchange',
+    instrument: listed,
+    priced_in: { kind: 'cash', code: 'CAD' } as const,
+  };
+  const result = readAccount({ ...answers, positions: [position], transactions: [purchase] }, account);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAA.TO' }] },
+    transactions: [{ kind: 'buy', symbol: 'ZQAA.TO' }],
+    unknownTypes: { ZQEX: 2 },
+  });
+});
+
+test('malformed tax lots leave holdings and history readable but lots incomplete', () => {
+  const position = {
+    instrument,
+    currency: 'USD',
+    units: '2',
+    cost_basis: '4',
+    price: '5',
+    tax_lots: [{ original_purchase_date: '2030-01-01', quantity: 'not-a-number' }],
+  };
+  const result = readAccount({ ...answers, positions: [position], transactions: [buy] }, account);
+  same(result, {
+    holdings: { complete: true, rows: [{ symbol: 'ZQAA', quantity: 2 }] },
+    openLots: { complete: false, rows: [] },
+    transactionsComplete: true,
+    transactions: [{ key: 'ZQBuy' }],
   });
 });
 
