@@ -1,0 +1,31 @@
+[build-system]
+# This pip includes distlib's recursive wheel builder.
+requires = ["pip==23.2.1"]
+build-backend = "metron"
+backend-path = ["packaging"]
+
+[project]
+name = "metron"
+dynamic = ["version"]
+requires-python = ">=3.12"
+dependencies = ["krepis>=0.59.410"]
+
+[project.scripts]
+metron = "metron.__main__:main"
+
+[tool.nousergon-release]
+package = "metron"
+manifest = "metron-wheel.json"
+host-lock = "metron-host.lock"
+tag-prefix = "metron-version"
+first-anchor = "0.0.1"
+first-anchor-commit = "4c241479b55174dedfc96d5c401dc8488e7d0614"
+
+[tool.setuptools_scm]
+tag_regex = '^metron-version/(?P<version>\d+\.\d+\.\d+)$'
+
+[tool.setuptools_scm.scm.git]
+describe_command = ["git", "describe", "--tags", "--long", "--match", "metron-version/*"]
+
+[dependency-groups]
+release = ["nousergon-lib==0.124.533"]
