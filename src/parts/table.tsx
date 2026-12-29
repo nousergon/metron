@@ -130,7 +130,7 @@ export function Table<Row>({ columns, rowKey, rows, groups = [], total, address,
               <input type="checkbox" aria-label="Show more columns" />
             </label>
           )}
-          {hidden(column, index) && <span className="name">{column.title}</span>}
+          {hidden(column, index) && <span className="name">{title(column)}</span>}
           {index === 0 && heading !== undefined ? heading : value(column, row)}
         </Cell>
       );

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { buildSync } from 'esbuild';
@@ -100,7 +101,7 @@ test('an empty table keeps its headings and replaces even the total with one mes
   assert.doesNotMatch(html, /<tfoot>/);
 });
 
-test('a wide table marks phone columns and hides the rest behind a keyboard row control', () => {
+test('a wide table marks phone columns and keeps sortable links for hidden columns when a row expands', () => {
   const columns: Column<number>[] = [
     { id: 'name', title: 'Name', meaning: 'Name.', format: 'text', get: () => 'ZQ1' },
     { id: 'a', title: 'A', meaning: 'A.', format: 'number', get: (row) => row },
@@ -113,9 +114,12 @@ test('a wide table marks phone columns and hides the rest behind a keyboard row 
   assert.match(html, /class="metron-table wide"/);
   assert.match(html, /<th[^>]*class="extra"[^>]*><a[^>]*>B<\/a><\/th>/);
   assert.match(html, /<input type="checkbox" aria-label="Show more columns"/);
-  assert.match(html, /<span class="name">B<\/span>/);
-  assert.match(html, /<span class="name">E<\/span>/);
+  assert.match(html, /<span class="name"><a title="B\." href="\/sample\?sort=b&amp;direction=asc">B<\/a><\/span>/);
+  assert.match(html, /<span class="name"><a title="E\." href="\/sample\?sort=e&amp;direction=asc">E<\/a><\/span>/);
   assert.doesNotMatch(html, /<span class="name">C<\/span>/);
   assert.match(html, /<th scope="row">/);
   assert.match(html, /<th scope="col"[^>]*><a/);
+  const css = readFileSync(new URL('../src/parts/table.css', import.meta.url), 'utf8');
+  assert.match(css, /\.metron-table\.wide tr:has\(input:checked\) \.extra\s*\{[^}]*display:\s*block/);
+  assert.match(css, /\.metron-table\.wide \.name\s*\{[^}]*display:\s*block/);
 });
