@@ -87,7 +87,7 @@ test('sample account values include the last evening cash and reconcile to Total
     cents(amount(total.value)),
     cents(sections.reduce((sum, { heading }) => sum + amount(heading.value), 0)),
   );
-  assert.match(render(), /<tfoot><tr><th scope="row">Total<\/th>/);
+  assert.match(render(), /<tfoot><tr><th scope="row">.*?<span class="wide-only">Total<\/span><\/th>/);
 });
 
 test('a cash-only account counts toward Total and a missing evening leaves it marked partial', () => {
@@ -160,7 +160,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
   assert.match(
     html,
-    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td><\/td>){2}(?:<td class="wide-only"><\/td>){2}<\/tr>(?!<tr class="phone-only)/,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td><\/td>){2}(?:<td class="wide-only"><\/td>){2}<\/tr>(?!<tr[^>]*row-more)/,
   );
 });
 
@@ -227,7 +227,7 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
     },
   });
   for (const [symbol, , sign, colour, dollars, percent] of cases) {
-    const row = html.split(`<th scope="row">${symbol}</th>`)[1]?.split('</tr>')[0];
+    const row = html.split(`<span class="wide-only">${symbol}</span></th>`)[1]?.split('</tr>')[0];
     const cell = (text: string) => `<td><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
     assert.ok(row?.includes(cell(`$${dollars}`) + cell(`${percent}%`)), row);
   }
@@ -254,7 +254,7 @@ test('the root feature shows column headings and only an empty message when noth
   );
 });
 
-test('a holding, its account and Total expose hidden figures through a native disclosure', () => {
+test('phone details open from each row name, not from a separate More control', () => {
   const [holding] = sample.holdings;
   assert.ok(holding);
   const { symbol, account } = holding;
@@ -268,23 +268,30 @@ test('a holding, its account and Total expose hidden figures through a native di
   const sharesLink = links.find(({ title }) => title === 'Shares')?.href;
   const costLink = links.find(({ title }) => title === 'Cost')?.href;
   assert.ok(sharesLink && costLink);
+  const ids = new Set<string>();
   for (const [name, shares] of [
     [symbol, true],
     [account, false],
     ['Total', false],
   ] as const) {
-    const row = html.split(name === account ? `>${name}</a></th>` : `>${name}</th>`)[1]?.split('</tr>');
-    assert.ok(row);
+    const [before, after] = html.split(`">${name}</summary></details>`);
+    const id = before?.match(
+      /<th scope="(?:row|rowgroup)"><details class="phone-only row-toggle"><summary aria-controls="([^"]+)$/,
+    )?.[1];
+    assert.ok(id);
+    ids.add(id);
+    const [row, panel] = after?.split('</tr>') ?? [];
     assert.ok(
-      row[0]?.endsWith(
+      row?.endsWith(
         `<td class="wide-only">${shares ? '<span>1.25</span>' : ''}</td><td class="wide-only"><span>$8.00</span></td>`,
       ),
     );
-    assert.equal(
-      row[1],
-      `<tr class="phone-only row-more"><td colSpan="4"><details><summary class="row-toggle" aria-label="More for ${name}">More</summary><dl>${shares ? `<div><dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd></div>` : ''}<div><dt><a href="${costLink}">Cost</a></dt><dd><span>$8.00</span></dd></div></dl></details></td>`,
-    );
+    assert.ok(panel);
+    assert.ok(panel.startsWith(`<tr id="${id}" class="phone-only row-more"><td colSpan="4"><dl>`));
+    assert.ok(panel.includes(`<dt><a href="${costLink}">Cost</a></dt><dd><span>$8.00</span></dd>`));
+    assert.equal(panel.includes(`<dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd>`), shares);
   }
+  assert.equal(ids.size, 3);
 });
 
 test('missing cost leaves account and total costs partial, even when market values are unavailable', () => {
@@ -362,7 +369,9 @@ test('value sorting keeps unknown values and cash last in each section without m
   const sections = (html: string) =>
     [...html.matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
       body?.match(/<th scope="rowgroup">.*?<\/span>([^<]+)/)?.[1],
-      [...(body?.matchAll(/<th scope="row">([^<]+)/g) ?? [])].map((match) => match[1]),
+      [...(body?.matchAll(/<th scope="row">(?:<details.*?<span class="wide-only">)?([^<]+)/g) ?? [])].map(
+        (match) => match[1],
+      ),
     ]);
   for (const [html, direction, known] of [
     [ascending, 'ascending', ['ZQLOW', 'ZQHIGH']],
@@ -383,21 +392,23 @@ test('value sorting keeps unknown values and cash last in each section without m
 test('folding a section hides only its rows and leaves its heading and figures available to reopen it', () => {
   const query = follow(writeTableAddress({ period: '2028' }, { sort: { column: 'symbol', direction: 'desc' } }));
   const original = render(sample, query);
-  const first = /<tbody><tr><th scope="rowgroup"><a href="([^"]+)" aria-expanded="true">.*?<\/th>(.*?)<\/tr>/.exec(
-    original,
-  );
+  const first =
+    /<tbody><tr><th scope="rowgroup">.*?<a href="([^"]+)" aria-expanded="true" class="wide-only">.*?<\/th>(.*?)<\/tr>/.exec(
+      original,
+    );
   assert.ok(first);
   const foldedQuery = follow(first[1]);
   assert.equal(foldedQuery.period, query.period);
   assert.deepEqual(readTableAddress(foldedQuery).sort, readTableAddress(query).sort);
   const folded = render(sample, foldedQuery);
   const closed =
-    /<tbody><tr><th scope="rowgroup"><a href="([^"]+)" aria-expanded="false">.*?<\/th>(.*?)<\/tr>(.*?)<\/tbody>/.exec(
+    /<tbody><tr><th scope="rowgroup">.*?<a href="([^"]+)" aria-expanded="false" class="wide-only">.*?<\/th>(.*?)<\/tr>(.*?)<\/tbody>/.exec(
       folded,
     );
   assert.ok(closed?.[3]);
   assert.equal(closed[2], first[2]);
   assert.doesNotMatch(closed[3], /<th scope="row">/);
-  assert.equal((folded.match(/aria-expanded="true"/g) ?? []).length, 1);
+  assert.equal((folded.match(/aria-expanded="true" class="wide-only"/g) ?? []).length, 1);
+  assert.ok(closed[3].includes(`<a href="${closed[1]}" aria-expanded="false">Show holdings in `));
   assert.equal(render(sample, follow(closed[1])), original);
 });

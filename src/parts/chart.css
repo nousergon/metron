@@ -1,9 +1,6 @@
 .metron-chart {
   container-type: inline-size;
   margin: 1em 0;
-  color-scheme: light dark;
-  color: CanvasText;
-  background: Canvas;
   overflow-wrap: anywhere;
 }
 

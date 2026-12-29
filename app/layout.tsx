@@ -1,24 +1,18 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { features, menu } from '../src/features/list.ts';
+import { features, findFeature, menu } from '../src/features/list.ts';
+import { Menu } from '../src/parts/menu.tsx';
+import './look.css';
 
 export const dynamic = 'force-dynamic';
 
 export default function Layout({ children }: { children: ReactNode }) {
+  const home = findFeature(features);
   return (
     <html lang="en">
       <body>
         <header>
           <strong>Metron</strong> · Sample data
-          <nav>
-            <ul>
-              {menu(features).map(({ href, title }) => (
-                <li key={href}>
-                  <Link href={href}>{title}</Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          <Menu links={menu(features)} homeHref={home && menu([home])[0]?.href} />
         </header>
         <main>{children}</main>
       </body>
