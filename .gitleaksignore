@@ -1,0 +1,5 @@
+# Historical false positives: numbered regex replacements, not money amounts.
+3aec7d0f01947b05baef2c50cd4884d618be7c2c:src/brokers/symbol.ts:money-amount:58
+8209bd8fdabc905f0303ba074870b66f12956ad2:src/brokers/symbol.ts:money-amount:61
+af772dbcf0d564a0e5b2d3cdbf90576ce514135b:src/brokers/symbol.ts:money-amount:67
+6beff16bb333eef16efd8bf06f15cad665946a5c:src/brokers/flex.ts:money-amount:43

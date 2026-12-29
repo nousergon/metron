@@ -41,7 +41,7 @@ export function readXml(xml: string): Element {
 }
 
 function day(value: string | undefined) {
-  return value?.replace(/^(\d{4})-?(\d\d)-?(\d\d)(?:[; T].*)?$/, '$1-$2-$3');
+  return value?.replace(/^(?<year>\d{4})-?(?<month>\d\d)-?(?<day>\d\d)(?:[; T].*)?$/, '$<year>-$<month>-$<day>');
 }
 
 function money(value: string | undefined) {
