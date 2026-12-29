@@ -18,14 +18,19 @@ export function oneDay({ total, holdings, members, accountReturn, indexReturn }:
   if (total <= 0) throw new Error('Account total must be positive');
   if (!members.length) throw new Error('Missing index members');
 
-  const ourWeights: Record<string, number> = Object.create(null);
-  const indexWeights: Record<string, number> = Object.create(null);
+  const values = new Map<string, number>();
   const returns: Record<string, number | null | undefined> = Object.create(null);
   for (const holding of holdings) {
-    ourWeights[holding.symbol] = holding.value / total;
-    returns[holding.symbol] = holding.return;
+    const { symbol, value } = holding;
+    values.set(symbol, (values.get(symbol) ?? 0) + value);
+    if (Number.isFinite(holding.return)) returns[symbol] = holding.return;
   }
+  const ourWeights: Record<string, number> = Object.create(null);
+  for (const [symbol, value] of values) ourWeights[symbol] = value / total;
+
+  const indexWeights: Record<string, number> = Object.create(null);
   for (const member of members) {
+    if (Object.hasOwn(indexWeights, member.symbol)) throw new Error('Duplicate index member');
     indexWeights[member.symbol] = member.weight;
     returns[member.symbol] = member.return;
   }

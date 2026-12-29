@@ -33,6 +33,37 @@ test('a rest at the limit keeps the list but even a little beyond it hides the l
   }
 });
 
+test('positions across accounts share one weight and keep a known return', () => {
+  const result = oneDay({
+    ...input,
+    holdings: [
+      { symbol: 'ZQAA', value: 10 },
+      { symbol: 'ZQBB', value: 20, return: 0.02 },
+      { symbol: 'ZQAA', value: 20 },
+      { symbol: 'ZQBB', value: 30, return: null },
+    ],
+    members: [
+      { symbol: 'ZQAA', weight: 0.3, return: 0.01 },
+      { symbol: 'ZQCC', weight: 0.7, return: 0 },
+    ],
+    accountReturn: 0.013,
+    indexReturn: 0.003,
+  });
+  same(result, {
+    rest: 0,
+    withoutReturn: [],
+    names: [
+      { symbol: 'ZQBB', ourWeight: 0.5, return: 0.02, difference: 0.01 },
+      { symbol: 'ZQAA', ourWeight: 0.3, held: 'same' },
+      { symbol: 'ZQCC', held: 'not held' },
+    ],
+  });
+});
+
+test('duplicate index members cannot overwrite each other', () => {
+  assert.throws(() => oneDay({ ...input, members: [...input.members, ...input.members] }), /Duplicate index member/);
+});
+
 test('the index return takes precedence for each member even when missing', () => {
   const result = oneDay({
     ...input,

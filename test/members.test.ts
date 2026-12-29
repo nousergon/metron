@@ -19,15 +19,11 @@ function panel(t: TestContext) {
   return { folder, publish };
 }
 
-test('the highest publication number supplies both the day and the rows for one index', async (t) => {
-  const { folder, publish } = panel(t);
-  assert.equal(await members(folder, 'ZQIX'), null);
-  publish(9, '2029-01-02', 'panel/old.parquet');
-  publish(10, '2029-01-03', 'panel/current.parquet');
+function contributions(folder: string, tickers: string[]) {
   const bytes = parquetWriteBuffer({
     columnData: [
       { name: 'index', data: ['ZQIX', 'ZQIY', 'ZQIX'] },
-      { name: 'ticker', data: ['ZQAA', 'ZQBB', 'ZQCC'] },
+      { name: 'ticker', data: tickers },
       { name: 'weight', data: [0.4, 1, 0.6], type: 'DOUBLE' },
       { name: 'return', data: [0.02, -0.01, null], type: 'DOUBLE' },
     ],
@@ -35,6 +31,14 @@ test('the highest publication number supplies both the day and the rows for one 
     compressors: { ZSTD: zstdCompressSync },
   });
   writeFileSync(join(folder, 'panel/current.parquet'), new Uint8Array(bytes));
+}
+
+test('the highest publication number supplies both the day and the rows for one index', async (t) => {
+  const { folder, publish } = panel(t);
+  assert.equal(await members(folder, 'ZQIX'), null);
+  publish(9, '2029-01-02', 'panel/old.parquet');
+  publish(10, '2029-01-03', 'panel/current.parquet');
+  contributions(folder, ['ZQAA', 'ZQAA', 'ZQCC']);
   assert.deepEqual(await members(folder, 'ZQIX'), {
     day: '2029-01-03',
     rows: [
@@ -43,6 +47,13 @@ test('the highest publication number supplies both the day and the rows for one 
     ],
   });
   assert.equal(await members(folder, 'ZQIZ'), null);
+});
+
+test('a repeated ticker within one index invalidates its contributions', async (t) => {
+  const { folder, publish } = panel(t);
+  publish(1, '2029-01-02', 'panel/current.parquet');
+  contributions(folder, ['ZQAA', 'ZQBB', 'ZQAA']);
+  await assert.rejects(members(folder, 'ZQIX'), { message: 'Duplicate contributions ticker' });
 });
 
 test('a missing published file reports the fault without the symbol', async (t) => {

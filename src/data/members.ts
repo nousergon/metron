@@ -64,10 +64,13 @@ export async function members(folder: string, index: string) {
     throw new Error('Cannot read contributions parquet');
   });
   const rows = [];
+  const seen = new Set<string>();
   for (const row of data) {
     if (row.index !== index) continue;
     const { ticker, weight, return: result } = row;
     if (typeof ticker !== 'string' || !ticker) throw new Error('Invalid contributions ticker');
+    if (seen.has(ticker)) throw new Error('Duplicate contributions ticker');
+    seen.add(ticker);
     if (typeof weight !== 'number' || !Number.isFinite(weight)) throw new Error('Invalid contributions weight');
     if (result != null && (typeof result !== 'number' || !Number.isFinite(result))) {
       throw new Error('Invalid contributions return');
