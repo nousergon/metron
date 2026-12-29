@@ -333,6 +333,58 @@ test('real fills replace lot trades once, keeping counted days and leaving other
   equal(await rows(), after, 'a replay restored the superseded lot trades');
 });
 
+const lotHistory = {
+  ...statement,
+  source: 'ibkr',
+  openLots: empty,
+  closedLots: [{ ...sold, acquired: deposit.date }],
+  transactions: [],
+};
+const purchase = {
+  key: 'ZQBUY',
+  kind: 'buy',
+  date: deposit.date,
+  symbol: position.symbol,
+  quantity: position.quantity,
+  amount: position.cost,
+};
+
+test('a partial fill cannot erase a lot sale or count part of the purchase twice', async (t) => {
+  const db = await database(t);
+  const partial = {
+    ...lotHistory,
+    transactionsComplete: false,
+    transactions: [{ ...purchase, quantity: purchase.quantity / 2, amount: purchase.amount / 2 }],
+  };
+  await takeIn(db, lines(lotHistory));
+  const before = await snapshot(db);
+  equal((await takeIn(db, lines(partial))).incomplete, 1, 'deferred replacement was not reported');
+  await takeIn(db, lines({ ...partial, openLots: incomplete, closedLots: [] }, lotHistory));
+  equal(await snapshot(db), before, 'partial history changed lot trades');
+  await assert.rejects(takeIn(db, lines({ ...partial, transactionsComplete: 'false' })), /take-in line 1$/);
+  equal(await snapshot(db), before, 'invalid completeness changed history');
+});
+
+test('an older trade replaces the purchase without removing a later lot sale', async (t) => {
+  const db = await database(t);
+  const older = {
+    ...lotHistory,
+    day: purchase.date,
+    closedLots: [],
+    transactionsComplete: true,
+    transactions: [purchase],
+  };
+  await takeIn(db, lines(lotHistory, older, older, lotHistory));
+  equal(
+    (await db.query('select key, counted_on from "transaction" order by date')).rows,
+    [
+      { key: purchase.key, counted_on: purchase.date },
+      { key: `lot:sell:${sold.symbol}:${sold.currency}:${sold.closed}`, counted_on: sold.closed },
+    ],
+    'older history lost or duplicated a counted trade',
+  );
+});
+
 test('selling a lot in parts leaves one purchase of the whole and adds only the sales', async (t) => {
   const db = await database(t);
   const purchased = { ...position, acquired: deposit.date, quantity: 4, cost: 40 };

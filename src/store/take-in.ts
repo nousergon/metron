@@ -86,20 +86,47 @@ async function takeTransactions(db: Db, statement: Statement, backdate: boolean,
     const symbol = reportedTradeSymbol(one);
     if (symbol !== undefined) reported.add(symbol);
   }
-  const replaced = reported.size
-    ? Map.groupBy(
-        (
-          await db.query<ReplacedTrade>(
-            `delete from "transaction" where account = $1 and starts_with(key, $2) and symbol = any($3::text[])
+  // File and sample statements predate the broker completeness flag.
+  const complete = statement.transactionsComplete ?? (statement.source === 'file' || statement.source === 'sample');
+  const trades = statement.openLots.complete
+    ? fromStatement(complete ? statement : { ...statement, transactions: [] }).trades
+    : [];
+  const derived = new Set(trades.map((trade) => trade.symbol));
+  const symbols = complete ? derived : derived.union(reported);
+  const stored = new Set<string>();
+  const storedLots = new Set<string>();
+  if (symbols.size) {
+    const { rows } = await db.query<{ symbol: string; from_lot: boolean }>(
+      `select distinct symbol, starts_with(key, $2) as from_lot from "transaction"
+       where account = $1 and kind = any($3::text[]) and symbol = any($4::text[])`,
+      [id, lotPrefix, reportedTradeKinds, [...symbols]],
+    );
+    for (const row of rows) {
+      if (row.from_lot) storedLots.add(row.symbol);
+      else stored.add(row.symbol);
+    }
+  }
+  // A partial list may contain just one fill of a daily total. Keep the whole
+  // lot history until the broker can replace it without counting both.
+  const lotSymbols = storedLots.union(derived.difference(stored));
+  const deferred = !complete && !reported.isDisjointFrom(lotSymbols);
+  const replaced =
+    complete && reported.size
+      ? Map.groupBy(
+          (
+            await db.query<ReplacedTrade>(
+              `delete from "transaction" where account = $1 and starts_with(key, $2)
+               and symbol = any($3::text[]) and date <= $4
              returning symbol, kind, date, currency, counted_on`,
-            [id, lotPrefix, [...reported]],
-          )
-        ).rows,
-        (row) => row.symbol,
-      )
-    : new Map<string, ReplacedTrade[]>();
+              [id, lotPrefix, [...reported], statement.day],
+            )
+          ).rows,
+          (row) => row.symbol,
+        )
+      : new Map<string, ReplacedTrade[]>();
   for (const one of statement.transactions) {
     const symbol = reportedTradeSymbol(one);
+    if (deferred && symbol !== undefined && lotSymbols.has(symbol)) continue;
     const previous = symbol === undefined ? undefined : replaced.get(symbol);
     const countedOn = previous ? inheritedDay(previous, one) : backdate ? one.date : null;
     const result = await addTransaction(db, one, one.key, countedOn);
@@ -108,16 +135,6 @@ async function takeTransactions(db: Db, statement: Statement, backdate: boolean,
     counts.differed += Number(result.differed);
   }
 
-  if (!statement.openLots.complete) return;
-  const { trades } = fromStatement(statement);
-  if (trades.length === 0) return;
-  // A later lots-only statement, including a replay, cannot bring back replaced trades.
-  const { rows } = await db.query<{ symbol: string }>(
-    `select distinct symbol from "transaction" where account = $1 and not starts_with(key, $2)
-      and kind = any($3::text[]) and symbol = any($4::text[])`,
-    [id, lotPrefix, reportedTradeKinds, [...new Set(trades.map((one) => one.symbol))]],
-  );
-  const stored = new Set(rows.map((row) => row.symbol));
   for (const trade of trades) {
     if (stored.has(trade.symbol)) continue;
     const key = lotPrefix + [trade.kind, trade.symbol, trade.currency, trade.date].map(encodeURIComponent).join(':');
@@ -128,6 +145,7 @@ async function takeTransactions(db: Db, statement: Statement, backdate: boolean,
     counts.lotTrades += Number(result.added);
     counts.differed += Number(result.differed);
   }
+  return deferred;
 }
 
 async function takeStatement(db: Db, statement: Statement, counts: Counts) {
@@ -184,13 +202,16 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       }
     }
   }
-  await takeTransactions(db, statement, current?.holdings_day == null, counts);
+  const deferred = await takeTransactions(db, statement, current?.holdings_day == null, counts);
   for (const { key, ...row } of statement.closedLots) {
     const result = await addHistory(db, 'lot', { account: id, key: `sold:${key}`, ...row });
     counts.lots += Number(result.added);
     counts.differed += Number(result.differed);
   }
-  return older ? !current.holdings_complete || !current.lots_complete : !holdings.complete || !openLots.complete;
+  return (
+    deferred ||
+    (older ? !current.holdings_complete || !current.lots_complete : !holdings.complete || !openLots.complete)
+  );
 }
 
 async function takeEvening(db: Db, row: Evening) {
