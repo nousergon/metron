@@ -42,7 +42,12 @@ const byExchange = new Map(
 const byCurrency = new Map(listings.flatMap(({ suffix, currency }) => (currency ? [[currency, suffix] as const] : [])));
 const suffixes = new Set(listings.map(({ suffix }) => suffix));
 
-type Listing = { ticker: unknown; currency?: string | null | undefined; exchange?: unknown };
+type Listing = {
+  ticker: unknown;
+  currency?: string | null | undefined;
+  exchange?: unknown;
+  settlement?: string | undefined;
+};
 
 function checkedTicker(ticker: unknown) {
   if (typeof ticker !== 'string' || !ticker.trim()) throw new Error('Missing or invalid ticker');
@@ -54,18 +59,24 @@ function hasSuffix(ticker: string) {
   return dot > 0 && dot < ticker.length - 1 && suffixes.has(ticker.slice(dot + 1));
 }
 
+export function needsDividendListing(ticker: unknown, exchange: unknown) {
+  return !exchange && typeof ticker === 'string' && !hasSuffix(ticker);
+}
+
 function shareClass(ticker: string) {
   return ticker.replace(/^([A-Z][A-Z0-9]*)[. ]([A-Z])$/, '$1-$2');
 }
 
 export function marketSymbol(listing: Listing): string {
-  const { currency, exchange } = listing;
+  const { exchange } = listing;
   const ticker = checkedTicker(listing.ticker);
   if (hasSuffix(ticker)) return ticker;
   const base = shareClass(ticker);
+  // USD settlement alone says nothing about the market where the share trades.
+  const market = typeof exchange === 'string' ? byExchange.get(exchange) : undefined;
+  const currency = listing.currency ?? (market === undefined ? listing.settlement : undefined);
   if (currency === 'USD') return base;
-  const suffix =
-    (typeof exchange === 'string' ? byExchange.get(exchange) : undefined) ?? byCurrency.get(currency ?? '');
+  const suffix = market ?? byCurrency.get(currency ?? '');
   if (suffix !== undefined) return suffix ? `${base}.${suffix}` : base;
   if (!currency || !/^[A-Z][A-Z0-9]*$/.test(currency)) throw new Error('Missing or invalid listing currency');
   return `${base}.${currency}`;
@@ -79,16 +90,17 @@ export function reportSymbols(unknown: Map<string, number>) {
     const ticker = checkedTicker(listing.ticker);
     const suffixed = hasSuffix(ticker);
     const base = shareClass(suffixed ? ticker.slice(0, ticker.lastIndexOf('.')) : ticker);
-    if (exchange && (typeof exchange !== 'string' || !byExchange.has(exchange))) {
+    const mapped = typeof exchange === 'string' && byExchange.has(exchange);
+    if (exchange && !mapped) {
       const code = typeof exchange === 'string' && /^[A-Z0-9][A-Z0-9_.-]{0,31}$/.test(exchange) ? exchange : 'unknown';
       unknown.set(code, (unknown.get(code) ?? 0) + 1);
     }
-    if (kind === 'dividend' && !exchange && !suffixed) {
+    if (kind === 'dividend' && needsDividendListing(ticker, exchange)) {
       const match = known.get(base);
       if (match) return match;
     }
     const symbol = marketSymbol(listing);
-    if (kind === 'listing') {
+    if (kind === 'listing' || suffixed || mapped) {
       const previous = known.get(base);
       known.set(base, previous === undefined || previous === symbol ? symbol : null);
     }

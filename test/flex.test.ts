@@ -52,7 +52,7 @@ test('a foreign holding, its lots, purchase and dividend use the same listing sy
     <OpenPosition ${listed} position="2"/>
     <OpenPosition ${listed} levelOfDetail="LOT" position="2"/>
   </OpenPositions><Trades>
-    <Trade ${listed} ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="2" tradePrice="6"/>
+    <Trade ${stock} listingExchange="SBF" ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="2" tradePrice="6"/>
     <Lot ${listed} ${date} quantity="1"/>
   </Trades><Transfers/>`);
   same(result, {
@@ -63,10 +63,23 @@ test('a foreign holding, its lots, purchase and dividend use the same listing sy
     transactionsComplete: true,
     transactions: [
       { kind: 'dividend', symbol: 'ZQAB.PA', currency: 'USD' },
-      { kind: 'buy', symbol: 'ZQAB.PA', currency: 'EUR' },
+      { kind: 'buy', symbol: 'ZQAB.PA', currency: 'USD' },
     ],
   });
   assert.deepEqual(result.unknownTypes, {});
+});
+
+test('a USD payment keeps its Flex listing and identifies an earlier dividend without an exchange', () => {
+  for (const type of ['Dividends', 'Withholding Tax']) {
+    const result = read(`<CashTransactions>
+      <CashTransaction ${date} type="Dividends" ${stock} amount="2"/>
+      <CashTransaction ${date} type="${type}" ${stock} listingExchange="SBF" amount="${type === 'Dividends' ? 3 : -1}"/>
+    </CashTransactions>`);
+    same(result.transactions, [
+      { kind: 'dividend', symbol: 'ZQAB.PA', currency: 'USD' },
+      { symbol: 'ZQAB.PA', currency: 'USD' },
+    ]);
+  }
 });
 
 test('same-ticker US and Canadian holdings stay separate and cannot resolve a dividend uniquely', () => {

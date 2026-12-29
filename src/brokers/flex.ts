@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { readLine, type Statement } from '../data/statement.ts';
-import { reportSymbols } from './symbol.ts';
+import { needsDividendListing, reportSymbols } from './symbol.ts';
 
 type Fields = Record<string, string>;
 type Element = { name: string; fields: Fields; children: Element[]; text: string };
@@ -152,10 +152,10 @@ function statement({ fields, children }: Element, account: Statement['account'])
   for (const section of children) {
     for (const { name, fields: row } of section.children) {
       const { symbol: ticker, currency, listingExchange: exchange, levelOfDetail: level } = row;
-      const listing = { ticker, currency, exchange };
+
       if (name === 'OpenPosition' && (!level || level === 'SUMMARY' || level === 'LOT')) {
         const position = {
-          symbol: resolve(listing, 'listing'),
+          symbol: resolve({ ticker, currency, exchange }, 'listing'),
           currency,
           quantity: money(row.position),
           cost: money(row.costBasisMoney),
@@ -171,6 +171,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
         if (currency !== 'BASE_SUMMARY') cash.push({ currency, amount: money(row.endingCash) });
         continue;
       }
+      const listing = { ticker, settlement: currency, exchange };
       if (name === 'Lot' || (name === 'Trade' && level === 'CLOSED_LOT')) {
         if (name === 'Trade' && hasLots) continue;
         const cost = money(row.cost);
@@ -195,8 +196,8 @@ function statement({ fields, children }: Element, account: Statement['account'])
           // The second one is the commission of the same trade.
           const entry = { key: index ? `${id}:commission` : id, date, currency, ...one };
           if ('symbol' in entry && entry.symbol) {
-            if (entry.kind === 'dividend') {
-              // A holding or trade can appear after the cash section.
+            if (entry.kind === 'dividend' && needsDividendListing(ticker, exchange)) {
+              // Another row can identify the listing later in the report.
               dividends.push(() => {
                 entry.symbol = resolve(listing, 'dividend');
               });

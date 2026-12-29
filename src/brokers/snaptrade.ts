@@ -8,7 +8,7 @@ import type {
 } from 'snaptrade-typescript-sdk';
 import { readTransactions } from '../core/transactions.ts';
 import { readLine, type Statement } from '../data/statement.ts';
-import { reportSymbols } from './symbol.ts';
+import { needsDividendListing, reportSymbols } from './symbol.ts';
 
 const types = {
   BUY: 'buy',
@@ -237,7 +237,7 @@ function positions(answers: Answers, complete: boolean, resolve: ReturnType<type
   };
 }
 
-function instrumentListing(instrument: AccountPosition['instrument'], currency: string | null | undefined) {
+function instrumentListing(instrument: AccountPosition['instrument'], currency?: string) {
   return {
     ticker: instrument.symbol,
     currency: typeof instrument.currency === 'string' ? instrument.currency : currency,
@@ -309,7 +309,7 @@ function transaction(one: Entry, account: string, resolve: ReturnType<typeof rep
   if (symbol && one.instrument) {
     const cash = kind === 'interest-or-fee' || kind === 'deposit' || kind === 'withdrawal';
     result.symbol = resolve(
-      instrumentListing(one.instrument, currency),
+      { ...instrumentListing(one.instrument), settlement: currency },
       kind === 'dividend' ? 'dividend' : cash ? undefined : 'listing',
     );
   }
@@ -361,9 +361,12 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
     // The API sends newest first, including within a day; lots need oldest first.
     // Defer dividends until all listings are known, without changing that order.
     const ordered = answers.transactions.toReversed();
-    const entries = ordered.map((one) => (activityKind(one) === 'dividend' ? undefined : read(one)));
+    function defer(one: Entry) {
+      return activityKind(one) === 'dividend' && needsDividendListing(one.instrument?.symbol, one.instrument?.exchange);
+    }
+    const entries = ordered.map((one) => (defer(one) ? undefined : read(one)));
     for (const [index, one] of ordered.entries()) {
-      if (activityKind(one) === 'dividend') entries[index] = read(one);
+      if (defer(one)) entries[index] = read(one);
     }
     const transactions = entries.filter((entry) => entry !== undefined);
     // Reserve raw keys before suffixing, so a generated key cannot take another row's broker key.

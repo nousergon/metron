@@ -62,6 +62,18 @@ test('a foreign holding, its tax lot, purchase and dividend use the same listing
   assert.deepEqual(result.unknownTypes, {});
 });
 
+test('USD settlement cannot hide a SnapTrade exchange when the instrument lacks a currency', () => {
+  const listed = { ...instrument, exchange: 'XPAR' };
+  const dividend = { ...buy, type: 'DIVIDEND', id: 'ZQDividend', amount: '2' };
+  for (const payment of [buy, { ...buy, type: 'DIVIDEND', amount: '3' }, { ...buy, type: 'TAX', amount: '-1' }]) {
+    const transactions = [{ ...payment, instrument: listed }, dividend];
+    same(readAccount({ ...answers, transactions }, account).transactions, [
+      { kind: 'dividend', symbol: 'ZQAA.PA', currency: 'USD' },
+      { symbol: 'ZQAA.PA', currency: 'USD' },
+    ]);
+  }
+});
+
 test('missing, partial or malformed tax lots do not replace the transaction history or invalidate holdings', () => {
   const position = { instrument, currency: 'USD', units: '2' };
   for (const tax_lots of [[], [{ quantity: '1' }], [{ quantity: '2', cost_basis: 'private value' }]]) {

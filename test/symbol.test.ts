@@ -10,6 +10,12 @@ test('exchange wins over currency fallback but cannot override USD or an existin
   assert.equal(marketSymbol({ ticker: 'ZQAB.T', currency: 'HKD', exchange: 'XHKG' }), 'ZQAB.T');
 });
 
+test('settlement currency supplies a fallback only when the listing exchange is unmapped', () => {
+  assert.equal(marketSymbol({ ticker, settlement: 'USD', exchange: 'SBF' }), 'ZQAB.PA');
+  assert.equal(marketSymbol({ ticker, settlement: 'USD', exchange: 'ZQEX' }), ticker);
+  assert.equal(marketSymbol({ ticker, settlement: 'CAD' }), 'ZQAB.TO');
+});
+
 test('currency fallback distinguishes listings without guessing a euro exchange', () => {
   for (const [currency, suffix] of Object.entries({
     HKD: 'HK',
