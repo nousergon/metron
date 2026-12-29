@@ -64,10 +64,10 @@ function own<T>(map: Record<string, T | undefined> | undefined, key: string): T 
   return map[key];
 }
 
-function rateOf(currency: string, rates: ValuesInput['rates']): number | null {
+export function rateOf(currency: string, rates: ValuesInput['rates']): number | null {
   if (currency === 'USD') return 1;
   const rate = own(rates, currency);
-  return typeof rate === 'number' && rate !== 1 ? rate : null;
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 && rate !== 1 ? rate : null;
 }
 
 /** Values each holding in its own currency and in dollars, and sums the known ones. */
