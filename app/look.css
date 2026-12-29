@@ -1,0 +1,43 @@
+:root {
+  font:
+    16px / 1.5 system-ui,
+    sans-serif;
+  color-scheme: light dark;
+  color: CanvasText;
+  background: Canvas;
+}
+
+body {
+  max-width: 75rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: inherit;
+}
+
+:is(a, summary):focus-visible {
+  outline: 2px solid currentColor;
+}
+
+header nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  list-style: none;
+  padding: 0;
+}
+
+header nav [aria-current="page"] {
+  font-weight: bold;
+  text-decoration-thickness: 0.15em;
+}
