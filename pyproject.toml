@@ -1,6 +1,6 @@
 [build-system]
 # This pip includes distlib's recursive wheel builder.
-requires = ["pip==23.2.1"]
+requires = ["pip==26.2"]
 build-backend = "metron"
 backend-path = ["packaging"]
 
