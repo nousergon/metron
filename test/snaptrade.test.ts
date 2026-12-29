@@ -39,6 +39,30 @@ test('cash equivalents remain holdings but reduce only cash of their own currenc
   });
 });
 
+test('a share class holding and purchase use the same collector symbol regardless of currency or exchange', () => {
+  const share = { ...instrument, symbol: 'ZQAA.U.TO', raw_symbol: 'ZQAA.U', currency: 'USD', exchange: 'NYSE' };
+  const symbol = 'ZQAA-U.TO';
+  const positions = [{ instrument: share, units: '2', currency: 'USD' }];
+  const transactions = [{ ...buy, instrument: share }];
+  same(readAccount({ ...answers, positions, transactions }, account), {
+    holdings: { complete: true, rows: [{ symbol }] },
+    transactionsComplete: true,
+    transactions: [{ kind: 'buy', symbol }],
+  });
+});
+
+test('a crypto symbol with a dot is not rewritten as a share class', () => {
+  const symbol = 'ZQCOIN.X';
+  const coin = { kind: 'crypto', id: 'ZQCoin', symbol, raw_symbol: symbol } as const;
+  const positions = [{ instrument: coin, units: '2', currency: 'USD' }];
+  const transactions = [{ ...buy, instrument: coin }];
+  same(readAccount({ ...answers, positions, transactions }, account), {
+    holdings: { complete: true, rows: [{ symbol }] },
+    transactionsComplete: true,
+    transactions: [{ symbol }],
+  });
+});
+
 test('unrecognized account types are not assumed to be taxable', () => {
   for (const [raw_type, taxType] of [
     ['Individual', 'taxable'],
@@ -113,6 +137,20 @@ test('distinct keys preserve both purchases even with identical execution detail
     transactions: [
       { kind: 'buy', key: 'ZQBuy', quantity: 2, price: 6, amount: 12 },
       { kind: 'buy', key: 'ZQSecond', quantity: 2, price: 6, amount: 12 },
+    ],
+  });
+});
+
+test('share class spellings that normalize alike do not collapse distinct transaction rows', () => {
+  const symbol = 'ZQAA-U.TO';
+  const dotted = { ...buy, instrument: { ...instrument, symbol: 'ZQAA.U.TO' } };
+  const dashed = { ...buy, instrument: { ...instrument, symbol } };
+  const transactions = [dashed, dotted, dotted];
+  same(readAccount({ ...answers, transactions }, account), {
+    transactionsComplete: true,
+    transactions: [
+      { key: buy.id, symbol },
+      { key: `${buy.id}:2`, symbol },
     ],
   });
 });
@@ -221,7 +259,7 @@ test('unsupported types and options leave readable rows but cannot mark history 
     instrument: {
       kind: 'option',
       id: 'ZQOption',
-      symbol: 'ZQOP',
+      symbol: 'ZQOP.U',
       option_type: 'CALL',
       strike_price: '6',
       expiration_date: '2030-05-01',
@@ -229,9 +267,10 @@ test('unsupported types and options leave readable rows but cannot mark history 
       underlying: instrument,
     } as const,
   };
+  const positions = [{ instrument: option.instrument, units: '2', currency: 'USD' }];
   const transactions = [option, ...unsupported.map((type) => ({ ...buy, type })), buy];
-  same(readAccount({ ...answers, transactions }, account), {
-    holdings: { complete: true },
+  same(readAccount({ ...answers, positions, transactions }, account), {
+    holdings: { complete: true, rows: [{ symbol: option.instrument.symbol }] },
     transactionsComplete: false,
     transactions: [{ key: 'ZQBuy' }],
     unknownTypes: { SPLIT: 1, STOCK_DIVIDEND: 1, ADJUSTMENT: 1, OTHER: 2, SELL_TO_CLOSE: 1, BUY: 1 },
