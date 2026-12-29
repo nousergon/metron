@@ -11,8 +11,10 @@ export default function Holdings(props: HoldingsProps) {
         columns={[
           { title: 'Symbol', get: (row) => row.name },
           { title: 'Value', format: 'dollars', get: (row) => row.value },
-          { title: 'Gain ($)', format: 'signed dollars', get: (row) => row.gain },
-          { title: 'Gain (%)', format: 'percent', get: (row) => row.share },
+          { title: 'Gain ($)', format: 'signed dollars', phone: true, get: (row) => row.gain },
+          { title: 'Gain (%)', format: 'percent', phone: true, get: (row) => row.share },
+          { title: 'Shares', format: 'number', get: (row) => row.shares },
+          { title: 'Cost', format: 'dollars', get: (row) => row.cost },
         ]}
         empty="No holdings."
       />

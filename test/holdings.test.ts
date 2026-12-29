@@ -11,7 +11,11 @@ import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
 const bundle = buildSync({
-  entryPoints: ['src/features/holdings/page.tsx'],
+  stdin: {
+    contents: `export { default as Holdings } from './src/features/holdings/page.tsx';
+export { Table } from './src/parts/table.tsx';`,
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   packages: 'external',
   platform: 'node',
@@ -22,7 +26,10 @@ const bundle = buildSync({
 assert.ok(bundle);
 const module = { exports: {} };
 new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
-const { default: Holdings } = module.exports as typeof import('../src/features/holdings/page.tsx');
+const { Holdings, Table } = module.exports as {
+  Holdings: typeof import('../src/features/holdings/page.tsx').default;
+  Table: typeof import('../src/parts/table.tsx').Table;
+};
 
 function close(price: number) {
   return { close: price, day: '2029-12-31' };
@@ -105,6 +112,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   same(sections[0]?.rows[1], {
     value: { value: null, reason: 'Price unavailable.' },
     gain: { value: null, reason: 'Price unavailable.' },
+    cost: 900,
   });
   const omitted = `Omitted: ${unpriced.symbol}.`;
   const firstCash = sample.history.accounts[first]?.at(-1)?.cash;
@@ -129,7 +137,10 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   );
   const percent = (share * 100).toFixed(1);
   assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
-  assert.match(html, /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td><td><\/td><td><\/td><\/tr>/);
+  assert.match(
+    html,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td><\/td>){2}(?:<td class="wide-only"><\/td>){2}<\/tr>(?!<tr class="phone-only)/,
+  );
 });
 
 test('unavailable quotes and evening cash never make an empty sum look like zero', () => {
@@ -197,7 +208,7 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
   for (const [symbol, , sign, colour, dollars, percent] of cases) {
     const row = html.split(`<th scope="row">${symbol}</th>`)[1]?.split('</tr>')[0];
     const cell = (text: string) => `<td><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
-    assert.ok(row?.endsWith(cell(`$${dollars}`) + cell(`${percent}%`)), row);
+    assert.ok(row?.includes(cell(`$${dollars}`) + cell(`${percent}%`)), row);
   }
 });
 
@@ -206,8 +217,87 @@ test('the root feature shows column headings and only an empty message when noth
   assert.equal(findFeature(features, 'holdings'), findFeature(features));
   const html = render({ ...sample, holdings: [] });
   assert.deepEqual(
-    [...html.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map((match) => match[1]),
-    ['Symbol', 'Value', 'Gain ($)', 'Gain (%)'],
+    [...html.matchAll(/<th scope="col"(?: class="(wide-only)")?>([^<]+)<\/th>/g)].map(([, wide, title]) => [
+      title,
+      !!wide,
+    ]),
+    [
+      ['Symbol', false],
+      ['Value', false],
+      ['Gain ($)', false],
+      ['Gain (%)', false],
+      ['Shares', true],
+      ['Cost', true],
+    ],
   );
-  assert.match(html, /<tbody><tr><td colSpan="4">No holdings\.<\/td><\/tr><\/tbody><\/table>/);
+  assert.match(
+    html,
+    /<td class="wide-only" colSpan="6">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
+  );
+});
+
+test('a holding, its account and Total expose hidden figures through a native disclosure', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const { symbol, account } = holding;
+  const data = {
+    ...sample,
+    holdings: [{ ...holding, quantity: 1.25, cost: 80, currency: 'SEK' }],
+    market: { closes: {}, rates: { SEK: 0.1 } },
+  };
+  const html = render(data);
+  for (const [name, shares] of [
+    [symbol, true],
+    [account, false],
+    ['Total', false],
+  ] as const) {
+    const row = html.split(`>${name}</th>`)[1]?.split('</tr>');
+    assert.ok(row);
+    assert.ok(
+      row[0]?.endsWith(
+        `<td class="wide-only">${shares ? '<span>1.25</span>' : ''}</td><td class="wide-only"><span>$8.00</span></td>`,
+      ),
+    );
+    assert.equal(
+      row[1],
+      `<tr class="phone-only row-more"><td colSpan="4"><details><summary class="row-toggle" aria-label="More for ${name}">More</summary><dl>${shares ? '<div><dt>Shares</dt><dd><span>1.25</span></dd></div>' : ''}<div><dt>Cost</dt><dd><span>$8.00</span></dd></div></dl></details></td>`,
+    );
+  }
+});
+
+test('missing cost leaves account and total costs partial, even when market values are unavailable', () => {
+  const [known, unknown] = sample.holdings;
+  assert.ok(known && unknown);
+  const { sections, total } = calculate({
+    ...sample,
+    holdings: [
+      { ...known, cost: 80, currency: 'USD' },
+      { ...unknown, cost: null, currency: 'USD', account: known.account },
+    ],
+    market: { closes: {}, rates: {} },
+  });
+  const section = sections.find(({ heading }) => heading.name === known.account);
+  assert.deepEqual(section?.rows[1]?.cost, { value: null, reason: 'Cost unavailable in dollars.' });
+  assert.deepEqual(section?.heading.cost, { value: 80, reason: `Omitted: ${unknown.symbol}.` });
+  assert.deepEqual(total?.cost, { value: 80, reason: `Omitted: ${known.account}: ${unknown.symbol}.` });
+});
+
+test('a small table keeps all its columns and a larger one caps the marked columns at two', () => {
+  const figures = ['Value', 'Extra', 'First', 'Second', 'Third'].map((title, index) => ({
+    title,
+    phone: index >= 2,
+    format: 'number' as const,
+    get: () => index,
+  }));
+  const label = { title: 'Label', get: (row: string) => row };
+  const props = { sections: [], total: 'Total', empty: 'Empty' };
+  const small = renderToStaticMarkup(
+    createElement(Table<string>, { ...props, columns: [label, ...figures.slice(0, 3)] }),
+  );
+  assert.doesNotMatch(small, /wide-only|phone-only/);
+  const large = renderToStaticMarkup(createElement(Table<string>, { ...props, columns: [label, ...figures] }));
+  assert.deepEqual(
+    [...large.matchAll(/<th scope="col" class="wide-only">([^<]+)<\/th>/g)].map((match) => match[1]),
+    ['Extra', 'Third'],
+  );
 });
