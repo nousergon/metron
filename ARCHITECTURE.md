@@ -9,19 +9,16 @@ One row per folder. A folder arrives with the first file that needs it.
 | `src/risk`        | The calculations of the risk page            |
 | `src/attribution` | The calculations of the attribution page     |
 | `src/data`        | Reading files                                |
-| `src/store`       | Connecting to Postgres and applying steps    |
+| `src/store`       | Postgres connections, steps and atomic input |
 | `db`              | SQL steps in the order they run              |
 | `src/brokers`     | Fetching and reading broker reports          |
 | `src/features`    | One folder per page                          |
 | `src/parts`       | What several pages show                      |
-| `scripts`         | Checks and staging for the release wheel     |
-| `packaging`       | The wheel backend and installed launcher     |
+| `scripts`         | The checks of `npm run check`                |
 | `test/answers`    | Invented input with the right result         |
 
-## Server release
+`node src/main.ts take-in` upgrades Postgres at `METRON_DATABASE_URL`, then reads statement and evening JSON lines from standard input. `src/store/take-in.ts` serializes imports and stores each run in one transaction. Only complete snapshots replace holdings or open lots; history and brought evenings only fill missing keys. A successful run prints one JSON line of counts, including distinct statement accounts and how many have incomplete snapshots after the run. A failure exits nonzero and reports the step or input line without its contents.
 
-`npm run bundle` builds fresh Next.js standalone output and an esbuild command targeting Node.js 24. It stages both, the SQL steps and dependency licence texts in `local/wheel/`. Build from a directory without local `.env` files. Next.js reads `METRON_BASE_PATH` at build time; CI sets it to `/dash/next` for the release. An unset path keeps the site at `/`.
+`src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
 
-The Python wheel uses the PEP 517 build interface and the wheel format with the standard library; no downloaded build backend or Python runtime dependencies are needed. Build it after bundling with `python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .`. CI installs and checks that wheel on Node.js 24. The release publishes that same artifact only from successful main-branch CI, with a version ending in the commit count.
-
-Install the wheel with pip. Supply Node.js separately. `metron serve` starts the standalone server with Next.js's `HOSTNAME` and `PORT`. `metron check --node NODE` starts the installed sample site on a free loopback port, checks the page and a script it names, then stops the server. Other command arguments go to the Node entry point unchanged. Before `--`, `NAME=/parameter` loads a decrypted value using the operator's AWS CLI v2 configuration and permissions. The value goes only into the Node process environment, not its command line or an AWS CLI history database.
+`src/brokers/snaptrade.ts` uses `snaptrade-typescript-sdk` for signed requests. The fetcher handles HTTP `Retry-After` because the SDK's built-in retry uses fixed delays. The reader takes the answers and the clock value as inputs and makes a statement draft dated to the holdings sync. A draft with no known sync day uses `1970-01-01` and is incomplete. Fetch failures carry only a step and HTTP status; unread transaction types are counted separately from readable rows. Distinct fills keep distinct keys, even when they share a broker reference. The draft does not write to storage; reconciliation of changed keys against stored history belongs in take-in.

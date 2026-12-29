@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { features, menu } from '../src/features/list.ts';
 
@@ -14,7 +13,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             <ul>
               {menu(features).map(({ href, title }) => (
                 <li key={href}>
-                  <Link href={href}>{title}</Link>
+                  <a href={href}>{title}</a>
                 </li>
               ))}
             </ul>

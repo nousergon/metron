@@ -3,6 +3,6 @@ import type { Feature } from '../types.ts';
 export default {
   name: 'about',
   title: 'About',
-  uses: ['holdings'],
+  uses: ['holdings', 'history'],
   page: () => import('./page.tsx'),
-} satisfies Feature<'holdings'>;
+} satisfies Feature<'holdings' | 'history'>;
