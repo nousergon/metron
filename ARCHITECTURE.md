@@ -9,13 +9,15 @@ One row per folder. A folder arrives with the first file that needs it.
 | `src/risk`        | The calculations of the risk page            |
 | `src/attribution` | The calculations of the attribution page     |
 | `src/data`        | Reading files                                |
-| `src/store`       | Connecting to Postgres and applying steps    |
+| `src/store`       | Postgres connections, steps and atomic input |
 | `db`              | SQL steps in the order they run              |
 | `src/brokers`     | Fetching and reading broker reports          |
 | `src/features`    | One folder per page                          |
 | `src/parts`       | What several pages show                      |
 | `scripts`         | The checks of `npm run check`                |
 | `test/answers`    | Invented input with the right result         |
+
+`node src/main.ts take-in` upgrades Postgres at `METRON_DATABASE_URL`, then reads statement and evening JSON lines from standard input. `src/store/take-in.ts` serializes imports and stores each run in one transaction. Only complete snapshots replace holdings or open lots; history and brought evenings only fill missing keys. A successful run prints one JSON line of counts, including distinct statement accounts and how many have incomplete snapshots after the run. A failure exits nonzero and reports the step or input line without its contents.
 
 `src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
 
