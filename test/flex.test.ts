@@ -38,10 +38,74 @@ test('summary positions with and without a level exclude individual lots', () =>
   </OpenPositions>`);
   same(result, {
     account,
+    source: 'flex',
     day: '2030-01-31',
     holdings: { complete: true, rows: [{ symbol: 'ZQAB', quantity: 3, cost: 85, value: 105, currency: 'USD' }] },
     openLots: { complete: true, rows: [{ symbol: 'ZQAB', quantity: 2, cost: 60, acquired: '2029-03-15' }] },
   });
+});
+
+test('a late listing exchange names every row for the same stock, even a dividend in another currency', () => {
+  const instrument = 'symbol="ZQAB" conid="1"';
+  const equity = `${instrument} assetCategory="STK" currency="USD"`;
+  const dividend = `<CashTransaction ${instrument} ${date} currency="GBP" type="Dividends" amount="5"/>`;
+  const rows = `<OpenPositions>
+    <OpenPosition ${equity} position="2"/>
+    <OpenPosition ${equity} levelOfDetail="LOT" position="2"/>
+  </OpenPositions><Trades>
+    <Lot ${equity} ${date} quantity="1"/>
+    <Trade ${equity} ${date} listingExchange="LSEETF" levelOfDetail="EXECUTION" buySell="BUY" quantity="2" tradePrice="3"/>
+  </Trades><Transfers>
+    <Transfer ${equity} ${date} listingExchange="NYSE" direction="IN" quantity="1"/>
+  </Transfers><CashTransactions>${dividend}</CashTransactions>`;
+  const symbol = 'ZQAB.L';
+  const [result, other] = readReport(
+    report(statement(rows) + statement(`<CashTransactions>${dividend}</CashTransactions>`, second)),
+    accounts,
+  );
+  assert.ok(result && other);
+  same(result, {
+    holdings: { complete: true, rows: [{ symbol, currency: 'USD' }] },
+    openLots: { complete: true, rows: [{ symbol }] },
+    closedLots: [{ symbol }],
+    transactions: [
+      { kind: 'buy', symbol },
+      { kind: 'transfer-in', symbol },
+      { kind: 'dividend', symbol, currency: 'GBP', key: other.transactions[0]?.key },
+    ],
+    transactionsComplete: true,
+    unknownTypes: {},
+  });
+  same(other.transactions, [{ kind: 'dividend', symbol: 'ZQAB' }]);
+});
+
+test('New York and Toronto listings with the same ticker do not merge', () => {
+  const position = `<OpenPosition ${stock} assetCategory="STK" position="1"`;
+  const result = read(`<OpenPositions>
+    ${position} conid="1" listingExchange="NYSE"/>
+    ${position} conid="2" listingExchange="TSE"/>
+  </OpenPositions>`);
+  same(result.holdings.rows, [
+    { symbol: 'ZQAB', quantity: 1 },
+    { symbol: 'ZQAB.TO', quantity: 1 },
+  ]);
+});
+
+test('a stock without an exchange cannot use the bare ticker, but a row without a conid keeps it', () => {
+  const position = `<OpenPosition ${stock} assetCategory="STK" position="1"`;
+  const result = read(`<OpenPositions>
+    ${position} conid="1"/>
+    ${position} listingExchange="ASX"/>
+  </OpenPositions>`);
+  same(result.holdings.rows, [{ symbol: 'ZQAB.UNKNOWN' }, { symbol: 'ZQAB' }]);
+});
+
+test('a missing stock ticker cannot become a suffix-only symbol', () => {
+  assert.throws(
+    () =>
+      read('<OpenPositions><OpenPosition assetCategory="STK" conid="1" currency="USD" position="1"/></OpenPositions>'),
+    { message: 'Missing Flex stock symbol' },
+  );
 });
 
 test('a lot alone does not assert an empty summary and vice versa', () => {
@@ -77,6 +141,18 @@ test('executions keep positive fees and exchange the sold currency for the bough
     { kind: 'sell', quantity: 3, price: 2, fees: 0.5 },
     { kind: 'exchange', currency: 'USD', amount: 20, toCurrency: 'EUR', toAmount: 10 },
     { kind: 'exchange', currency: 'EUR', amount: 10, toCurrency: 'USD', toAmount: 20 },
+  ]);
+});
+
+test('an option keeps its ticker and a currency trade still splits its pair on the dot', () => {
+  const trade = `<Trade ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="1" tradePrice="2" currency="USD"`;
+  const result = read(`<Trades>
+    ${trade} assetCategory="OPT" conid="1" symbol="ZQAB.C" listingExchange="LSE"/>
+    ${trade} assetCategory="CASH" conid="2" symbol="EUR.USD" listingExchange="IDEALPRO"/>
+  </Trades>`);
+  same(result.transactions, [
+    { kind: 'buy', symbol: 'ZQAB.C' },
+    { kind: 'exchange', currency: 'USD', amount: 2, toCurrency: 'EUR', toAmount: 1 },
   ]);
 });
 
