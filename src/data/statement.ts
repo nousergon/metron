@@ -17,6 +17,7 @@ export type Statement = {
   holdings: Snapshot<Holding>;
   cash: { currency: string; amount: number }[] | null;
   transactions: (Transaction & { key: string })[];
+  transactionsComplete?: boolean;
   openLots: Snapshot<OpenLot>;
   closedLots: ClosedLot[];
 };
@@ -174,6 +175,10 @@ export function readLine(value: unknown): Statement | Evening {
   if (taxType !== null && taxType !== 'taxable' && taxType !== 'deferred' && taxType !== 'free') {
     throw new Error('account.taxType is invalid');
   }
+  const { transactionsComplete } = row;
+  if (transactionsComplete !== undefined && typeof transactionsComplete !== 'boolean') {
+    throw new Error('transactionsComplete must be a boolean');
+  }
   const openLots = snapshot(row.openLots, 'openLots', lot);
   return {
     type,
@@ -194,6 +199,7 @@ export function readLine(value: unknown): Statement | Evening {
             amount: finite(item.amount, `${at}.amount`),
           })),
     transactions: transactions(row.transactions, id),
+    ...(transactionsComplete === undefined ? {} : { transactionsComplete }),
     openLots: { complete: openLots.complete, rows: openLots.rows.filter((row) => row.quantity !== 0) },
     closedLots: keyed(row.closedLots, 'closedLots', (item, at) => ({
       ...lot(item, at),
