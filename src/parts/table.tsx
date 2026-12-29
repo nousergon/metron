@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { dollars } from '../core/values.ts';
 import './table.css';
 
 export type Figure = number | { value: number | null; reason: string };
@@ -14,7 +15,6 @@ type Props<Row> = {
   empty: string;
 };
 
-const dollars = { style: 'currency', currency: 'USD' } as const;
 const formats = {
   number: new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 }),
   dollars: new Intl.NumberFormat('en-US', { ...dollars, signDisplay: 'negative' }),
@@ -39,7 +39,7 @@ function writeFigure(figure: Figure | undefined, format: Format) {
   if (typeof figure === 'number') return written;
   return (
     <details>
-      <summary aria-label={`${text}: ${value === null ? 'unavailable' : 'partial sum'}`}>
+      <summary aria-label={`${text}: ${value === null ? 'unavailable' : 'see note'}`}>
         {written}
         {value !== null && '*'}
       </summary>
