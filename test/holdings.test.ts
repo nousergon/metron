@@ -5,7 +5,7 @@ import { buildSync } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { sample, sampleAt } from '../src/data/sample.ts';
-import { calculate } from '../src/features/holdings/calculate.ts';
+import { calculate, type Row } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
@@ -84,8 +84,7 @@ test('broker prices, older prices and suspect quotes explain their marks', () =>
       quotes: {
         ...quotes,
         ZQA: { ...quotes.ZQA, suspect: true },
-        ZQB: { ...quotes.ZQB, day: '2029-12-31', open: null },
-        ZQE: undefined,
+        ZQB: { ...quotes.ZQB, day: '2029-12-31' },
       },
     },
   };
@@ -93,15 +92,38 @@ test('broker prices, older prices and suspect quotes explain their marks', () =>
   assert.ok(html.includes('ZQA * (Suspect quote)'));
   assert.ok(html.includes('ZQB * (2029-12-31)'));
   assert.ok(html.includes('ZQE * (Broker price, 2029-12-31)'));
-  const rows = calculate(data).sections.flatMap(({ rows }) => rows);
-  same(
-    rows.find((row) => row.name === 'ZQB'),
-    { overnight: { value: null }, sinceOpen: { value: null } },
-  );
-  same(
-    rows.find((row) => row.name === 'ZQE'),
-    { dayChange: { value: null }, dayShare: { value: null } },
-  );
+  const { sections, total } = calculate(data);
+  const rows = sections.flatMap(({ rows }) => rows);
+  for (const symbol of ['ZQB', 'ZQE']) {
+    same(
+      rows.find((row) => row.name === symbol),
+      {
+        dayChange: { value: null },
+        dayShare: { value: null },
+        overnight: { value: null },
+        sinceOpen: { value: null },
+      },
+    );
+  }
+  const change = (symbol: string) => amount(rows.find((row) => row.name === symbol)?.dayChange);
+  const first = change('ZQA') + change('ZQC');
+  same(sections[0]?.heading.dayChange, { value: first, reason: 'Omitted: ZQB.' });
+  same(total?.dayChange, { value: first + change('ZQD'), reason: 'Omitted: ZQ1: ZQB, ZQ2: ZQE.' });
+});
+
+test('sample quotes and closing histories never replace the broker value of the fund', () => {
+  for (const moment of ['open', 'closed', 'late'] as const) {
+    const data = sampleAt(moment);
+    assert.equal(data.market.quotes?.ZQE, undefined);
+    assert.equal(data.market.histories?.ZQE, undefined);
+    const fund = data.holdings.find((one) => one.symbol === 'ZQE');
+    assert.ok(fund?.brokerValue);
+    const rows = calculate(data).sections.flatMap(({ rows }) => rows);
+    same(
+      rows.find((row) => row.name === fund.symbol),
+      { value: fund.brokerValue, note: 'Broker price, 2029-12-31' },
+    );
+  }
 });
 
 test('sample account values include the last evening cash and reconcile to Total to the cent', () => {
@@ -113,6 +135,9 @@ test('sample account values include the last evening cash and reconcile to Total
     sections.map(({ heading }) => heading.name),
     Object.keys(sample.history.accounts),
   );
+  function measured(figure: Row['dayChange']) {
+    return amount(typeof figure === 'number' ? figure : figure?.value);
+  }
   let previous = 0;
   for (const { heading, rows } of sections) {
     const evening = sample.history.accounts[heading.name]?.at(-1);
@@ -124,12 +149,16 @@ test('sample account values include the last evening cash and reconcile to Total
     const basis = evening.cash + evening.holdings;
     assert.ok(evening.cash > 0);
     previous += basis;
-    const change = rows.slice(0, -1).reduce((sum, row) => sum + amount(row.dayChange), 0);
+    const change = rows
+      .filter((row) => typeof row.dayChange === 'number')
+      .reduce((sum, row) => sum + amount(row.dayChange), 0);
     same(value, basis + change);
-    same(heading, { dayChange: change, dayShare: change / basis });
+    same(measured(heading.dayChange), change);
+    same(measured(heading.dayShare), change / basis);
   }
-  const change = sections.reduce((sum, { heading }) => sum + amount(heading.dayChange), 0);
-  same(total, { dayChange: change, dayShare: change / previous });
+  const change = sections.reduce((sum, { heading }) => sum + measured(heading.dayChange), 0);
+  same(measured(total.dayChange), change);
+  same(measured(total.dayShare), change / previous);
   for (const row of [...sections.map(({ heading }) => heading), total]) {
     assert.equal(row.overnight, undefined);
     assert.equal(row.sinceOpen, undefined);

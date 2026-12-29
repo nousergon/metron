@@ -79,23 +79,20 @@ const data = portfolio();
 
 export function sampleAt(moment: PricesNowResult['state']) {
   const { closes } = data.market;
-  const previousDay = Object.values(data.history.accounts)[0]?.at(-1)?.day;
-  if (!previousDay) throw new Error('Missing sample evening');
   const day = '2030-01-02';
   const at = `${day}T10:58:00-05:00`;
   const time = { open: '11:00', closed: '17:00', late: '12:00' }[moment];
   const quotes: Record<string, QuoteNow> = {};
   const histories: Record<string, Close[]> = {};
-  for (const { symbol, price, currency } of securities) {
-    const previous = closes[symbol]?.close ?? price;
+  for (const { symbol, currency } of securities) {
+    const close = closes[symbol];
+    if (!close) continue;
+    const previous = close.close;
     const open = previous * 1.01;
     const last = open * 0.995;
     quotes[symbol] = { day, at, previous, open, last, currency };
     if (moment === 'closed') {
-      histories[symbol] = [
-        { day: previousDay, close: previous },
-        { day, close: last },
-      ];
+      histories[symbol] = [close, { day, close: last }];
     }
   }
   const prices: PricesNowInput = {

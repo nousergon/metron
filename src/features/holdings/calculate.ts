@@ -81,7 +81,7 @@ export function calculate({ holdings, market, history }: Input) {
     const held = groups.get(account) ?? [];
     const rows: Row[] = values({ holdings: held, closes, rates, quotes: prices }).holdings.map((one) => {
       const broker = one.priceFrom === 'broker';
-      const price = broker ? undefined : prices[one.symbol];
+      const price = !broker && status.day && one.priceDay === status.day ? prices[one.symbol] : undefined;
       const notes = [];
       if (broker) notes.push('Broker price');
       if (status.day && one.priceFrom && one.priceDay !== status.day) notes.push(one.priceDay ?? 'Unknown price date');
@@ -91,8 +91,8 @@ export function calculate({ holdings, market, history }: Input) {
       return {
         name: one.symbol,
         note: notes.join(', '),
-        dayChange: figure(broker ? null : one.dayChange, 'Day change unavailable.'),
-        dayShare: figure(broker ? null : one.dayShare, 'Day change unavailable.'),
+        dayChange: figure(price ? one.dayChange : null, 'Day change unavailable.'),
+        dayShare: figure(price ? one.dayShare : null, 'Day change unavailable.'),
         overnight: figure(price?.overnight, 'Change before opening unavailable.'),
         sinceOpen: figure(price?.sinceOpen, 'Change since opening unavailable.'),
         value: figure(one.value, priceReason),
