@@ -42,9 +42,9 @@
 }
 
 .metron-table .gain {
-  color: light-dark(#176329, #8de29e);
+  color: light-dark(rgb(23 99 41), rgb(141 226 158));
 }
 
 .metron-table .loss {
-  color: light-dark(#a3212a, #ff9e9e);
+  color: light-dark(rgb(163 33 42), rgb(255 158 158));
 }
