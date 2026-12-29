@@ -67,6 +67,37 @@ function amount(value: unknown) {
   return value;
 }
 
+test('only two missed trading days mark the account with the date of its shares', () => {
+  const { freshness } = sample;
+  const mark = 'ZQ2 * (Stale shares as of 2029-12-27)';
+  assert.ok(render().includes(mark));
+  const recent = { ...freshness, tradingDays: freshness.tradingDays.slice(0, -1) };
+  assert.doesNotMatch(render({ ...sample, freshness: recent }), /Stale shares/);
+});
+
+test('the summary keeps partial Total explanations and distinguishes account and holdings returns', () => {
+  const top = render().split('<table')[0];
+  assert.ok(top);
+  assert.ok(top.includes('Omitted: ZQ2: ZQE.'));
+  assert.doesNotMatch(top, /holdings alone|unavailable/);
+  const { total } = calculate(sample);
+  assert.ok(total);
+  same(amount(total.holdings) + amount(total.cash), total.value);
+
+  const evening = { day: '2029-12-31', holdings: 50, cash: 50, shares: { ZQA: 1 } };
+  const latest = { ...evening, day: '2030-01-02', holdings: 55 };
+  function summary(last: typeof latest) {
+    const history = { accounts: { ZQ1: [evening, last], ZQ2: [evening, latest] }, transactions: [] };
+    return render({ ...sample, history: { ...sample.history, ...history } }).split('<table')[0] ?? '';
+  }
+  for (const label of ['This month', 'This year', 'Twelve months']) {
+    assert.ok(summary(latest).includes(`<dt>${label} (account return)</dt>`));
+  }
+  assert.match(summary(latest), /This month \(account return\)<\/dt>.*?\+5\.0%/);
+  assert.match(summary({ ...latest, cash: 51 }), /This month \(holdings alone\).*?\+10\.0%/);
+  assert.match(summary({ ...latest, shares: { ZQA: 2 } }), /—.*?2030-01-02 shares do not add up/);
+});
+
 test('the price line distinguishes live, closing and late sample prices in New York', () => {
   same(calculate(sample).sections[0]?.rows[0], { overnight: 0.01, sinceOpen: -0.005 });
   assert.ok(render().includes('<p>Live prices, 10:58 in New York</p>'));
@@ -464,7 +495,7 @@ test('value sorting keeps unknown values and cash last in each section without m
   ] as const) {
     assert.deepEqual(sections(html), [
       [first, [...known, 'ZQUNKNOWN', 'Cash']],
-      [second, ['ZQOTHER', 'Cash']],
+      [`${second} * (Stale shares as of 2029-12-27)`, ['ZQOTHER', 'Cash']],
     ]);
     assert.equal(value(html)?.attributes, ` aria-sort="${direction}"`);
     assert.equal(html.match(/<tfoot><tr>.*?<\/tr>/)?.[0], original.match(/<tfoot><tr>.*?<\/tr>/)?.[0]);

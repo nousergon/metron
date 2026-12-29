@@ -72,7 +72,12 @@ function portfolio() {
       });
     }
   }
-  return { holdings: all, history: { accounts, transactions }, market: { closes, rates } };
+  const ratesByDay = { SEK: { '2028-01-01': rates.SEK } };
+  const freshness = {
+    tradingDays: ['2029-12-27', '2029-12-28', '2029-12-31'],
+    sharesAsOf: { ZQ1: '2029-12-31', ZQ2: '2029-12-27' },
+  };
+  return { holdings: all, history: { accounts, transactions, ratesByDay }, market: { closes, rates }, freshness };
 }
 
 const data = portfolio();

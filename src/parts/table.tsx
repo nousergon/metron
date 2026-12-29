@@ -36,7 +36,7 @@ function figureValue(figure: Figure | undefined) {
   return Number.isFinite(value) ? value : null;
 }
 
-function writeFigure(figure: Figure | undefined, format: Format) {
+export function writeFigure(figure: Figure | undefined, format: Format) {
   if (figure === undefined) return null;
   const value = figureValue(figure);
   const parts = value === null ? [] : formats[format].formatToParts(value);

@@ -1,11 +1,17 @@
+import { type Observation, together } from '../../core/account-return.ts';
+import { type Period, periods } from '../../core/periods.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
+import { overPeriod, type ResultsInput } from '../../core/results.ts';
 import { type Holding, type ValuesInput, values } from '../../core/values.ts';
 import type { Figure } from '../../parts/table.tsx';
 
 type Input = {
   holdings: readonly (Holding & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
-  history: { accounts: Record<string, readonly { day?: string; holdings?: number; cash: number | null }[]> };
+  history: Partial<Omit<ResultsInput, 'observations'>> & {
+    accounts: Record<string, readonly (Partial<Observation> & Pick<Observation, 'cash'>)[]>;
+  };
+  freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
 export type Row = {
@@ -69,14 +75,61 @@ function heading(name: string, rows: readonly Row[], previous: number | null): R
   };
 }
 
-export function calculate({ holdings, market, history }: Input) {
+function combined(history: Input['history'], accounts: Set<string>) {
+  const grouped = new Map<string, Observation[]>();
+  for (const evenings of Object.values(history.accounts)) {
+    const seen = new Set<string>();
+    for (const one of evenings) {
+      const { day, holdings, shares, cash } = one;
+      if (
+        !day ||
+        seen.has(day) ||
+        holdings === undefined ||
+        !Number.isFinite(holdings) ||
+        !shares ||
+        (cash !== null && !Number.isFinite(cash))
+      ) {
+        return [];
+      }
+      seen.add(day);
+      const group = grouped.get(day) ?? [];
+      group.push({ ...one, day, holdings, shares });
+      grouped.set(day, group);
+    }
+  }
+  const groups = [...grouped.values()];
+  return groups.every((group) => group.length === accounts.size) ? groups.map((group) => together(group)) : [];
+}
+
+function accountReturns(history: Input['history'], accounts: Set<string>) {
+  const { transactions, ratesByDay } = history;
+  const observations = combined(history, accounts);
+  const days = observations.map(({ day }) => day).sort();
+  const { month, year, twelveMonths } = periods({ days, today: days.at(-1) ?? '' });
+
+  function result(label: string, period: Period | null) {
+    const span =
+      period && transactions
+        ? overPeriod({ ...period, observations, transactions, ...(ratesByDay && { ratesByDay }) })
+        : null;
+    const alone = span?.afterCosts == null && span?.holdingsAlone != null;
+    return {
+      label: alone ? `${label} (holdings alone)` : `${label} (account return)`,
+      value: figure(span?.afterCosts ?? span?.holdingsAlone, span?.reason ?? 'Incomplete account history.'),
+    };
+  }
+  return [result('This month', month), result('This year', year), result('Twelve months', twelveMonths)];
+}
+
+export function calculate({ holdings, market, history, freshness }: Input) {
   const { prices, ...status } = pricesNow(market);
   const { closes, rates } = market;
-  if (holdings.length === 0) return { status, sections: [], total: null };
+  if (holdings.length === 0) return { status, sections: [], total: null, returns: [] };
 
   const groups = Map.groupBy(holdings, (one) => one.account);
   const accounts = new Set([...Object.keys(history.accounts), ...groups.keys()]);
   let previousTotal: number | null = 0;
+  const staleThrough = freshness?.tradingDays.toSorted().at(-2);
   const sections = [...accounts].map((account) => {
     const held = groups.get(account) ?? [];
     const rows: Row[] = values({ holdings: held, closes, rates, quotes: prices }).holdings.map((one) => {
@@ -107,12 +160,21 @@ export function calculate({ holdings, market, history }: Input) {
     const evening = evenings?.findLast(({ day }) => !!day && !!status.day && day < status.day);
     const previous = evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
-    return { heading: heading(account, rows, previous), rows };
+    const title = heading(account, rows, previous);
+    const day = freshness?.sharesAsOf[account];
+    if (day && staleThrough && day < staleThrough) title.note = `Stale shares as of ${day}`;
+    return { heading: title, rows };
   });
-  const total = heading(
-    'Total',
-    sections.flatMap(({ heading, rows }) => rows.map((row) => ({ ...row, name: `${heading.name}: ${row.name}` }))),
-    previousTotal,
+  const all = sections.flatMap(({ heading, rows }) =>
+    rows.map((row, index) => ({ ...row, name: `${heading.name}: ${row.name}`, cash: index === rows.length - 1 })),
   );
-  return { status, sections, total };
+  function subtotal(cash: boolean) {
+    const { amount, partial } = sum(
+      all.filter((row) => row.cash === cash),
+      'value',
+    );
+    return figure(amount, 'No usable value sum.', partial);
+  }
+  const total = { ...heading('Total', all, previousTotal), holdings: subtotal(false), cash: subtotal(true) };
+  return { status, sections, total, returns: accountReturns(history, accounts) };
 }
