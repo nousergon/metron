@@ -21,10 +21,13 @@ SERVER = ROOT / "web/server.js"
 
 class Page(HTMLParser):
     script = None
+    has_accounts = False
 
     def handle_starttag(self, tag, attrs):
         if tag == "script" and not self.script:
             self.script = dict(attrs).get("src")
+        elif tag == "th" and ("scope", "rowgroup") in attrs:
+            self.has_accounts = True
 
 
 def fetch(port, path):
@@ -45,6 +48,14 @@ def check(node, env):
     match = re.fullmatch(rb"v(\d+)\.\d+\.\d+", version.strip())
     if not match or int(match[1]) < 24:
         raise SystemExit("Node.js 24 or newer required")
+
+    # Load the command without connecting to an operator's database.
+    command = subprocess.run(
+        [node, COMMAND, "take-in"], env={**env, "METRON_DATABASE_URL": ""},
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5,
+    )
+    if command.returncode != 1 or command.stderr != b"Error: take-in database connection\n":
+        raise SystemExit("bundled command did not load")
 
     manifest = SERVER.parent / ".next/routes-manifest.json"
     base = json.loads(manifest.read_bytes())["basePath"]
@@ -69,8 +80,8 @@ def check(node, env):
                 raise SystemExit("missing page protection")
             page = Page()
             page.feed(body.decode())
-            if not page.script or not page.script.startswith(f"{base}/_next/static/") or b" accounts and " not in body:
-                raise SystemExit("missing sample or script")
+            if not page.has_accounts or not page.script or not page.script.startswith(f"{base}/_next/static/"):
+                raise SystemExit("missing sample accounts or script")
             fetch(port, page.script)
         finally:
             server.kill()

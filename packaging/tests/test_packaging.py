@@ -37,10 +37,21 @@ class Packaging(unittest.TestCase):
         execute.assert_not_called()
 
     @patch.object(subprocess, "check_output", return_value=b"v23.9.0\n")
-    @patch.object(subprocess, "Popen")
-    def test_old_node_cannot_pass_check(self, start, version):
+    @patch.object(subprocess, "run")
+    def test_old_node_cannot_run_the_bundle(self, run, version):
         with self.assertRaisesRegex(SystemExit, "Node.js 24"):
             wrapper.main(["--node", "N", "check"])
+        run.assert_not_called()
+
+    @patch.dict(os.environ, METRON_DATABASE_URL="not-for-check")
+    @patch.object(subprocess, "check_output", return_value=b"v24.0.0\n")
+    @patch.object(subprocess, "Popen")
+    @patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stderr=b"load failure"))
+    def test_command_load_failure_stops_check_before_starting_the_web_server(self, run, start, version):
+        with self.assertRaisesRegex(SystemExit, "^bundled command did not load$"):
+            wrapper.main(["--node", "N", "check"])
+        self.assertEqual(run.call_args.args[0], ["N", wrapper.COMMAND, "take-in"])
+        self.assertEqual(run.call_args.kwargs["env"]["METRON_DATABASE_URL"], "")
         start.assert_not_called()
 
     def test_wheel_has_steps_relative_to_command_and_complete_portable_web_tree(self):
@@ -58,10 +69,3 @@ class Packaging(unittest.TestCase):
             for name in names:
                 self.assertNotRegex(name, r"\.(map|node)$|/(tests?|__tests__|answers)/")
         self.assertTrue((wrapper.COMMAND.parent / "../../db/001-start.sql").is_file())
-
-    def test_command_loads_without_optional_native_postgres(self):
-        result = subprocess.run(
-            ["node", wrapper.COMMAND, "take-in"], env={"PATH": os.environ["PATH"]}, capture_output=True
-        )
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, b"Error: take-in database connection\n")

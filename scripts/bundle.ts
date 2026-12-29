@@ -20,7 +20,7 @@ const { metafile } = await build({
 });
 await cp('db', join(root, 'db'), { recursive: true });
 
-// The sample uses no image optimisation. Leave its platform-specific packages out.
+// next.config.ts disables image optimization. The trace can still include its native packages.
 const standalone = '.next/standalone';
 const web = join(root, 'web');
 function include(path: string) {
