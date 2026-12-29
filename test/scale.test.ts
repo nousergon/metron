@@ -112,7 +112,7 @@ const { Chart, About } = module.exports as {
 
 test('About renders the shared chart from its sample history', async () => {
   const { sample } = await import('../src/data/sample.ts');
-  const html = renderToStaticMarkup(createElement(About, sample));
+  const html = renderToStaticMarkup(createElement(About, { ...sample, query: {} }));
   assert.match(html, /<figcaption>Sample account values \(last \d+ days\)<\/figcaption>/);
   assert.match(html, /<svg[^>]+role="img"/);
   assert.match(html, /<td>2029-12-31<\/td><td>\$/);

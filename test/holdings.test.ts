@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { sample } from '../src/data/sample.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
+import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
@@ -35,8 +36,28 @@ function close(price: number) {
   return { close: price, day: '2029-12-31' };
 }
 
-function render(data = sample) {
-  return renderToStaticMarkup(createElement(Holdings, data));
+function render(data = sample, query: Query = {}) {
+  return renderToStaticMarkup(createElement(Holdings, { ...data, query }));
+}
+
+function follow(href: string | undefined): Query {
+  assert.ok(href);
+  assert.ok(href.startsWith('?'));
+  const params = new URLSearchParams(href.replaceAll('&amp;', '&'));
+  return Object.fromEntries(
+    [...new Set(params.keys())].map((name) => {
+      const values = params.getAll(name);
+      return [name, values.length === 1 ? values[0] : values];
+    }),
+  );
+}
+
+function columnLinks(html: string) {
+  return [...html.matchAll(/<th scope="col"([^>]*)><a href="([^"]+)">([^<]+)/g)].map(([, attributes, href, title]) => ({
+    title,
+    href,
+    attributes,
+  }));
 }
 
 function amount(value: unknown) {
@@ -217,10 +238,7 @@ test('the root feature shows column headings and only an empty message when noth
   assert.equal(findFeature(features, 'holdings'), findFeature(features));
   const html = render({ ...sample, holdings: [] });
   assert.deepEqual(
-    [...html.matchAll(/<th scope="col"(?: class="(wide-only)")?>([^<]+)<\/th>/g)].map(([, wide, title]) => [
-      title,
-      !!wide,
-    ]),
+    columnLinks(html).map(({ title, attributes }) => [title, attributes?.includes('wide-only')]),
     [
       ['Symbol', false],
       ['Value', false],
@@ -246,12 +264,16 @@ test('a holding, its account and Total expose hidden figures through a native di
     market: { closes: {}, rates: { SEK: 0.1 } },
   };
   const html = render(data);
+  const links = columnLinks(html);
+  const sharesLink = links.find(({ title }) => title === 'Shares')?.href;
+  const costLink = links.find(({ title }) => title === 'Cost')?.href;
+  assert.ok(sharesLink && costLink);
   for (const [name, shares] of [
     [symbol, true],
     [account, false],
     ['Total', false],
   ] as const) {
-    const row = html.split(`>${name}</th>`)[1]?.split('</tr>');
+    const row = html.split(name === account ? `>${name}</a></th>` : `>${name}</th>`)[1]?.split('</tr>');
     assert.ok(row);
     assert.ok(
       row[0]?.endsWith(
@@ -260,7 +282,7 @@ test('a holding, its account and Total expose hidden figures through a native di
     );
     assert.equal(
       row[1],
-      `<tr class="phone-only row-more"><td colSpan="4"><details><summary class="row-toggle" aria-label="More for ${name}">More</summary><dl>${shares ? '<div><dt>Shares</dt><dd><span>1.25</span></dd></div>' : ''}<div><dt>Cost</dt><dd><span>$8.00</span></dd></div></dl></details></td>`,
+      `<tr class="phone-only row-more"><td colSpan="4"><details><summary class="row-toggle" aria-label="More for ${name}">More</summary><dl>${shares ? `<div><dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd></div>` : ''}<div><dt><a href="${costLink}">Cost</a></dt><dd><span>$8.00</span></dd></div></dl></details></td>`,
     );
   }
 });
@@ -284,20 +306,98 @@ test('missing cost leaves account and total costs partial, even when market valu
 
 test('a small table keeps all its columns and a larger one caps the marked columns at two', () => {
   const figures = ['Value', 'Extra', 'First', 'Second', 'Third'].map((title, index) => ({
+    key: title,
     title,
     phone: index >= 2,
     format: 'number' as const,
     get: () => index,
   }));
-  const label = { title: 'Label', get: (row: string) => row };
-  const props = { sections: [], total: 'Total', empty: 'Empty' };
+  const label = { key: 'label', title: 'Label', get: (row: string) => row };
+  const props = { sections: [], total: 'Total', empty: 'Empty', query: {} };
   const small = renderToStaticMarkup(
     createElement(Table<string>, { ...props, columns: [label, ...figures.slice(0, 3)] }),
   );
   assert.doesNotMatch(small, /wide-only|phone-only/);
   const large = renderToStaticMarkup(createElement(Table<string>, { ...props, columns: [label, ...figures] }));
   assert.deepEqual(
-    [...large.matchAll(/<th scope="col" class="wide-only">([^<]+)<\/th>/g)].map((match) => match[1]),
+    columnLinks(large)
+      .filter(({ attributes }) => attributes?.includes('wide-only'))
+      .map(({ title }) => title),
     ['Extra', 'Third'],
   );
+});
+
+test('table links preserve unrelated and repeated query values when changing sort or folds', () => {
+  const unrelated = { period: '2028', tag: ['', 'ZQ&+'], note: 'ZQ?#' };
+  const sort = { column: 'ZQ column', direction: 'desc' } as const;
+  const first = 'ZQ &/?';
+  const second = 'ZQ+2';
+  let query = follow(writeTableAddress(unrelated, { section: first }));
+  query = follow(writeTableAddress(query, { section: second }));
+  query = follow(writeTableAddress(query, { sort }));
+  assert.deepEqual(readTableAddress(query), { sort, folded: new Set([first, second]) });
+  query = follow(writeTableAddress(query, { section: first }));
+  assert.deepEqual(readTableAddress(query), { sort, folded: new Set([second]) });
+  for (const [key, value] of Object.entries(unrelated)) assert.deepEqual(query[key], value);
+});
+
+test('value sorting keeps unknown values and cash last in each section without moving account headings or Total', () => {
+  const [holding] = sample.holdings;
+  const [first, second] = Object.keys(sample.history.accounts);
+  assert.ok(holding && first && second);
+  const data = {
+    ...sample,
+    holdings: [
+      { ...holding, symbol: 'ZQHIGH', quantity: 1, currency: 'USD', account: first },
+      { ...holding, symbol: 'ZQUNKNOWN', quantity: 1, currency: 'USD', account: first },
+      { ...holding, symbol: 'ZQLOW', quantity: 1, currency: 'USD', account: first },
+      { ...holding, symbol: 'ZQOTHER', quantity: 1, currency: 'USD', account: second },
+    ],
+    market: { ...sample.market, closes: { ZQLOW: close(8), ZQOTHER: close(25), ZQHIGH: close(50) } },
+  };
+  const value = (html: string) => columnLinks(html).find(({ title }) => title === 'Value');
+  const original = render(data);
+  const ascending = render(data, follow(value(original)?.href));
+  const descending = render(data, follow(value(ascending)?.href));
+  const sections = (html: string) =>
+    [...html.matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
+      body?.match(/<th scope="rowgroup">.*?<\/span>([^<]+)/)?.[1],
+      [...(body?.matchAll(/<th scope="row">([^<]+)/g) ?? [])].map((match) => match[1]),
+    ]);
+  for (const [html, direction, known] of [
+    [ascending, 'ascending', ['ZQLOW', 'ZQHIGH']],
+    [descending, 'descending', ['ZQHIGH', 'ZQLOW']],
+  ] as const) {
+    assert.deepEqual(sections(html), [
+      [first, [...known, 'ZQUNKNOWN', 'Cash']],
+      [second, ['ZQOTHER', 'Cash']],
+    ]);
+    assert.equal(value(html)?.attributes, ` aria-sort="${direction}"`);
+    assert.equal(html.match(/<tfoot><tr>.*?<\/tr>/)?.[0], original.match(/<tfoot><tr>.*?<\/tr>/)?.[0]);
+  }
+  const invalid = render(data, follow(writeTableAddress({}, { sort: { column: 'ZQmissing', direction: 'asc' } })));
+  assert.deepEqual(sections(invalid), sections(original));
+  assert.doesNotMatch(invalid, /aria-sort=/);
+});
+
+test('folding a section hides only its rows and leaves its heading and figures available to reopen it', () => {
+  const query = follow(writeTableAddress({ period: '2028' }, { sort: { column: 'symbol', direction: 'desc' } }));
+  const original = render(sample, query);
+  const first = /<tbody><tr><th scope="rowgroup"><a href="([^"]+)" aria-expanded="true">.*?<\/th>(.*?)<\/tr>/.exec(
+    original,
+  );
+  assert.ok(first);
+  const foldedQuery = follow(first[1]);
+  assert.equal(foldedQuery.period, query.period);
+  assert.deepEqual(readTableAddress(foldedQuery).sort, readTableAddress(query).sort);
+  const folded = render(sample, foldedQuery);
+  const closed =
+    /<tbody><tr><th scope="rowgroup"><a href="([^"]+)" aria-expanded="false">.*?<\/th>(.*?)<\/tr>(.*?)<\/tbody>/.exec(
+      folded,
+    );
+  assert.ok(closed?.[3]);
+  assert.equal(closed[2], first[2]);
+  assert.doesNotMatch(closed[3], /<th scope="row">/);
+  assert.equal((folded.match(/aria-expanded="true"/g) ?? []).length, 1);
+  assert.equal(render(sample, follow(closed[1])), original);
 });

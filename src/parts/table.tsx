@@ -1,13 +1,17 @@
 import { Fragment } from 'react';
+import { type Query, readTableAddress, writeTableAddress } from './table-address.ts';
 import './table.css';
 
 export type Figure = number | { value: number | null; reason: string };
 
 type Format = keyof typeof formats;
-type LabelColumn<Row> = { title: string; get: (row: Row) => string };
-type FigureColumn<Row> = { title: string; format: Format; phone?: boolean; get: (row: Row) => Figure | undefined };
+type Column = { key: string; title: string };
+type LabelColumn<Row> = Column & { get: (row: Row) => string };
+type FigureColumn<Row> = Column & { format: Format; phone?: boolean; get: (row: Row) => Figure | undefined };
 
 type Props<Row> = {
+  query: Query;
+  pinLast?: boolean; // Keep the last row of each section out of the sort.
   columns: readonly [LabelColumn<Row>, ...FigureColumn<Row>[]];
   sections: readonly { heading: Row; rows: readonly Row[] }[];
   total: Row | null;
@@ -27,9 +31,14 @@ const formats = {
   }),
 };
 
+function figureValue(figure: Figure | undefined) {
+  const value = typeof figure === 'number' ? figure : (figure?.value ?? null);
+  return Number.isFinite(value) ? value : null;
+}
+
 function writeFigure(figure: Figure | undefined, format: Format) {
   if (figure === undefined) return null;
-  const value = typeof figure === 'number' ? figure : figure.value;
+  const value = figureValue(figure);
   const parts = value === null ? [] : formats[format].formatToParts(value);
   const sign = parts.find((part) => part.type === 'minusSign' || part.type === 'plusSign')?.type;
   const signed = format === 'signed dollars' || format === 'percent';
@@ -50,8 +59,38 @@ function writeFigure(figure: Figure | undefined, format: Format) {
 
 const phoneLimit = 4;
 
-export function Table<Row>({ columns: [label, ...figures], sections, total, empty }: Props<Row>) {
-  const columnCount = figures.length + 1;
+export function Table<Row>({ columns, sections, total, empty, query, pinLast }: Props<Row>) {
+  const [label, ...figures] = columns;
+  const { sort, folded } = readTableAddress(query);
+  const sorted = sort && columns.find(({ key }) => key === sort.column);
+
+  function order(rows: readonly Row[]) {
+    if (!sorted || !sort) return rows;
+    const direction = sort.direction === 'asc' ? 1 : -1;
+    const sortable = pinLast ? rows.slice(0, -1) : rows;
+    const ordered = sortable.toSorted((a, b) => {
+      if (!('format' in sorted)) return direction * sorted.get(a).localeCompare(sorted.get(b), 'en-US');
+      const first = figureValue(sorted.get(a));
+      const second = figureValue(sorted.get(b));
+      if (first === null) return second === null ? 0 : 1;
+      if (second === null) return -1;
+      return direction * (first - second);
+    });
+    return pinLast ? ordered.concat(rows.slice(-1)) : ordered;
+  }
+
+  function sortLink({ key, title }: Column) {
+    const active = sort?.column === key ? sort.direction : undefined;
+    const href = writeTableAddress(query, { sort: { column: key, direction: active === 'asc' ? 'desc' : 'asc' } });
+    return (
+      <a href={href}>
+        {title}
+        {active && <span aria-hidden="true"> {active === 'asc' ? '↑' : '↓'}</span>}
+      </a>
+    );
+  }
+
+  const columnCount = columns.length;
   let phoneCount = 1;
   const fields = figures.map((column, index) => {
     const shown = columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
@@ -59,20 +98,28 @@ export function Table<Row>({ columns: [label, ...figures], sections, total, empt
     return { ...column, className: shown ? undefined : 'wide-only' };
   });
 
-  function line(row: Row, scope: 'row' | 'rowgroup' = 'row') {
+  function line(row: Row, expanded?: boolean) {
     const name = label.get(row);
-    const cells = fields.map(({ title, format, get, className }) => ({
-      title,
-      className,
-      written: writeFigure(get(row), format),
+    const cells = fields.map((column) => ({
+      ...column,
+      written: writeFigure(column.get(row), column.format),
     }));
     const more = cells.filter(({ className, written }) => className && written !== null);
     return (
       <Fragment key={name}>
         <tr>
-          <th scope={scope}>{name}</th>
-          {cells.map(({ title, className, written }) => (
-            <td key={title} className={className}>
+          {expanded === undefined ? (
+            <th scope="row">{name}</th>
+          ) : (
+            <th scope="rowgroup">
+              <a href={writeTableAddress(query, { section: name })} aria-expanded={expanded}>
+                <span aria-hidden="true">{expanded ? '▾' : '▸'} </span>
+                {name}
+              </a>
+            </th>
+          )}
+          {cells.map(({ key, className, written }) => (
+            <td key={key} className={className}>
               {written}
             </td>
           ))}
@@ -85,10 +132,10 @@ export function Table<Row>({ columns: [label, ...figures], sections, total, empt
                   More
                 </summary>
                 <dl>
-                  {more.map(({ title, written }) => (
-                    <div key={title}>
-                      <dt>{title}</dt>
-                      <dd>{written}</dd>
+                  {more.map((cell) => (
+                    <div key={cell.key}>
+                      <dt>{sortLink(cell)}</dt>
+                      <dd>{cell.written}</dd>
                     </div>
                   ))}
                 </dl>
@@ -104,10 +151,16 @@ export function Table<Row>({ columns: [label, ...figures], sections, total, empt
     <table className="metron-table">
       <thead>
         <tr>
-          <th scope="col">{label.title}</th>
-          {fields.map(({ title, className }) => (
-            <th key={title} scope="col" className={className}>
-              {title}
+          {[{ ...label, className: undefined }, ...fields].map((column) => (
+            <th
+              key={column.key}
+              scope="col"
+              className={column.className}
+              aria-sort={
+                sorted?.key === column.key ? (sort?.direction === 'asc' ? 'ascending' : 'descending') : undefined
+              }
+            >
+              {sortLink(column)}
             </th>
           ))}
         </tr>
@@ -126,12 +179,16 @@ export function Table<Row>({ columns: [label, ...figures], sections, total, empt
           </tr>
         </tbody>
       )}
-      {sections.map(({ heading, rows }) => (
-        <tbody key={label.get(heading)}>
-          {line(heading, 'rowgroup')}
-          {rows.map((row) => line(row))}
-        </tbody>
-      ))}
+      {sections.map(({ heading, rows }) => {
+        const name = label.get(heading);
+        const expanded = !folded.has(name);
+        return (
+          <tbody key={name}>
+            {line(heading, expanded)}
+            {expanded && order(rows).map((row) => line(row))}
+          </tbody>
+        );
+      })}
       {total !== null && <tfoot>{line(total)}</tfoot>}
     </table>
   );
