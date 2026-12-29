@@ -1,8 +1,12 @@
-import type { Feature } from '../types.ts';
+import type { Feature, Props } from '../types.ts';
+
+const uses = ['holdings', 'market', 'history'] as const;
+type Source = (typeof uses)[number];
+export type HoldingsProps = Props<Source>;
 
 export default {
   name: 'holdings',
   title: 'Holdings',
-  uses: ['holdings', 'market', 'history'],
+  uses,
   page: () => import('./page.tsx'),
-} satisfies Feature<'holdings' | 'market' | 'history'>;
+} satisfies Feature<Source>;

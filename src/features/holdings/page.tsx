@@ -1,8 +1,8 @@
 import { Table } from '../../parts/table.tsx';
-import type { Props } from '../types.ts';
 import { calculate, type Row } from './calculate.ts';
+import type { HoldingsProps } from './feature.ts';
 
-export default function Holdings(props: Props<'holdings' | 'market' | 'history'>) {
+export default function Holdings(props: HoldingsProps) {
   return (
     <>
       <h1>Holdings</h1>

@@ -2,7 +2,7 @@ import './table.css';
 
 export type Figure = number | { value: number | null; reason: string };
 
-type Format = 'dollars' | 'signed dollars' | 'percent';
+type Format = keyof typeof formats;
 type LabelColumn<Row> = { title: string; get: (row: Row) => string };
 type FigureColumn<Row> = { title: string; format: Format; get: (row: Row) => Figure | undefined };
 
@@ -48,9 +48,10 @@ function writeFigure(figure: Figure | undefined, format: Format) {
 
 export function Table<Row>({ columns: [label, ...figures], sections, total, empty }: Props<Row>) {
   function line(row: Row, scope: 'row' | 'rowgroup' = 'row') {
+    const name = label.get(row);
     return (
-      <tr key={label.get(row)}>
-        <th scope={scope}>{label.get(row)}</th>
+      <tr key={name}>
+        <th scope={scope}>{name}</th>
         {figures.map(({ title, format, get }) => (
           <td key={title}>{writeFigure(get(row), format)}</td>
         ))}

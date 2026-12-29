@@ -50,15 +50,14 @@ function heading(name: string, rows: readonly Detail[]): Row {
   };
 }
 
-export function calculate({ holdings, market, history }: Input) {
+export function calculate({ holdings, market: { closes, rates }, history }: Input) {
   if (holdings.length === 0) return { sections: [], total: null };
 
-  const groups = new Map<string, (typeof holdings)[number][]>();
-  for (const account of Object.keys(history.accounts)) groups.set(account, []);
-  for (const [account, held] of Map.groupBy(holdings, (one) => one.account)) groups.set(account, held);
-
-  const sections = [...groups].map(([account, held]) => {
-    const rows: Detail[] = values({ ...market, holdings: held }).holdings.map((one) => {
+  const groups = Map.groupBy(holdings, (one) => one.account);
+  const accounts = new Set([...Object.keys(history.accounts), ...groups.keys()]);
+  const sections = [...accounts].map((account) => {
+    const held = groups.get(account) ?? [];
+    const rows: Detail[] = values({ holdings: held, closes, rates }).holdings.map((one) => {
       const priceReason = Number.isFinite(one.price) ? 'Exchange rate unavailable.' : 'Price unavailable.';
       const gainReason = Number.isFinite(one.value) ? 'Cost unavailable.' : priceReason;
       const gain = figure(one.gain, gainReason);

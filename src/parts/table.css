@@ -1,6 +1,5 @@
 .metron-table {
   width: 100%;
-  table-layout: fixed;
   border-collapse: collapse;
   color-scheme: light dark;
   color: CanvasText;
