@@ -259,7 +259,7 @@ test('a foreign holding, its lots, purchase and dividend share one listing symbo
   });
 });
 
-test('a USD cash currency cannot hide a known foreign exchange', () => {
+test('a USD listing stays bare even with a foreign exchange code', () => {
   const listed = 'symbol="ZQAB" currency="USD" listingExchange="SBF"';
   const result = read(`<OpenPositions>
     <OpenPosition ${listed} position="1"/>
@@ -270,6 +270,27 @@ test('a USD cash currency cannot hide a known foreign exchange', () => {
     <CashTransaction ${date} type="Dividends" ${listed} amount="1"/>
   </CashTransactions><Transfers/>`);
   same(result, {
+    holdings: { rows: [{ symbol: 'ZQAB' }] },
+    openLots: { rows: [{ symbol: 'ZQAB' }] },
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAB' },
+      { kind: 'dividend', symbol: 'ZQAB' },
+    ],
+  });
+});
+
+test('a USD payment cannot hide a foreign listing', () => {
+  const listed = 'symbol="ZQAB" currency="EUR" listingExchange="SBF"';
+  const paid = 'symbol="ZQAB" currency="USD"';
+  const result = read(`<OpenPositions>
+    <OpenPosition ${listed} position="2"/>
+    <OpenPosition ${listed} levelOfDetail="LOT" position="2"/>
+  </OpenPositions><Trades>
+    <Trade ${paid} listingExchange="SBF" ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="2" tradePrice="6"/>
+  </Trades><CashTransactions>
+    <CashTransaction ${date} type="Dividends" ${paid} amount="2"/>
+  </CashTransactions><Transfers/>`);
+  same(result, {
     holdings: { rows: [{ symbol: 'ZQAB.PA' }] },
     openLots: { rows: [{ symbol: 'ZQAB.PA' }] },
     transactions: [
@@ -277,6 +298,51 @@ test('a USD cash currency cannot hide a known foreign exchange', () => {
       { kind: 'dividend', symbol: 'ZQAB.PA' },
     ],
   });
+});
+
+test('rows without an exchange inherit the listing from the holding or trade', () => {
+  const listed = 'symbol="ZQAB" currency="EUR" listingExchange="SBF"';
+  const bare = 'symbol="ZQAB"';
+  const result = read(`<OpenPositions>
+    <OpenPosition ${listed} position="2"/>
+    <OpenPosition ${bare} currency="EUR" levelOfDetail="LOT" position="2" openDateTime="20290315;090000"/>
+  </OpenPositions><Trades>
+    <Trade ${bare} currency="USD" ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="1" tradePrice="5"/>
+    <Lot ${bare} currency="USD" ${date} openDateTime="20291201" quantity="1" cost="5"/>
+    <Trade ${bare} currency="USD" ${date} levelOfDetail="CLOSED_LOT" quantity="-1" cost="5" openDateTime="20291201" fifoPnlRealized="1"/>
+  </Trades><Transfers>
+    <Transfer ${bare} currency="EUR" date="20300102" direction="IN" quantity="1"/>
+  </Transfers><CashTransactions>
+    <CashTransaction ${date} type="Dividends" ${bare} currency="USD" amount="1"/>
+  </CashTransactions>`);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAB.PA' }] },
+    openLots: { rows: [{ symbol: 'ZQAB.PA' }] },
+    closedLots: [{ symbol: 'ZQAB.PA' }],
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAB.PA' },
+      { kind: 'transfer-in', symbol: 'ZQAB.PA' },
+      { kind: 'dividend', symbol: 'ZQAB.PA' },
+    ],
+  });
+});
+
+test('an unknown exchange on a holding does not make readable history incomplete', () => {
+  const result = read(`<OpenPositions>
+    <OpenPosition symbol="ZQAA" currency="EUR" listingExchange="ZQEX" position="1"/>
+  </OpenPositions>${activities}`);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAA.EUR' }] },
+    transactionsComplete: true,
+    unknownTypes: { ZQEX: 1 },
+  });
+});
+
+test('an unknown exchange on an unread trade is still counted by code', () => {
+  const result = read(`<Trades>
+    <Trade symbol="ZQAB" currency="EUR" listingExchange="ZQEX" ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="1" tradePrice="0"/>
+  </Trades><CashTransactions/><Transfers/>`);
+  same(result, { transactionsComplete: false, unknownTypes: { EXECUTION: 1, ZQEX: 1 } });
 });
 
 test('a dividend without an exchange inherits from another cash row of the same ticker', () => {

@@ -68,12 +68,75 @@ test('a foreign holding, its tax lot, purchase and dividend share one listing sy
   const result = readAccount({ ...answers, positions: [position], transactions: [dividend, purchase] }, account);
   same(result, {
     holdings: { complete: true, rows: [{ symbol: 'ZQAA.PA', currency: 'EUR', quantity: 2 }] },
-    openLots: { complete: true, rows: [{ symbol: 'ZQAA.PA', quantity: 2, cost: 8, acquired: '2029-03-15' }] },
+    openLots: { complete: false, rows: [{ symbol: 'ZQAA.PA', quantity: 2, cost: 8, acquired: '2029-03-15' }] },
     transactionsComplete: true,
     transactions: [
       { kind: 'buy', symbol: 'ZQAA.PA', currency: 'EUR' },
       { kind: 'dividend', symbol: 'ZQAA.PA', currency: 'USD' },
     ],
+  });
+});
+
+test('a USD listing stays bare even with a foreign exchange code', () => {
+  const foreign = { ...instrument, currency: 'USD', exchange: 'XLON' } as const;
+  const position = { instrument: foreign, currency: 'USD', units: '2', cost_basis: '4', price: '5' };
+  const purchase = { ...buy, id: 'ZQBuyLondonUSD', instrument: foreign };
+  const dividend = { ...buy, id: 'ZQDividendLondonUSD', type: 'DIVIDEND', instrument: foreign, amount: '3' };
+  same(readAccount({ ...answers, positions: [position], transactions: [dividend, purchase] }, account), {
+    holdings: { rows: [{ symbol: 'ZQAA' }] },
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAA' },
+      { kind: 'dividend', symbol: 'ZQAA' },
+    ],
+  });
+});
+
+test('rows without an exchange inherit the listing from the position or an activity', () => {
+  const foreign = { ...instrument, currency: 'EUR', exchange: 'XPAR' } as const;
+  const position = { instrument: foreign, currency: 'EUR', units: '2', cost_basis: '4', price: '5' };
+  const purchase = { ...buy, id: 'ZQBuyNoExchange', instrument: { ...instrument, currency: 'EUR' } };
+  const dividend = { ...buy, id: 'ZQDividendNoExchange', type: 'DIVIDEND', instrument: { ...instrument }, amount: '3' };
+  same(readAccount({ ...answers, positions: [position], transactions: [dividend, purchase] }, account), {
+    holdings: { rows: [{ symbol: 'ZQAA.PA' }] },
+    transactions: [
+      { kind: 'buy', symbol: 'ZQAA.PA' },
+      { kind: 'dividend', symbol: 'ZQAA.PA' },
+    ],
+  });
+});
+
+test('a position without an exchange inherits the exchange from its activity', () => {
+  const bare = { ...instrument } as const;
+  const listed = { ...instrument, exchange: 'XPAR' } as const;
+  const position = { instrument: bare, currency: 'USD', units: '2', cost_basis: '4', price: '5' };
+  const purchase = { ...buy, id: 'ZQBuyOnlyExchange', instrument: listed };
+  same(readAccount({ ...answers, positions: [position], transactions: [purchase] }, account), {
+    holdings: { rows: [{ symbol: 'ZQAA.PA' }] },
+    transactions: [{ kind: 'buy', symbol: 'ZQAA.PA' }],
+  });
+});
+
+test('duplicate page rows collapse even when only one names the exchange', () => {
+  const listed = { ...instrument, currency: 'EUR', exchange: 'XPAR' } as const;
+  const plain = { ...instrument, currency: 'EUR' } as const;
+  const first = { ...buy, id: 'ZQDuplicate', instrument: listed };
+  const second = { ...buy, id: 'ZQDuplicate', instrument: plain };
+  same(readAccount({ ...answers, transactions: [first, second] }, account), {
+    transactionsComplete: true,
+    transactions: [{ key: 'ZQDuplicate', symbol: 'ZQAA.PA', kind: 'buy' }],
+  });
+});
+
+test('an unreadable dividend is isolated from readable account data', () => {
+  const bad = { ...instrument, id: 'ZQBad', symbol: 'ZQBad', raw_symbol: 'ZQBad', currency: '' };
+  const dividend = { ...buy, id: 'ZQBadDividend', type: 'DIVIDEND', instrument: bad, amount: '3' };
+  const position = { instrument, currency: 'USD', units: '2', cost_basis: '4', price: '5' };
+  const result = readAccount({ ...answers, positions: [position], transactions: [dividend, buy] }, account);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAA' }] },
+    transactionsComplete: false,
+    transactions: [{ key: 'ZQBuy', kind: 'buy', symbol: 'ZQAA' }],
+    unknownTypes: { DIVIDEND: 1 },
   });
 });
 
@@ -124,6 +187,26 @@ test('an unknown exchange is counted by its code and never by a symbol', () => {
     holdings: { rows: [{ symbol: 'ZQAA.TO' }] },
     transactions: [{ kind: 'buy', symbol: 'ZQAA.TO' }],
     unknownTypes: { ZQEX: 2 },
+  });
+});
+
+test('an unknown exchange on a holding does not make readable history incomplete', () => {
+  const listed = { ...instrument, currency: 'CAD', exchange: 'ZQEX' } as const;
+  const position = { instrument: listed, currency: 'CAD', units: '2', cost_basis: '4', price: '5' };
+  same(readAccount({ ...answers, positions: [position], transactions: [buy] }, account), {
+    holdings: { rows: [{ symbol: 'ZQAA.TO' }] },
+    transactionsComplete: true,
+    unknownTypes: { ZQEX: 1 },
+  });
+});
+
+test('an unknown exchange on an unsupported or rejected activity is counted by code', () => {
+  const listed = { ...instrument, exchange: 'ZQEX' } as const;
+  const unsupported = { ...buy, id: 'ZQUnsupported', type: 'SPLIT', instrument: listed };
+  const rejected = { ...buy, id: 'ZQRejected', instrument: listed, priced_in: null };
+  same(readAccount({ ...answers, transactions: [unsupported, rejected] }, account), {
+    transactionsComplete: false,
+    unknownTypes: { SPLIT: 1, BUY: 1, ZQEX: 2 },
   });
 });
 

@@ -4,9 +4,11 @@ import { marketSymbol } from '../src/brokers/symbol.ts';
 
 const ticker = 'ZQAB';
 
-test('a known exchange wins over currency and USD, but an existing suffix stays', () => {
+test('a known foreign exchange wins over currency, USD stays bare, and an existing suffix stays', () => {
   assert.equal(marketSymbol({ ticker, currency: 'CAD', exchange: 'XHKG' }), 'ZQAB.HK');
-  assert.equal(marketSymbol({ ticker, currency: 'USD', exchange: 'SBF' }), 'ZQAB.PA');
+  assert.equal(marketSymbol({ ticker, currency: 'USD', exchange: 'SBF' }), ticker);
+  assert.equal(marketSymbol({ ticker, currency: 'USD', exchange: 'XLON' }), ticker);
+  assert.equal(marketSymbol({ ticker, currency: 'EUR' }), 'ZQAB.EUR');
   assert.equal(marketSymbol({ ticker, currency: 'USD' }), ticker);
   assert.equal(marketSymbol({ ticker: 'ZQAB.T', currency: 'HKD', exchange: 'XHKG' }), 'ZQAB.T');
 });
@@ -46,7 +48,7 @@ test('both brokers’ codes map to the ending of their exchange', () => {
   for (const [suffix, exchanges] of Object.entries({
     HK: ['SEHK', 'XHKG'],
     L: ['LSE', 'LSEETF', 'XLON'],
-    TO: ['TSE', 'XTSE'],
+    TO: ['TSE', 'TSX', 'XTSE'],
     AX: ['ASX', 'XASX'],
     T: ['TSEJ', 'XTKS'],
     SI: ['SGX', 'SGX-ST', 'XSES'],
@@ -64,5 +66,7 @@ test('a share class uses Yahoo’s hyphen but a listed exchange suffix stays a d
     assert.equal(marketSymbol({ ticker: name, currency: 'USD' }), 'ZQAB-B');
     assert.equal(marketSymbol({ ticker: name, currency: 'CAD' }), 'ZQAB-B.TO');
   }
+  assert.equal(marketSymbol({ ticker: 'ZQAB.UN', currency: 'CAD', exchange: 'TSE' }), 'ZQAB-UN.TO');
+  assert.equal(marketSymbol({ ticker: 'ZQAB.UN', currency: 'CAD' }), 'ZQAB-UN.TO');
   assert.equal(marketSymbol({ ticker: 'ZQAB.L', currency: 'USD' }), 'ZQAB.L');
 });
