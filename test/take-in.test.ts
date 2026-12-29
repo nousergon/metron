@@ -64,13 +64,13 @@ test('replaying statements and evenings does not change the stored rows', async 
   const input = lines(evening, statement);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 1, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, evenings: 1, differed: 0, incomplete: 0, lotTrades: 0 },
     'first run counts',
   );
   const before = await snapshot(db);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0, lotTrades: 0 },
     'replay counts',
   );
   equal(await snapshot(db), before, 'replay changed stored rows');
@@ -185,7 +185,7 @@ test('an older statement only adds missing history without moving the open lot o
   };
   equal(
     await takeIn(db, lines(older)),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 2, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 2, incomplete: 0, lotTrades: 0 },
     'older statement counts',
   );
   equal((await snapshot(db)).slice(0, 3), before, 'older statement changed the current snapshot');
@@ -246,6 +246,135 @@ test('a transfer changing from missing to explicit unknown cost counts as differ
   equal(await snapshot(db), before, 'differing transfer changed history');
 });
 
+test('real fills replace lot trades once, keeping counted days and leaving other symbols and accounts alone', async (t) => {
+  const db = await database(t);
+  const acquired = deposit.date;
+  const other = { ...position, acquired, symbol: 'ZQBB' };
+  const closed = { ...sold, acquired };
+  const history = {
+    ...statement,
+    transactions: [],
+    openLots: { complete: true, rows: [other] },
+    closedLots: [closed],
+  };
+  const second = { ...history, account: { ...account, id: 'ZQSECOND' } };
+  equal((await takeIn(db, lines(history, second))).lotTrades, 6, 'lot trades were not stored');
+  type Stored = { account: string; symbol: string; key: string; counted_on: string | null };
+  const rows = async () => (await db.query<Stored>('select * from "transaction" order by account, key')).rows;
+  const before = await snapshot(db);
+  equal((await takeIn(db, lines(history, second))).lotTrades, 0, 'lot replay inserted trades');
+  equal(await snapshot(db), before, 'lot replay changed stored rows');
+
+  const counted = statement.day;
+  await db.query('update "transaction" set counted_on = $1 where account = $2 and kind = $3', [
+    counted,
+    account.id,
+    'sell',
+  ]);
+  const totals = async () =>
+    (
+      await db.query(
+        `select account, symbol, kind, sum(quantity) as quantity, sum(amount) as amount
+        from "transaction" where date <= $1 group by account, symbol, kind order by account, symbol, kind`,
+        [sold.closed],
+      )
+    ).rows;
+  const expectedTotals = await totals();
+  const beforeReplacement = await rows();
+  const { symbol, quantity, currency, cost } = position;
+  const fill = { date: acquired, kind: 'buy', symbol, currency, quantity: quantity / 2, amount: cost / 2 };
+  const real = {
+    ...history,
+    day: '2030-02-01',
+    transactions: [
+      { ...fill, key: 'ZQBUY1' },
+      { ...fill, key: 'ZQBUY2' },
+      { ...fill, key: 'ZQNEW', date: '2030-02-01' },
+      {
+        key: 'ZQSELL',
+        date: sold.closed,
+        kind: 'sell',
+        symbol,
+        currency,
+        quantity,
+        price: sold.proceeds / quantity,
+        amount: sold.proceeds,
+      },
+    ],
+  };
+  const failure = await takeIn(db, `${lines(real)}{\n`).then(
+    () => false,
+    (error: unknown) => error instanceof Error && error.message === 'SyntaxError: take-in line 2',
+  );
+  assert.ok(failure, 'failed replacement did not report only its input line');
+  equal(await rows(), beforeReplacement, 'a failed run removed lot trades or left real fills');
+  const result = await takeIn(db, lines(real));
+  equal([result.transactions, result.lotTrades, result.differed], [4, 0, 0], 'real fill import counts');
+  equal(await totals(), expectedTotals, 'the replacement changed the historical totals');
+  const after = await rows();
+  equal(
+    after.filter((row) => row.account !== account.id || row.symbol !== symbol),
+    beforeReplacement.filter((row) => row.account !== account.id || row.symbol !== symbol),
+    'replacement affected another account or symbol',
+  );
+  equal(
+    after
+      .filter((row) => row.account === account.id && row.symbol === symbol)
+      .map(({ key, counted_on }) => ({ key, counted_on })),
+    [
+      { key: 'ZQBUY1', counted_on: acquired },
+      { key: 'ZQBUY2', counted_on: acquired },
+      { key: 'ZQNEW', counted_on: null },
+      { key: 'ZQSELL', counted_on: counted },
+    ],
+    'real fills lost their counted days or inherited them without a match',
+  );
+  await takeIn(db, lines(history, real));
+  equal(await rows(), after, 'a replay restored the superseded lot trades');
+});
+
+test('selling a lot in parts leaves one purchase of the whole and adds only the sales', async (t) => {
+  const db = await database(t);
+  const purchased = { ...position, acquired: deposit.date, quantity: 4, cost: 40 };
+  const first = { ...purchased, quantity: 1, cost: 10 };
+  const last = { ...purchased, quantity: 3, cost: 30 };
+  const listing = { ...statement, transactions: [], closedLots: [] };
+  await takeIn(db, lines({ ...listing, openLots: { complete: true, rows: [purchased] } }));
+  const sales = [
+    { ...first, key: 'ZQSALE1', closed: '2030-02-01', proceeds: 12 },
+    { ...last, key: 'ZQSALE2', closed: '2030-02-02', proceeds: 33 },
+  ] as const;
+  const partial = {
+    ...listing,
+    day: sales[0].closed,
+    closedLots: sales.slice(0, 1),
+    openLots: { complete: true, rows: [last] },
+  };
+  const final = { ...listing, day: sales[1].closed, closedLots: sales, openLots: empty };
+  for (const input of [partial, final]) {
+    const counts = await takeIn(db, lines(input));
+    equal([counts.lotTrades, counts.differed], [1, 0], 'a partial sale changed the original purchase');
+  }
+  equal(
+    (await db.query('select key, quantity, amount, counted_on from "transaction" order by date')).rows,
+    [
+      {
+        key: `lot:buy:${purchased.symbol}:${purchased.currency}:${purchased.acquired}`,
+        quantity: purchased.quantity,
+        amount: purchased.cost,
+        counted_on: purchased.acquired,
+      },
+      ...sales.map((sale) => ({
+        key: `lot:sell:${sale.symbol}:${sale.currency}:${sale.closed}`,
+        quantity: sale.quantity,
+        amount: sale.proceeds,
+        counted_on: null,
+      })),
+    ],
+    'partial sales split the purchase or used the wrong counted days',
+  );
+});
+
 test('the command does not print rejected input or database error details', () => {
   // Start the real entry point with PGlite replacing only the connection factory.
   const dbUrl = new URL('../src/store/db.ts', import.meta.url).href;
@@ -267,11 +396,11 @@ test('the command does not print rejected input or database error details', () =
       encoding: 'utf8',
       env: { ...process.env, METRON_DATABASE_URL: 'ZQTEST' },
     });
-  const good = run(lines(statement));
+  const good = run(lines({ ...statement, openLots: { complete: true, rows: [{ ...open, acquired: deposit.date }] } }));
   assert.equal(good.status, 0, 'command did not finish the valid import');
   assert.ok(
     good.stdout ===
-      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
+      `${JSON.stringify({ accounts: 1, transactions: 2, lots: 1, evenings: 0, differed: 0, incomplete: 0, lotTrades: 1 })}\n` &&
       !good.stderr,
     'success must print only counts',
   );

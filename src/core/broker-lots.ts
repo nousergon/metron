@@ -9,17 +9,26 @@ type Result = {
   from: 'broker' | 'transactions';
   open: Open[];
   closed: Closed[];
-  trades: Transaction[];
+  trades: LotTrade[];
   unexplained: Shares[];
 };
+
+export const reportedTradeKinds: readonly Transaction['kind'][] = ['buy', 'reinvest', 'sell', 'transfer-in'];
+
+export function reportedTradeSymbol(one: Transaction): string | undefined {
+  return 'symbol' in one && reportedTradeKinds.includes(one.kind) ? one.symbol : undefined;
+}
 
 const order = { buy: 0, 'transfer-in': 1, sell: 2 };
 type Daily = Shares & { date: string; currency: string; kind: keyof typeof order; amount: number };
 
-function tradesOf({ account, transactions }: Statement, open: Open[], closed: Closed[]): Transaction[] {
+type LotTrade = Extract<Transaction, { kind: Daily['kind'] }>;
+
+function tradesOf({ account, transactions }: Statement, open: Open[], closed: Closed[]): LotTrade[] {
   const reported = new Set<string>();
   for (const one of transactions) {
-    if (one.kind === 'buy' || one.kind === 'reinvest' || one.kind === 'sell') reported.add(one.symbol);
+    const symbol = reportedTradeSymbol(one);
+    if (symbol !== undefined) reported.add(symbol);
   }
 
   const daily = new Map<string, Daily>();
@@ -42,7 +51,7 @@ function tradesOf({ account, transactions }: Statement, open: Open[], closed: Cl
     }
   }
 
-  const trades: Transaction[] = [];
+  const trades: LotTrade[] = [];
   const sorted = [...daily.values()].sort(
     (a, b) => a.date.localeCompare(b.date) || order[a.kind] - order[b.kind] || a.symbol.localeCompare(b.symbol),
   );

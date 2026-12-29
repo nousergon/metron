@@ -1,3 +1,5 @@
+import { fromStatement, reportedTradeKinds, reportedTradeSymbol } from '../core/broker-lots.ts';
+import { readTransactions, type Transaction } from '../core/transactions.ts';
 import { type Evening, readLine, type Statement } from '../data/statement.ts';
 import type { Db } from './db.ts';
 
@@ -8,6 +10,7 @@ type Counts = {
   evenings: number;
   differed: number;
   incomplete: number;
+  lotTrades: number;
 };
 type Current = { day: string; holdings_day: string | null; holdings_complete: boolean; lots_complete: boolean };
 
@@ -36,6 +39,95 @@ async function addHistory(
   const [result] = rows;
   if (!result) throw new Error('Missing history comparison');
   return result;
+}
+
+const lotPrefix = 'lot:';
+type ReplacedTrade = { symbol: string; kind: string; date: string; currency: string; counted_on: string | null };
+
+function addTransaction(db: Db, transaction: Transaction, key: string, countedOn: string | null) {
+  const { account, date, currency, kind } = transaction;
+  return addHistory(db, '"transaction"', {
+    account,
+    key,
+    date,
+    currency,
+    kind,
+    symbol: 'symbol' in transaction ? transaction.symbol : undefined,
+    quantity: 'quantity' in transaction ? transaction.quantity : undefined,
+    price: 'price' in transaction ? transaction.price : undefined,
+    amount: 'amount' in transaction ? transaction.amount : undefined,
+    fees: 'fees' in transaction ? transaction.fees : undefined,
+    ratio: 'ratio' in transaction ? transaction.ratio : undefined,
+    cost_per_share: kind === 'transfer-in' ? transaction.costPerShare : undefined,
+    cost_per_share_explicit_null: kind === 'transfer-in' && transaction.costPerShare === null,
+    market_value: 'marketValue' in transaction ? transaction.marketValue : undefined,
+    acquired: kind === 'transfer-in' ? transaction.acquired : undefined,
+    to_amount: kind === 'exchange' ? transaction.toAmount : undefined,
+    to_currency: kind === 'exchange' ? transaction.toCurrency : undefined,
+    counted_on: countedOn,
+  });
+}
+
+function inheritedDay(replaced: ReplacedTrade[], { kind, date, currency }: Transaction) {
+  // Prefer the exact lot key, but a corrected currency can still inherit an unambiguous day.
+  const sameDay = replaced.filter((row) => row.kind === kind && row.date === date);
+  const sameCurrency = sameDay.find((row) => row.currency === currency);
+  if (sameCurrency) return sameCurrency.counted_on;
+  const days = new Set(sameDay.map((row) => row.counted_on));
+  if (days.size > 1) throw new Error('Ambiguous counted day');
+  return days.values().next().value ?? null;
+}
+
+async function takeTransactions(db: Db, statement: Statement, backdate: boolean, counts: Counts) {
+  const id = statement.account.id;
+  const reported = new Set<string>();
+  for (const one of statement.transactions) {
+    if (one.key.startsWith(lotPrefix)) throw new Error('Reserved transaction key');
+    const symbol = reportedTradeSymbol(one);
+    if (symbol !== undefined) reported.add(symbol);
+  }
+  const replaced = reported.size
+    ? Map.groupBy(
+        (
+          await db.query<ReplacedTrade>(
+            `delete from "transaction" where account = $1 and starts_with(key, $2) and symbol = any($3::text[])
+             returning symbol, kind, date, currency, counted_on`,
+            [id, lotPrefix, [...reported]],
+          )
+        ).rows,
+        (row) => row.symbol,
+      )
+    : new Map<string, ReplacedTrade[]>();
+  for (const one of statement.transactions) {
+    const symbol = reportedTradeSymbol(one);
+    const previous = symbol === undefined ? undefined : replaced.get(symbol);
+    const countedOn = previous ? inheritedDay(previous, one) : backdate ? one.date : null;
+    const result = await addTransaction(db, one, one.key, countedOn);
+    if (previous && result.differed) throw new Error('Conflicting replacement trade');
+    counts.transactions += Number(result.added);
+    counts.differed += Number(result.differed);
+  }
+
+  if (!statement.openLots.complete) return;
+  const { trades } = fromStatement(statement);
+  if (trades.length === 0) return;
+  // A later lots-only statement, including a replay, cannot bring back replaced trades.
+  const { rows } = await db.query<{ symbol: string }>(
+    `select distinct symbol from "transaction" where account = $1 and not starts_with(key, $2)
+      and kind = any($3::text[]) and symbol = any($4::text[])`,
+    [id, lotPrefix, reportedTradeKinds, [...new Set(trades.map((one) => one.symbol))]],
+  );
+  const stored = new Set(rows.map((row) => row.symbol));
+  for (const trade of trades) {
+    if (stored.has(trade.symbol)) continue;
+    const key = lotPrefix + [trade.kind, trade.symbol, trade.currency, trade.date].map(encodeURIComponent).join(':');
+    const [one] = readTransactions([trade]);
+    if (!one) throw new Error('Missing lot trade');
+    const result = await addTransaction(db, one, key, backdate ? one.date : null);
+    counts.transactions += Number(result.added);
+    counts.lotTrades += Number(result.added);
+    counts.differed += Number(result.differed);
+  }
 }
 
 async function takeStatement(db: Db, statement: Statement, counts: Counts) {
@@ -92,31 +184,7 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       }
     }
   }
-  for (const transaction of statement.transactions) {
-    const { key, date, currency, kind } = transaction;
-    const result = await addHistory(db, '"transaction"', {
-      account: id,
-      key,
-      date,
-      currency,
-      kind,
-      symbol: 'symbol' in transaction ? transaction.symbol : undefined,
-      quantity: 'quantity' in transaction ? transaction.quantity : undefined,
-      price: 'price' in transaction ? transaction.price : undefined,
-      amount: 'amount' in transaction ? transaction.amount : undefined,
-      fees: 'fees' in transaction ? transaction.fees : undefined,
-      ratio: 'ratio' in transaction ? transaction.ratio : undefined,
-      cost_per_share: kind === 'transfer-in' ? transaction.costPerShare : undefined,
-      cost_per_share_explicit_null: kind === 'transfer-in' && transaction.costPerShare === null,
-      market_value: 'marketValue' in transaction ? transaction.marketValue : undefined,
-      acquired: kind === 'transfer-in' ? transaction.acquired : undefined,
-      to_amount: kind === 'exchange' ? transaction.toAmount : undefined,
-      to_currency: kind === 'exchange' ? transaction.toCurrency : undefined,
-      counted_on: current?.holdings_day == null ? date : null,
-    });
-    counts.transactions += Number(result.added);
-    counts.differed += Number(result.differed);
-  }
+  await takeTransactions(db, statement, current?.holdings_day == null, counts);
   for (const { key, ...row } of statement.closedLots) {
     const result = await addHistory(db, 'lot', { account: id, key: `sold:${key}`, ...row });
     counts.lots += Number(result.added);
@@ -141,7 +209,7 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
   if (!input) throw new TakeInError('Error: take-in empty input');
   const lines = input.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
-  const counts = { accounts: 0, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 };
+  const counts = { accounts: 0, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0, lotTrades: 0 };
   const accounts = new Map<string, boolean>();
   const evenings: { line: number; row: Evening }[] = [];
   let at = 'starting transaction';
