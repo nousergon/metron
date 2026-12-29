@@ -16,3 +16,5 @@ One row per folder. A folder arrives with the first file that needs it.
 | `src/parts`       | What several pages show                      |
 | `scripts`         | The checks of `npm run check`                |
 | `test/answers`    | Invented input with the right result         |
+
+`src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
