@@ -38,9 +38,12 @@ jobs:
         run: python -m unittest discover -s packaging/tests -v
       - name: Build the wheel
         run: |
-          python -m pip install --disable-pip-version-check build
           npm run bundle
-          python -m build --wheel
+          python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
+      - name: Install and check the wheel
+        run: |
+          python -m pip install --no-index --no-deps --force-reinstall dist/*.whl
+          metron check --node "$(command -v node)"
       - name: No secrets or deployment facts
         uses: nousergon/nousergon-lib/.github/actions/gitleaks@025333371d7599361da65e36d4bbf7e12b989432 # v0.124.524
         with:

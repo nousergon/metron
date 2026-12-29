@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import io
-import os
-import stat
+import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,7 +13,8 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+PACKAGING = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PACKAGING))
 
 from metron import __main__ as cli
 
@@ -42,46 +44,110 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(error.getvalue(), "SECRET\n")
 
-    def test_serve_runs_the_web_part_and_other_words_run_the_command(self) -> None:
+    def test_serve_runs_the_web_part_and_other_words_run_the_command_with_real_node(self) -> None:
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        assert node is not None
         with tempfile.TemporaryDirectory() as folder:
-            node = Path(folder) / "node"
-            node.write_text("#!/bin/sh\necho v24.0.0\n", encoding="utf-8")
-            node.chmod(node.stat().st_mode | stat.S_IXUSR)
-            calls: list[tuple[str, list[str], dict[str, str]]] = []
+            root = Path(folder)
+            command_out = root / "command.json"
+            web_out = root / "web.json"
+            command = root / "main.mjs"
+            web = root / "web.mjs"
+            command.write_text(
+                "import { writeFileSync } from 'node:fs';\n"
+                f"writeFileSync({json.dumps(str(command_out))}, JSON.stringify({{ argv: process.argv.slice(2), secret: process.env.SECRET }}));\n",
+                encoding="utf-8",
+            )
+            web.write_text(
+                "import { writeFileSync } from 'node:fs';\n"
+                f"writeFileSync({json.dumps(str(web_out))}, JSON.stringify({{ argv: process.argv.slice(2), secret: process.env.SECRET }}));\n",
+                encoding="utf-8",
+            )
+            launcher = root / "launcher.py"
+            launcher.write_text(
+                "import sys\n"
+                f"sys.path.insert(0, {str(PACKAGING)!r})\n"
+                "from pathlib import Path\n"
+                "from metron import __main__ as cli\n"
+                f"cli.COMMAND = Path({str(command)!r})\n"
+                f"cli.WEB = Path({str(web)!r})\n"
+                "cli.read_parameter = lambda path: 'secret-value'\n"
+                "raise SystemExit(cli.main(sys.argv[1:]))\n",
+                encoding="utf-8",
+            )
+            first = subprocess.run(
+                [
+                    sys.executable,
+                    str(launcher),
+                    "take-in",
+                    "SECRET=/metron/secret",
+                    "--node",
+                    node,
+                    "--dry",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            second = subprocess.run(
+                [sys.executable, str(launcher), "serve", "SECRET=/metron/secret", "--node", node],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual(
+                json.loads(command_out.read_text(encoding="utf-8")),
+                {"argv": ["take-in", "--dry"], "secret": "secret-value"},
+            )
+            self.assertEqual(
+                json.loads(web_out.read_text(encoding="utf-8")),
+                {"argv": [], "secret": "secret-value"},
+            )
 
-            def fake_execve(path: str, argv: list[str], env: dict[str, str]) -> None:
-                calls.append((path, argv, env))
-
-            with mock.patch.object(cli, "read_parameter", return_value="secret-value"):
-                with mock.patch.object(cli, "COMMAND", Path(folder) / "main.js"):
-                    with mock.patch.object(cli, "WEB", Path(folder) / "web" / "server.js"):
-                        (Path(folder) / "main.js").write_text("", encoding="utf-8")
-                        (Path(folder) / "web").mkdir()
-                        (Path(folder) / "web" / "server.js").write_text("", encoding="utf-8")
-                        with mock.patch.object(cli.os, "execve", side_effect=fake_execve):
-                            self.assertEqual(
-                                cli.main(["take-in", "SECRET=/metron/secret", "--node", str(node), "--dry"]),
-                                0,
-                            )
-                            self.assertEqual(cli.main(["serve", "SECRET=/metron/secret", "--node", str(node)]), 0)
-
-            self.assertEqual(calls[0][1][1:], [str(Path(folder) / "main.js"), "take-in", "--dry"])
-            self.assertEqual(calls[0][2]["SECRET"], "secret-value")
-            self.assertEqual(calls[1][1][1:], [str(Path(folder) / "web" / "server.js")])
-            self.assertEqual(calls[1][2]["SECRET"], "secret-value")
+    def test_the_current_node_is_accepted(self) -> None:
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        assert node is not None
+        self.assertEqual(cli.node_binary(node), node)
 
     def test_an_older_node_is_refused(self) -> None:
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        assert node is not None
         with tempfile.TemporaryDirectory() as folder:
-            node = Path(folder) / "node"
-            node.write_text("#!/bin/sh\necho v22.12.0\n", encoding="utf-8")
-            node.chmod(node.stat().st_mode | stat.S_IXUSR)
-            error = io.StringIO()
-            with redirect_stderr(error):
-                with mock.patch.object(cli.os, "execve") as execve:
-                    status = cli.main(["check", "--node", str(node)])
-            self.assertEqual(status, 1)
-            execve.assert_not_called()
-            self.assertIn("24", error.getvalue())
+            root = Path(folder)
+            marker = root / "ran"
+            command = root / "main.mjs"
+            command.write_text(
+                "import { writeFileSync } from 'node:fs';\n"
+                f"writeFileSync({json.dumps(str(marker))}, 'ran');\n",
+                encoding="utf-8",
+            )
+            launcher = root / "launcher.py"
+            launcher.write_text(
+                "import sys\n"
+                "from unittest import mock\n"
+                f"sys.path.insert(0, {str(PACKAGING)!r})\n"
+                "from pathlib import Path\n"
+                "from metron import __main__ as cli\n"
+                f"cli.COMMAND = Path({str(command)!r})\n"
+                "with mock.patch.object(cli, 'node_version', return_value=(22, 12, 0)):\n"
+                "    status = cli.main(['check', '--node', sys.argv[1]])\n"
+                "raise SystemExit(status)\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sys.executable, str(launcher), node],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("24", result.stderr)
+            self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

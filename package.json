@@ -10,7 +10,7 @@
   "scripts": {
     "fix": "biome check --write .",
     "check": "node scripts/check.ts",
-    "build": "next build && node scripts/bundle.ts",
+    "build": "node scripts/bundle.ts",
     "bundle": "node scripts/bundle.ts",
     "start:web": "next start"
   },

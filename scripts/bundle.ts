@@ -13,9 +13,9 @@ function run(command: string, args: string[]): void {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-if (!existsSync(join(root, '.next', 'BUILD_ID'))) {
-  run(process.execPath, [join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'build']);
-}
+// A leftover BUILD_ID says nothing about the current sources.
+rmSync(join(root, '.next'), { recursive: true, force: true });
+run(process.execPath, [join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'build']);
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
@@ -38,6 +38,24 @@ cpSync(join(root, '.next', 'standalone'), join(dist, 'web'), { recursive: true }
 mkdirSync(join(dist, 'web', '.next'), { recursive: true });
 cpSync(join(root, '.next', 'static'), join(dist, 'web', '.next', 'static'), { recursive: true });
 if (existsSync(join(root, 'public'))) cpSync(join(root, 'public'), join(dist, 'web', 'public'), { recursive: true });
+
+function clean(folder: string): void {
+  if (!existsSync(folder)) return;
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'test' || entry.name === 'tests' || entry.name === 'answers') {
+        rmSync(path, { recursive: true, force: true });
+      } else {
+        clean(path);
+      }
+    } else if (entry.name.endsWith('.map') || entry.name === '.env' || entry.name.startsWith('.env.')) {
+      rmSync(path, { force: true });
+    }
+  }
+}
+
+clean(dist);
 
 function packageRoots(): Set<string> {
   const roots = new Set<string>();
@@ -97,8 +115,7 @@ function copyLicenses(): void {
   const target = join(dist, 'licenses');
   mkdirSync(join(target, 'metron'), { recursive: true });
   cpSync(join(root, 'LICENSE'), join(target, 'metron', 'LICENSE'));
-  const used = new Map<string, string>();
-  const notice: string[] = [];
+  const packages = new Map<string, { name: string; version: string; license: string; folders: string[] }>();
   for (const folder of packageRoots()) {
     const meta = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as {
       name?: string;
@@ -107,27 +124,39 @@ function copyLicenses(): void {
     };
     const name = meta.name ?? basename(folder);
     const version = meta.version ?? '0';
-    const key = used.get(name) === version || !used.has(name) ? name : `${name}-${version}`;
-    used.set(name, version);
+    const key = `${name}@${version}`;
+    const existing = packages.get(key);
+    if (existing) {
+      existing.folders.push(folder);
+    } else {
+      packages.set(key, { name, version, license: meta.license ?? 'unknown', folders: [folder] });
+    }
+  }
+  const versions = new Map<string, Set<string>>();
+  for (const pkg of packages.values()) {
+    const seen = versions.get(pkg.name) ?? new Set<string>();
+    seen.add(pkg.version);
+    versions.set(pkg.name, seen);
+  }
+  const notice: string[] = [];
+  for (const pkg of packages.values()) {
+    const key = (versions.get(pkg.name)?.size ?? 0) > 1 ? `${pkg.name}-${pkg.version}` : pkg.name;
     const destination = join(target, key);
     mkdirSync(destination, { recursive: true });
-    const files = licenseFiles(folder).filter((file) => statSync(join(folder, file)).isFile());
-    for (const file of files) cpSync(join(folder, file), join(destination, file));
-    if (files.length === 0) writeFileSync(join(destination, 'LICENSE'), `${meta.license ?? 'unknown'}\n`);
-    notice.push(`${name}@${version}: ${meta.license ?? 'unknown'}`);
+    let copied = false;
+    for (const folder of pkg.folders) {
+      const files = licenseFiles(folder).filter((file) => statSync(join(folder, file)).isFile());
+      for (const file of files) {
+        const to = join(destination, file);
+        if (!existsSync(to)) cpSync(join(folder, file), to);
+        copied = true;
+      }
+    }
+    if (!copied) writeFileSync(join(destination, 'LICENSE'), `${pkg.license}\n`);
+    notice.push(`${pkg.name}@${pkg.version}: ${pkg.license}`);
   }
   notice.sort();
   writeFileSync(join(target, 'NOTICE'), `${notice.join('\n')}\n`);
 }
 
 copyLicenses();
-
-function removeMaps(folder: string): void {
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    const path = join(folder, entry.name);
-    if (entry.isDirectory()) removeMaps(path);
-    else if (entry.name.endsWith('.map')) rmSync(path, { force: true });
-  }
-}
-
-removeMaps(dist);

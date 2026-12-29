@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -23,11 +24,23 @@ class ParameterError(Exception):
 
 def read_parameter(name: str) -> str:
     """Read one decrypted parameter from the AWS parameter store."""
-    import boto3
-
-    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
-    client = boto3.client("ssm", region_name=region) if region else boto3.client("ssm")
-    value = client.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+    try:
+        completed = subprocess.run(
+            ["aws", "ssm", "get-parameter", "--name", name, "--with-decryption", "--output", "json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError(name) from None
+    if completed.returncode != 0:
+        raise RuntimeError(name)
+    try:
+        payload = json.loads(completed.stdout)
+        value = payload["Parameter"]["Value"]
+    except (ValueError, KeyError, TypeError):
+        raise RuntimeError(name) from None
     return value if isinstance(value, str) else ""
 
 
@@ -138,7 +151,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not target.exists():
         print(target.name, file=sys.stderr)
         return 1
-    os.execve(node, command, env)
+    try:
+        os.execve(node, command, env)
+    except OSError:
+        print("node", file=sys.stderr)
+        return 1
     return 0
 
 
