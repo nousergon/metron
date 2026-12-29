@@ -1,7 +1,8 @@
 import type { PricesNowResult } from '../../core/prices-now.ts';
 import { Table } from '../../parts/table.tsx';
-import { calculate, type Row } from './calculate.ts';
+import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
+import { groups } from './groups/list.ts';
 
 function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
   if (at) {
@@ -24,26 +25,48 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
 }
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
-  const { status, ...table } = calculate(data);
+  const group = groups.find((one) => one.name.toLowerCase() === query.group) ?? groups[0];
+  const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
+  const { status, ...table } = calculate(data, mode);
+
+  const params = new URLSearchParams();
+  for (const [name, values] of Object.entries(query)) {
+    for (const item of typeof values === 'string' ? [values] : (values ?? [])) params.append(name, item);
+  }
+
+  function link(key: string, value: string, label: string, active: boolean) {
+    const address = new URLSearchParams(params);
+    address.set(key, value);
+    return (
+      <span key={value}>
+        <a href={`?${address}`} aria-current={active ? 'true' : undefined}>
+          {active ? <strong>{label}</strong> : label}
+        </a>{' '}
+      </span>
+    );
+  }
+
   return (
     <>
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
+      <nav aria-label="Columns">
+        {groups.map((one) => link('group', one.name.toLowerCase(), one.name, one === group))}
+      </nav>
+      <nav aria-label="Rows">{Object.entries(modes).map(([key, label]) => link('rows', key, label, key === mode))}</nav>
       <Table<Row>
         {...table}
         query={query}
-        pinLast
+        pinLast={mode !== 'kind'}
         columns={[
-          { key: 'symbol', title: 'Symbol', get: (row) => (row.note ? `${row.name} * (${row.note})` : row.name) },
+          {
+            key: 'symbol',
+            title: 'Symbol',
+            get: (row) =>
+              (row.note ? `${row.name} * (${row.note})` : row.name) + (row.description ? ` ${row.description}` : ''),
+          },
           { key: 'value', title: 'Value', format: 'dollars', get: (row) => row.value },
-          { key: 'day', title: 'Day ($)', format: 'signed dollars', get: (row) => row.dayChange },
-          { key: 'day-percent', title: 'Day (%)', format: 'percent', phone: true, get: (row) => row.dayShare },
-          { key: 'overnight', title: 'Before open (%)', format: 'percent', get: (row) => row.overnight },
-          { key: 'since-open', title: 'Since open (%)', format: 'percent', get: (row) => row.sinceOpen },
-          { key: 'gain', title: 'Gain ($)', format: 'signed dollars', get: (row) => row.gain },
-          { key: 'gain-percent', title: 'Gain (%)', format: 'percent', phone: true, get: (row) => row.share },
-          { key: 'shares', title: 'Shares', format: 'number', get: (row) => row.shares },
-          { key: 'cost', title: 'Cost', format: 'dollars', get: (row) => row.cost },
+          ...group.columns,
         ]}
         empty="No holdings."
       />
