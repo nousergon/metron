@@ -1,0 +1,50 @@
+.metron-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color-scheme: light dark;
+  color: CanvasText;
+  background: Canvas;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.metron-table :is(th, td) {
+  padding: 0.375rem 0.25rem;
+  text-align: end;
+  vertical-align: top;
+}
+
+.metron-table :is(th:first-child, td[colspan]) {
+  text-align: start;
+}
+
+.metron-table :is(thead, tbody + tbody, tfoot) {
+  border-block-start: 1px solid GrayText;
+}
+
+.metron-table :is(thead, tfoot, tbody > :first-child) {
+  font-weight: bold;
+}
+
+.metron-table summary {
+  cursor: pointer;
+  list-style: none;
+  text-decoration: underline dotted;
+}
+
+.metron-table summary::-webkit-details-marker {
+  display: none;
+}
+
+.metron-table summary:focus-visible {
+  outline: 2px solid currentColor;
+}
+
+.metron-table .gain {
+  color: light-dark(#176329, #8de29e);
+}
+
+.metron-table .loss {
+  color: light-dark(#a3212a, #ff9e9e);
+}

@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { buildSync } from 'esbuild';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { sample } from '../src/data/sample.ts';
+import { calculate } from '../src/features/holdings/calculate.ts';
+import { features, findFeature } from '../src/features/list.ts';
+import { same } from './same.ts';
+
+// Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
+const bundle = buildSync({
+  entryPoints: ['src/features/holdings/page.tsx'],
+  bundle: true,
+  packages: 'external',
+  platform: 'node',
+  jsx: 'automatic',
+  loader: { '.css': 'empty' },
+  write: false,
+}).outputFiles[0]?.text;
+assert.ok(bundle);
+const module = { exports: {} };
+new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
+const { default: Holdings } = module.exports as typeof import('../src/features/holdings/page.tsx');
+
+function render(data = sample) {
+  return renderToStaticMarkup(createElement(Holdings, data));
+}
+
+function amount(value: unknown) {
+  assert.ok(typeof value === 'number');
+  return value;
+}
+
+test('sample account values include the last evening cash and reconcile to Total to the cent', () => {
+  const { sections, total } = calculate(sample);
+  assert.ok(total);
+  // Add the unrounded figures before comparing at display precision.
+  const cents = (value: number) => Math.round(value * 100);
+  assert.deepEqual(
+    sections.map(({ heading }) => heading.name),
+    Object.keys(sample.history.accounts),
+  );
+  for (const { heading, rows } of sections) {
+    const evening = sample.history.accounts[heading.name]?.at(-1);
+    assert.ok(evening);
+    assert.deepEqual(rows.at(-1), { name: 'Cash', value: evening.cash });
+    assert.equal(rows.length, sample.holdings.filter(({ account }) => account === heading.name).length + 1);
+    const value = amount(heading.value);
+    assert.equal(cents(value), cents(rows.reduce((sum, row) => sum + amount(row.value), 0)));
+    same(value, evening.cash + evening.holdings);
+  }
+  assert.equal(
+    cents(amount(total.value)),
+    cents(sections.reduce((sum, { heading }) => sum + amount(heading.value), 0)),
+  );
+  assert.match(render(), /<tfoot><tr><th scope="row">Total<\/th>/);
+});
+
+test('an unpriced holding is not zero and its cost does not dilute account or total gain percent', () => {
+  const [priced, unpriced, other] = sample.holdings;
+  assert.ok(priced && unpriced && other);
+  const accounts = Object.keys(sample.history.accounts);
+  const [first, second] = accounts;
+  assert.ok(first && second);
+  const data = {
+    ...sample,
+    holdings: [
+      { ...priced, account: first, quantity: 1, currency: 'USD', cost: 100 },
+      { ...unpriced, account: first, quantity: 1, currency: 'USD', cost: 900 },
+      { ...other, account: second, quantity: 1, currency: 'USD', cost: 300 },
+    ],
+    market: {
+      ...sample.market,
+      closes: {
+        [priced.symbol]: { close: 120, day: '2029-12-31' },
+        [other.symbol]: { close: 310, day: '2029-12-31' },
+      },
+    },
+  };
+  const { sections, total } = calculate(data);
+  same(sections[0]?.rows[1], {
+    value: { value: null, reason: 'Price unavailable.' },
+    gain: { value: null, reason: 'Price unavailable.' },
+  });
+  const omitted = `Omitted: ${unpriced.symbol}.`;
+  const firstCash = sample.history.accounts[first]?.at(-1)?.cash;
+  const secondCash = sample.history.accounts[second]?.at(-1)?.cash;
+  assert.ok(firstCash !== undefined && secondCash !== undefined);
+  same(sections[0]?.heading, {
+    value: { value: 120 + firstCash, reason: omitted },
+    gain: { value: 20, reason: omitted },
+    share: { value: 0.2, reason: omitted },
+  });
+  const totalOmitted = `Omitted: ${first}: ${unpriced.symbol}.`;
+  same(total, {
+    value: { value: 430 + firstCash + secondCash, reason: totalOmitted },
+    gain: { value: 30, reason: totalOmitted },
+    share: { value: 0.075, reason: totalOmitted },
+  });
+  const html = render(data);
+  assert.match(
+    html,
+    /<details><summary aria-label="—: unavailable"><span>—<\/span><\/summary>Price unavailable\.<\/details>/,
+  );
+  assert.ok(html.includes(`: partial sum"><span class="gain">+20.0%</span>*</summary>${omitted}</details>`));
+  assert.match(html, /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td><td><\/td><td><\/td><\/tr>/);
+});
+
+test('unavailable quotes and evening cash never make an empty sum look like zero', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const { sections, total } = calculate({
+    holdings: [holding],
+    market: { ...sample.market, closes: {} },
+    history: { accounts: { [holding.account]: [{ cash: 100 }, { cash: null }] } },
+  });
+  same(sections[0]?.rows.at(-1), {
+    name: 'Cash',
+    value: { value: null, reason: 'Cash unavailable for the last evening.' },
+  });
+  for (const heading of [sections[0]?.heading, total]) {
+    same(heading, { value: { value: null }, gain: { value: null }, share: { value: null } });
+  }
+});
+
+test('a small gain or loss gets a sign and colour only if it survives display rounding', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const cases = [
+    ['ZQFLATUP', 10.004, '<span>$0.00</span>', '<span>0.0%</span>'],
+    ['ZQFLATDOWN', 9.996, '<span>$0.00</span>', '<span>0.0%</span>'],
+    ['ZQUP', 10.006, '<span class="gain">+$0.01</span>', '<span class="gain">+0.1%</span>'],
+    ['ZQDOWN', 9.994, '<span class="loss">-$0.01</span>', '<span class="loss">-0.1%</span>'],
+  ] as const;
+  const html = render({
+    ...sample,
+    holdings: cases.map(([symbol]) => ({ ...holding, symbol, cost: 10, quantity: 1, currency: 'USD' })),
+    market: {
+      ...sample.market,
+      closes: Object.fromEntries(cases.map(([symbol, close]) => [symbol, { close, day: '2029-12-31' }])),
+    },
+  });
+  for (const [symbol, , dollars, percent] of cases) {
+    const row = html.split(`<th scope="row">${symbol}</th>`)[1]?.split('</tr>')[0];
+    assert.ok(row?.endsWith(`<td>${dollars}</td><td>${percent}</td>`), row);
+  }
+});
+
+test('the root feature shows column headings and only an empty message when nothing is held', () => {
+  assert.equal(findFeature(features)?.name, 'holdings');
+  assert.equal(findFeature(features, 'holdings'), findFeature(features));
+  const html = render({ ...sample, holdings: [] });
+  assert.deepEqual(
+    [...html.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map((match) => match[1]),
+    ['Symbol', 'Value', 'Gain ($)', 'Gain (%)'],
+  );
+  assert.match(html, /<tbody><tr><td colSpan="4">No holdings\.<\/td><\/tr><\/tbody><\/table>/);
+});
