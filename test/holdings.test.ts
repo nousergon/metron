@@ -13,7 +13,7 @@ import { same } from './same.ts';
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
 const bundle = buildSync({
   stdin: {
-    contents: `export { default as Holdings } from './src/features/holdings/page.tsx';
+    contents: `export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
 export { Table } from './src/parts/table.tsx';`,
     resolveDir: process.cwd(),
   },
@@ -26,8 +26,13 @@ export { Table } from './src/parts/table.tsx';`,
 }).outputFiles[0]?.text;
 assert.ok(bundle);
 const module = { exports: {} };
-new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
-const { Holdings, Table } = module.exports as {
+const load = createRequire(import.meta.url);
+// Static rendering runs no effects and has no Next router.
+new Function('module', 'require', bundle)(module, (name: string) =>
+  name === 'next/navigation' ? { useRouter: () => ({}) } : load(name),
+);
+const { Holdings, refreshPauseMs, Table } = module.exports as {
+  refreshPauseMs: typeof import('../src/features/holdings/page.tsx').refreshPauseMs;
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
   Table: typeof import('../src/parts/table.tsx').Table;
 };
@@ -66,6 +71,12 @@ function amount(value: unknown) {
   assert.ok(typeof value === 'number');
   return value;
 }
+
+test('late prices refresh every minute like live prices, and closing prices every fifteen minutes', () => {
+  assert.equal(refreshPauseMs('open'), 60_000);
+  assert.equal(refreshPauseMs('late'), 60_000);
+  assert.equal(refreshPauseMs('closed'), 900_000);
+});
 
 test('the price line distinguishes live, closing and late sample prices in New York', () => {
   same(calculate(sample).sections[0]?.rows[0], { overnight: 0.01, sinceOpen: -0.005 });
