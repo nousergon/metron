@@ -35,14 +35,12 @@ export type PriceNow = {
   from: 'quote' | 'close';
   overnight: number | null;
   sinceOpen: number | null;
-  suspect?: boolean;
 };
 
 export type PricesNowResult = {
   state: 'open' | 'late' | 'closed';
   at: string | null;
   day: string | null;
-  previousDay: string | null;
   prices: Record<string, PriceNow>;
 };
 
@@ -52,10 +50,8 @@ const FUTURE_MS = 2 * MINUTE_MS;
 const OPEN_SECONDS = 9 * 3600 + 30 * 60;
 const CLOSE_SECONDS = 16 * 3600;
 
-export const newYorkZone = 'America/New_York';
-
 const newYorkFormat = new Intl.DateTimeFormat('en-US', {
-  timeZone: newYorkZone,
+  timeZone: 'America/New_York',
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -124,16 +120,9 @@ function stateOf(
 export function pricesNow(input: PricesNowInput): PricesNowResult {
   const nowMs = Date.parse(input.now);
   const { state, at, quote: indexQuote } = stateOf(input, nowMs);
-  const { newest: indexNewest, before: indexBefore } = newestRows(input.indexHistory ?? undefined);
-  const quoteDay = typeof indexQuote?.day === 'string' ? indexQuote.day : null;
-  const useIndexClose = indexNewest && (quoteDay === null || indexNewest.day >= quoteDay);
-  const day = useIndexClose ? indexNewest.day : quoteDay;
-  const quotedPrevious = indexQuote?.previous_day;
-  const previousClose = useIndexClose ? indexBefore : indexNewest;
-  const previousDay =
-    !useIndexClose && day !== null && typeof quotedPrevious === 'string' && quotedPrevious < day
-      ? quotedPrevious
-      : (previousClose?.day ?? null);
+  const indexNewest = newestRows(input.indexHistory ?? undefined).newest;
+  let day: string | null = typeof indexQuote?.day === 'string' ? indexQuote.day : null;
+  if (indexNewest && (day === null || indexNewest.day > day)) day = indexNewest.day;
 
   const symbols = new Set<string>();
   for (const symbol of Object.keys(input.quotes ?? {})) symbols.add(symbol);
@@ -184,16 +173,8 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
       if (Number.isFinite(value)) sinceOpen = value;
     }
 
-    prices.set(symbol, {
-      last,
-      previous,
-      day: priceDay,
-      from,
-      overnight,
-      sinceOpen,
-      ...(from === 'quote' && quote?.suspect === true ? { suspect: true } : {}),
-    });
+    prices.set(symbol, { last, previous, day: priceDay, from, overnight, sinceOpen });
   }
 
-  return { state, at, day, previousDay, prices: Object.fromEntries(prices) };
+  return { state, at, day, prices: Object.fromEntries(prices) };
 }

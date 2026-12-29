@@ -71,19 +71,6 @@ export function rateOf(currency: string, rates: ValuesInput['rates']): number | 
   return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 && rate !== 1 ? rate : null;
 }
 
-export const dollars = { style: 'currency', currency: 'USD' } as const;
-const { maximumFractionDigits } = new Intl.NumberFormat('en-US', dollars).resolvedOptions();
-const cents = new Intl.NumberFormat('en-US', { maximumFractionDigits, useGrouping: false });
-
-/** Round dollar amounts before adding the figures shown in a table. */
-export function roundDollars(value: number): number {
-  return Number(cents.format(value));
-}
-
-export function gainShare(gain: number | null, cost: number | null): number | null {
-  return gain !== null && cost !== null && cost !== 0 ? gain / cost : null;
-}
-
 /** Values each holding in its own currency and in dollars, and sums the known ones. */
 export function values(input: ValuesInput): ValuesResult {
   const holdings: HoldingValue[] = [];
@@ -134,7 +121,8 @@ export function values(input: ValuesInput): ValuesResult {
     const value = valueLocal !== null && rate !== null ? valueLocal * rate : null;
     const cost = costLocal !== null && rate !== null ? costLocal * rate : null;
     const gain = value !== null && cost !== null ? value - cost : null;
-    const gainLocal = valueLocal !== null && costLocal !== null ? valueLocal - costLocal : null;
+    const gainShare =
+      valueLocal !== null && costLocal !== null && costLocal !== 0 ? (valueLocal - costLocal) / costLocal : null;
     const dayChange =
       quote && quote.previous !== null && rate !== null
         ? holding.quantity * (quote.last - quote.previous) * rate
@@ -151,7 +139,7 @@ export function values(input: ValuesInput): ValuesResult {
       value,
       cost,
       gain,
-      gainShare: gainShare(gainLocal, costLocal),
+      gainShare,
       dayChange,
       dayShare,
     });

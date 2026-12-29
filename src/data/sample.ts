@@ -1,6 +1,5 @@
 import type { Observation } from '../core/account-return.ts';
 import { lots, positions } from '../core/lots.ts';
-import { type PriceRow, pricesNow, type QuoteNow } from '../core/prices-now.ts';
 import type { Transaction } from '../core/transactions.ts';
 import { type Close, values } from '../core/values.ts';
 
@@ -75,42 +74,4 @@ function portfolio() {
   return { holdings: all, history: { accounts, transactions }, market: { closes, rates } };
 }
 
-const base = portfolio();
-const moments = {
-  open: '2030-01-02T16:02:00Z',
-  closed: '2030-01-02T21:30:00Z',
-  late: '2030-01-02T17:00:00Z',
-};
-const day = moments.open.slice(0, 10);
-
-export function sampleAt(moment: keyof typeof moments) {
-  const closed = moment === 'closed';
-  const at = closed ? '2030-01-02T21:00:00Z' : '2030-01-02T15:58:00Z';
-  const histories: Record<string, PriceRow[]> = {};
-  const quotes: Record<string, QuoteNow> = {};
-  for (const { symbol, kind, currency } of securities) {
-    const previous = base.market.closes[symbol];
-    if (!previous) continue;
-    histories[symbol] = [previous];
-    if (kind === 'bond') continue;
-    const last = previous.close * (closed ? 1.03 : 1.02);
-    quotes[symbol] = {
-      last,
-      at,
-      day,
-      previous: previous.close,
-      previous_day: previous.day,
-      open: previous.close * 1.01,
-      currency,
-      suspect: currency !== 'USD',
-    };
-    if (closed) histories[symbol].push({ day, close: last });
-  }
-  const indexQuote = { last: 52, at, day, previous: 50, open: 51 };
-  const previousDay = Object.values(base.market.closes)[0]?.day;
-  const indexHistory = previousDay ? [{ day: previousDay, close: indexQuote.previous }] : [];
-  if (closed) indexHistory.push({ day, close: indexQuote.last });
-  return { ...base, pricing: pricesNow({ now: moments[moment], indexQuote, quotes, histories, indexHistory }) };
-}
-
-export const sample = sampleAt('open');
+export const sample = portfolio();

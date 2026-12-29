@@ -4,12 +4,10 @@ import { test } from 'node:test';
 import { buildSync } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { pricesNow } from '../src/core/prices-now.ts';
-import type { Close } from '../src/core/values.ts';
-import { sample, sampleAt } from '../src/data/sample.ts';
+import { sample } from '../src/data/sample.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
-import feature from '../src/features/holdings/feature.ts';
-import { features, findFeature, show } from '../src/features/list.ts';
+import { features, findFeature } from '../src/features/list.ts';
+import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
@@ -38,38 +36,39 @@ function close(price: number) {
   return { close: price, day: '2029-12-31' };
 }
 
-function closingPrices(closes: Record<string, Close> = {}) {
-  return pricesNow({
-    now: '2030-01-01T01:00:00Z',
-    indexHistory: [close(50)],
-    histories: Object.fromEntries(Object.entries(closes).map(([symbol, price]) => [symbol, [price]])),
-  });
+function render(data = sample, query: Query = {}) {
+  return renderToStaticMarkup(createElement(Holdings, { ...data, query }));
 }
 
-function render(data: Parameters<typeof Holdings>[0] = sample) {
-  return renderToStaticMarkup(createElement(Holdings, data));
+function follow(href: string | undefined): Query {
+  assert.ok(href);
+  assert.ok(href.startsWith('?'));
+  const params = new URLSearchParams(href.replaceAll('&amp;', '&'));
+  return Object.fromEntries(
+    [...new Set(params.keys())].map((name) => {
+      const values = params.getAll(name);
+      return [name, values.length === 1 ? values[0] : values];
+    }),
+  );
+}
+
+function columnLinks(html: string) {
+  return [...html.matchAll(/<th scope="col"([^>]*)><a href="([^"]+)">([^<]+)/g)].map(([, attributes, href, title]) => ({
+    title,
+    href,
+    attributes,
+  }));
 }
 
 function amount(value: unknown) {
-  const number = typeof value === 'object' && value !== null && 'value' in value ? value.value : value;
-  assert.ok(typeof number === 'number');
-  return number;
+  assert.ok(typeof value === 'number');
+  return value;
 }
 
-test('the sample page describes the selected session rather than the last sample close', async () => {
-  const defaultPage = await show({ ...feature, page: async () => ({ default: Holdings }) }, sample);
-  assert.match(renderToStaticMarkup(defaultPage), /<p>Live prices, 10:58 in New York<\/p><table/);
-  assert.match(render(sampleAt('closed')), /<p>Closing prices of Wednesday, January 2<\/p><table/);
-  assert.match(render(sampleAt('late')), /<p>Prices of 10:58, the newest we have<\/p><table/);
-  assert.match(
-    render({ ...sample, pricing: pricesNow({ now: '2030-01-02T16:00:00Z' }) }),
-    /<p>Price timing unavailable<\/p><table/,
-  );
-});
-
-test('sample live holdings and cash reconcile to the account and total to the cent', () => {
+test('sample account values include the last evening cash and reconcile to Total to the cent', () => {
   const { sections, total } = calculate(sample);
   assert.ok(total);
+  // Add the unrounded figures before comparing at display precision.
   const cents = (value: number) => Math.round(value * 100);
   assert.deepEqual(
     sections.map(({ heading }) => heading.name),
@@ -80,112 +79,15 @@ test('sample live holdings and cash reconcile to the account and total to the ce
     assert.ok(evening);
     assert.deepEqual(rows.at(-1), { name: 'Cash', value: evening.cash });
     assert.equal(rows.length, sample.holdings.filter(({ account }) => account === heading.name).length + 1);
-    for (const metric of ['value', 'dayChange', 'gain', 'cost'] as const) {
-      const displayed = rows.reduce((sum, row) => {
-        const cell = row[metric];
-        return (
-          sum + (cell === undefined || (typeof cell === 'object' && cell.value === null) ? 0 : cents(amount(cell)))
-        );
-      }, 0);
-      assert.equal(cents(amount(heading[metric])), displayed, metric);
-    }
-    const live = sample.holdings.find(
-      (one) => one.account === heading.name && one.currency === 'USD' && one.kind === 'stock',
-    );
-    assert.ok(live);
-    const price = sample.pricing.prices[live.symbol];
-    assert.ok(price);
-    same(rows.find((row) => row.name === live.symbol)?.value, price.last * live.quantity);
+    const value = amount(heading.value);
+    assert.equal(cents(value), cents(rows.reduce((sum, row) => sum + amount(row.value), 0)));
+    same(value, evening.cash + evening.holdings);
   }
-  for (const metric of ['value', 'dayChange', 'gain', 'cost'] as const) {
-    assert.equal(
-      cents(amount(total[metric])),
-      sections.reduce((sum, { heading }) => sum + cents(amount(heading[metric])), 0),
-      metric,
-    );
-  }
+  assert.equal(
+    cents(amount(total.value)),
+    cents(sections.reduce((sum, { heading }) => sum + amount(heading.value), 0)),
+  );
   assert.match(render(), /<tfoot><tr><th scope="row">Total<\/th>/);
-});
-
-test('day percent uses the whole previous evening, not invested value or the latest evening', () => {
-  const [first, , , second] = sample.holdings;
-  assert.ok(first && second && first.account !== second.account);
-  const prior = '2029-12-31';
-  const day = '2030-01-02';
-  const quote = { last: 30, previous: 20, open: 25, day, previous_day: prior };
-  const pricing = pricesNow({
-    now: `${day}T16:02:00Z`,
-    indexQuote: { ...quote, at: `${day}T15:58:00Z` },
-    quotes: { [first.symbol]: quote, [second.symbol]: { ...quote, last: 40 } },
-  });
-  const history = {
-    accounts: {
-      [first.account]: [
-        { day: prior, cash: 50, holdings: 30 },
-        { day, cash: 60, holdings: 40 },
-      ],
-      [second.account]: [{ day: prior, cash: 80, holdings: 40 }],
-    },
-  };
-  const data = {
-    holdings: [
-      { ...first, quantity: 1 },
-      { ...second, quantity: 1 },
-    ],
-    market: sample.market,
-    history,
-    pricing,
-  };
-  const { sections, total } = calculate(data);
-  same(sections[0]?.rows[0], { dayChange: 10, dayShare: 0.5, overnight: 0.25, sinceOpen: 0.2 });
-  for (const [row, change, previous] of [
-    [sections[0]?.heading, 10, 80],
-    [sections[1]?.heading, 20, 120],
-    [total, 30, 200],
-  ] as const) {
-    same(row, { dayChange: change, dayShare: change / previous });
-    assert.equal(row?.overnight, undefined);
-    assert.equal(row?.sinceOpen, undefined);
-  }
-  history.accounts[second.account]?.splice(0, 1, { day, cash: 80, holdings: 40 });
-  const missing = calculate(data);
-  assert.deepEqual(missing.sections[1]?.heading.dayShare, {
-    value: null,
-    reason: 'Previous evening value unavailable.',
-  });
-  assert.deepEqual(missing.total?.dayShare, { value: null, reason: 'Previous evening value unavailable.' });
-});
-
-test('older, broker and suspect prices are marked without dropping known values from sums', () => {
-  const { sections, total } = calculate(sample);
-  const rows = sections.flatMap(({ rows }) => rows);
-  for (const [kind, reason, hasChange] of [
-    ['bond', 'Price is from 2029-12-31.', false],
-    ['fund', 'Price is from the broker.', false],
-    ['foreign', 'Quote is marked suspect.', true],
-  ] as const) {
-    const held = sample.holdings.find((one) => (kind === 'foreign' ? one.currency === 'SEK' : one.kind === kind));
-    assert.ok(held);
-    const row = rows.find(({ name }) => name === held.symbol);
-    assert.ok(row);
-    assert.ok(typeof row.value === 'object' && row.value.value !== null && row.value.reason.includes(reason));
-    assert.ok(typeof row.dayChange === 'object' && row.dayChange.reason.includes(reason));
-    assert.equal(row.dayChange.value !== null, hasChange);
-  }
-  assert.ok(
-    typeof total?.dayChange === 'object' &&
-      total.dayChange.value !== null &&
-      total.dayChange.reason.includes('Omitted:'),
-  );
-  same(
-    total.dayChange.value,
-    sections.reduce((sum, { heading }) => sum + amount(heading.dayChange), 0),
-  );
-  const html = render();
-  assert.match(
-    html,
-    /<summary aria-label="\$[^"]+: see note"><span>[^<]+<\/span>\*<\/summary>Quote is marked suspect\.<\/details>/,
-  );
 });
 
 test('a cash-only account counts toward Total and a missing evening leaves it marked partial', () => {
@@ -193,9 +95,8 @@ test('a cash-only account counts toward Total and a missing evening leaves it ma
   assert.ok(holding);
   const { sections, total } = calculate({
     holdings: [{ ...holding, quantity: 1, currency: 'USD' }],
-    market: sample.market,
-    pricing: closingPrices({ [holding.symbol]: close(25) }),
-    history: { accounts: { ZQCASH: [{ day: close(25).day, cash: 50, holdings: 0 }] } },
+    market: { ...sample.market, closes: { [holding.symbol]: close(25) } },
+    history: { accounts: { ZQCASH: [{ cash: 50 }] } },
   });
   assert.deepEqual(sections[0]?.rows, [{ name: 'Cash', value: 50 }]);
   assert.equal(sections[0]?.heading.value, 50);
@@ -220,7 +121,13 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
       { ...unpriced, account: first, quantity: 1, currency: 'USD', cost: 900 },
       { ...other, account: second, quantity: 1, currency: 'USD', cost: secondCost },
     ],
-    pricing: closingPrices({ [priced.symbol]: close(firstPrice), [other.symbol]: close(secondPrice) }),
+    market: {
+      ...sample.market,
+      closes: {
+        [priced.symbol]: close(firstPrice),
+        [other.symbol]: close(secondPrice),
+      },
+    },
   };
   const { sections, total } = calculate(data);
   same(sections[0]?.rows[1], {
@@ -234,16 +141,13 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   assert.ok(firstCash !== undefined && secondCash !== undefined);
   const share = 20 / firstCost;
   same(sections[0]?.heading, {
-    value: { value: Number((firstPrice + firstCash).toFixed(2)), reason: omitted },
+    value: { value: firstPrice + firstCash, reason: omitted },
     gain: { value: 20, reason: omitted },
     share: { value: share, reason: omitted },
   });
   const totalOmitted = `Omitted: ${first}: ${unpriced.symbol}.`;
   same(total, {
-    value: {
-      value: Number((firstPrice + firstCash).toFixed(2)) + Number((secondPrice + secondCash).toFixed(2)),
-      reason: totalOmitted,
-    },
+    value: { value: firstPrice + secondPrice + firstCash + secondCash, reason: totalOmitted },
     gain: { value: 30, reason: totalOmitted },
     share: { value: 30 / (firstCost + secondCost), reason: totalOmitted },
   });
@@ -253,10 +157,10 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
     /<details><summary aria-label="—: unavailable"><span>—<\/span><\/summary>Price unavailable\.<\/details>/,
   );
   const percent = (share * 100).toFixed(1);
-  assert.ok(html.includes(`: see note"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
+  assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
   assert.match(
     html,
-    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td><td class="wide-only"><\/td><td><\/td>(?:<td class="wide-only"><\/td>){3}<td><\/td>(?:<td class="wide-only"><\/td>){2}<\/tr>(?!<tr class="phone-only)/,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td><\/td>){2}(?:<td class="wide-only"><\/td>){2}<\/tr>(?!<tr class="phone-only)/,
   );
 });
 
@@ -265,16 +169,8 @@ test('unavailable quotes and evening cash never make an empty sum look like zero
   assert.ok(holding);
   const { sections, total } = calculate({
     holdings: [holding],
-    market: sample.market,
-    pricing: closingPrices(),
-    history: {
-      accounts: {
-        [holding.account]: [
-          { day: '2029-12-30', cash: 100, holdings: 80 },
-          { day: '2029-12-31', cash: null, holdings: 80 },
-        ],
-      },
-    },
+    market: { ...sample.market, closes: {} },
+    history: { accounts: { [holding.account]: [{ cash: 100 }, { cash: null }] } },
   });
   same(sections[0]?.rows.at(-1), {
     name: 'Cash',
@@ -301,7 +197,7 @@ test('zero known cost explains the missing gain percent even when a holding is o
       { ...priced, quantity: 1, currency: 'USD', cost: 0 },
       { ...unpriced, account: priced.account, cost: 100 },
     ],
-    pricing: closingPrices({ [priced.symbol]: close(25) }),
+    market: { ...sample.market, closes: { [priced.symbol]: close(25) } },
   });
   const section = sections.find(({ heading }) => heading.name === priced.account);
   assert.deepEqual(section?.rows[0]?.share, { value: null, reason: 'Cost is zero.' });
@@ -325,13 +221,15 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
   const html = render({
     ...sample,
     holdings: cases.map(([symbol]) => ({ ...holding, symbol, cost, quantity: 1, currency: 'USD' })),
-    pricing: closingPrices(Object.fromEntries(cases.map(([symbol, gain]) => [symbol, close(cost + gain)]))),
+    market: {
+      ...sample.market,
+      closes: Object.fromEntries(cases.map(([symbol, gain]) => [symbol, close(cost + gain)])),
+    },
   });
   for (const [symbol, , sign, colour, dollars, percent] of cases) {
     const row = html.split(`<th scope="row">${symbol}</th>`)[1]?.split('</tr>')[0];
-    const cell = (text: string, wide = false) =>
-      `<td${wide ? ' class="wide-only"' : ''}><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
-    assert.ok(row?.includes(cell(`$${dollars}`, true) + cell(`${percent}%`)), row);
+    const cell = (text: string) => `<td><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
+    assert.ok(row?.includes(cell(`$${dollars}`) + cell(`${percent}%`)), row);
   }
 });
 
@@ -340,18 +238,11 @@ test('the root feature shows column headings and only an empty message when noth
   assert.equal(findFeature(features, 'holdings'), findFeature(features));
   const html = render({ ...sample, holdings: [] });
   assert.deepEqual(
-    [...html.matchAll(/<th scope="col"(?: class="(wide-only)")?>([^<]+)<\/th>/g)].map(([, wide, title]) => [
-      title,
-      !!wide,
-    ]),
+    columnLinks(html).map(({ title, attributes }) => [title, attributes?.includes('wide-only')]),
     [
       ['Symbol', false],
       ['Value', false],
-      ['Day ($)', true],
-      ['Day (%)', false],
-      ['Before open (%)', true],
-      ['Since open (%)', true],
-      ['Gain ($)', true],
+      ['Gain ($)', false],
       ['Gain (%)', false],
       ['Shares', true],
       ['Cost', true],
@@ -359,7 +250,7 @@ test('the root feature shows column headings and only an empty message when noth
   );
   assert.match(
     html,
-    /<td class="wide-only" colSpan="10">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
+    /<td class="wide-only" colSpan="6">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
   );
 });
 
@@ -370,33 +261,29 @@ test('a holding, its account and Total expose hidden figures through a native di
   const data = {
     ...sample,
     holdings: [{ ...holding, quantity: 1.25, cost: 80, currency: 'SEK' }],
-    pricing: closingPrices(),
-    market: { ...sample.market, rates: { SEK: 0.1 } },
+    market: { closes: {}, rates: { SEK: 0.1 } },
   };
   const html = render(data);
+  const links = columnLinks(html);
+  const sharesLink = links.find(({ title }) => title === 'Shares')?.href;
+  const costLink = links.find(({ title }) => title === 'Cost')?.href;
+  assert.ok(sharesLink && costLink);
   for (const [name, shares] of [
     [symbol, true],
     [account, false],
     ['Total', false],
   ] as const) {
-    const [line, more] = html.split(`>${name}</th>`)[1]?.split('</tr>') ?? [];
-    assert.ok(more);
+    const row = html.split(name === account ? `>${name}</a></th>` : `>${name}</th>`)[1]?.split('</tr>');
+    assert.ok(row);
     assert.ok(
-      line?.endsWith(
+      row[0]?.endsWith(
         `<td class="wide-only">${shares ? '<span>1.25</span>' : ''}</td><td class="wide-only"><span>$8.00</span></td>`,
       ),
     );
-    assert.ok(
-      more.startsWith(
-        `<tr class="phone-only row-more"><td colSpan="4"><details><summary class="row-toggle" aria-label="More for ${name}">More</summary>`,
-      ),
+    assert.equal(
+      row[1],
+      `<tr class="phone-only row-more"><td colSpan="4"><details><summary class="row-toggle" aria-label="More for ${name}">More</summary><dl>${shares ? `<div><dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd></div>` : ''}<div><dt><a href="${costLink}">Cost</a></dt><dd><span>$8.00</span></dd></div></dl></details></td>`,
     );
-    assert.match(more, /<dt>Day \(\$\)<\/dt>/);
-    assert.match(more, /<dt>Cost<\/dt><dd><span>\$8\.00<\/span>/);
-    assert.equal(more.includes('<dt>Shares</dt>'), shares);
-    for (const title of ['Before open (%)', 'Since open (%)']) {
-      assert.equal(more.includes(`<dt>${title}</dt>`), shares);
-    }
   }
 });
 
@@ -409,8 +296,7 @@ test('missing cost leaves account and total costs partial, even when market valu
       { ...known, cost: 80, currency: 'USD' },
       { ...unknown, cost: null, currency: 'USD', account: known.account },
     ],
-    pricing: closingPrices(),
-    market: { rates: {} },
+    market: { closes: {}, rates: {} },
   });
   const section = sections.find(({ heading }) => heading.name === known.account);
   assert.deepEqual(section?.rows[1]?.cost, { value: null, reason: 'Cost unavailable in dollars.' });
@@ -420,20 +306,98 @@ test('missing cost leaves account and total costs partial, even when market valu
 
 test('a small table keeps all its columns and a larger one caps the marked columns at two', () => {
   const figures = ['Value', 'Extra', 'First', 'Second', 'Third'].map((title, index) => ({
+    key: title,
     title,
     phone: index >= 2,
     format: 'number' as const,
     get: () => index,
   }));
-  const label = { title: 'Label', get: (row: string) => row };
-  const props = { sections: [], total: 'Total', empty: 'Empty' };
+  const label = { key: 'label', title: 'Label', get: (row: string) => row };
+  const props = { sections: [], total: 'Total', empty: 'Empty', query: {} };
   const small = renderToStaticMarkup(
     createElement(Table<string>, { ...props, columns: [label, ...figures.slice(0, 3)] }),
   );
   assert.doesNotMatch(small, /wide-only|phone-only/);
   const large = renderToStaticMarkup(createElement(Table<string>, { ...props, columns: [label, ...figures] }));
   assert.deepEqual(
-    [...large.matchAll(/<th scope="col" class="wide-only">([^<]+)<\/th>/g)].map((match) => match[1]),
+    columnLinks(large)
+      .filter(({ attributes }) => attributes?.includes('wide-only'))
+      .map(({ title }) => title),
     ['Extra', 'Third'],
   );
+});
+
+test('table links preserve unrelated and repeated query values when changing sort or folds', () => {
+  const unrelated = { period: '2028', tag: ['', 'ZQ&+'], note: 'ZQ?#' };
+  const sort = { column: 'ZQ column', direction: 'desc' } as const;
+  const first = 'ZQ &/?';
+  const second = 'ZQ+2';
+  let query = follow(writeTableAddress(unrelated, { section: first }));
+  query = follow(writeTableAddress(query, { section: second }));
+  query = follow(writeTableAddress(query, { sort }));
+  assert.deepEqual(readTableAddress(query), { sort, folded: new Set([first, second]) });
+  query = follow(writeTableAddress(query, { section: first }));
+  assert.deepEqual(readTableAddress(query), { sort, folded: new Set([second]) });
+  for (const [key, value] of Object.entries(unrelated)) assert.deepEqual(query[key], value);
+});
+
+test('value sorting keeps unknown values and cash last in each section without moving account headings or Total', () => {
+  const [holding] = sample.holdings;
+  const [first, second] = Object.keys(sample.history.accounts);
+  assert.ok(holding && first && second);
+  const data = {
+    ...sample,
+    holdings: [
+      { ...holding, symbol: 'ZQHIGH', quantity: 1, currency: 'USD', account: first },
+      { ...holding, symbol: 'ZQUNKNOWN', quantity: 1, currency: 'USD', account: first },
+      { ...holding, symbol: 'ZQLOW', quantity: 1, currency: 'USD', account: first },
+      { ...holding, symbol: 'ZQOTHER', quantity: 1, currency: 'USD', account: second },
+    ],
+    market: { ...sample.market, closes: { ZQLOW: close(8), ZQOTHER: close(25), ZQHIGH: close(50) } },
+  };
+  const value = (html: string) => columnLinks(html).find(({ title }) => title === 'Value');
+  const original = render(data);
+  const ascending = render(data, follow(value(original)?.href));
+  const descending = render(data, follow(value(ascending)?.href));
+  const sections = (html: string) =>
+    [...html.matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
+      body?.match(/<th scope="rowgroup">.*?<\/span>([^<]+)/)?.[1],
+      [...(body?.matchAll(/<th scope="row">([^<]+)/g) ?? [])].map((match) => match[1]),
+    ]);
+  for (const [html, direction, known] of [
+    [ascending, 'ascending', ['ZQLOW', 'ZQHIGH']],
+    [descending, 'descending', ['ZQHIGH', 'ZQLOW']],
+  ] as const) {
+    assert.deepEqual(sections(html), [
+      [first, [...known, 'ZQUNKNOWN', 'Cash']],
+      [second, ['ZQOTHER', 'Cash']],
+    ]);
+    assert.equal(value(html)?.attributes, ` aria-sort="${direction}"`);
+    assert.equal(html.match(/<tfoot><tr>.*?<\/tr>/)?.[0], original.match(/<tfoot><tr>.*?<\/tr>/)?.[0]);
+  }
+  const invalid = render(data, follow(writeTableAddress({}, { sort: { column: 'ZQmissing', direction: 'asc' } })));
+  assert.deepEqual(sections(invalid), sections(original));
+  assert.doesNotMatch(invalid, /aria-sort=/);
+});
+
+test('folding a section hides only its rows and leaves its heading and figures available to reopen it', () => {
+  const query = follow(writeTableAddress({ period: '2028' }, { sort: { column: 'symbol', direction: 'desc' } }));
+  const original = render(sample, query);
+  const first = /<tbody><tr><th scope="rowgroup"><a href="([^"]+)" aria-expanded="true">.*?<\/th>(.*?)<\/tr>/.exec(
+    original,
+  );
+  assert.ok(first);
+  const foldedQuery = follow(first[1]);
+  assert.equal(foldedQuery.period, query.period);
+  assert.deepEqual(readTableAddress(foldedQuery).sort, readTableAddress(query).sort);
+  const folded = render(sample, foldedQuery);
+  const closed =
+    /<tbody><tr><th scope="rowgroup"><a href="([^"]+)" aria-expanded="false">.*?<\/th>(.*?)<\/tr>(.*?)<\/tbody>/.exec(
+      folded,
+    );
+  assert.ok(closed?.[3]);
+  assert.equal(closed[2], first[2]);
+  assert.doesNotMatch(closed[3], /<th scope="row">/);
+  assert.equal((folded.match(/aria-expanded="true"/g) ?? []).length, 1);
+  assert.equal(render(sample, follow(closed[1])), original);
 });
