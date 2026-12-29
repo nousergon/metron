@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { type NextRequest, NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server.js';
 
 export function proxy(request: NextRequest) {
   const nonce = randomBytes(16).toString('base64');
@@ -13,4 +13,4 @@ export function proxy(request: NextRequest) {
 }
 
 // Every address that can answer with a page, also one that is not found.
-export const config = { matcher: ['/((?!_next/static/).*)'] };
+export const config = { matcher: ['/((?!_next/static/).*)', '/'] };
