@@ -14,8 +14,8 @@ One row per folder. A folder arrives with the first file that needs it.
 | `src/brokers`     | Fetching and reading broker reports          |
 | `src/features`    | One folder per page                          |
 | `src/parts`       | What several pages show                      |
-| `scripts`         | Checks and staging for the release wheel    |
-| `packaging`       | The wheel backend and installed launcher    |
+| `scripts`         | Checks and staging for the release wheel     |
+| `packaging`       | The wheel backend and installed launcher     |
 | `test/answers`    | Invented input with the right result         |
 
 ## Server release
