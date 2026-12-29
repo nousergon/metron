@@ -16,6 +16,8 @@ export type Row = {
 
 type Detail = Row & { cost?: number };
 
+const zeroCost = 'Cost is zero.';
+
 function figure(value: number | null | undefined, unavailable: string, partial?: string): Figure {
   if (value == null || !Number.isFinite(value)) {
     return { value: null, reason: partial ? `${unavailable} ${partial}` : unavailable };
@@ -39,11 +41,12 @@ function heading(name: string, rows: readonly Detail[]): Row {
   const gain = sum(rows, 'gain');
   const cost = rows.reduce((total, row) => total + (row.cost ?? 0), 0);
   const share = gain.amount !== null && Number.isFinite(cost) && cost !== 0 ? gain.amount / cost : null;
+  const shareReason = Number.isFinite(gain.amount) && cost === 0 ? zeroCost : 'Gain or its cost basis unavailable.';
   return {
     name,
     value: figure(value.amount, 'No usable value sum.', value.partial),
     gain: figure(gain.amount, 'No usable gain sum.', gain.partial),
-    share: figure(share, 'Gain or its cost basis unavailable.', gain.partial),
+    share: figure(share, shareReason, gain.partial),
   };
 }
 
@@ -63,7 +66,7 @@ export function calculate({ holdings, market, history }: Input) {
         name: one.symbol,
         value: figure(one.value, priceReason),
         gain,
-        share: figure(one.gainShare, one.cost === 0 ? 'Cost is zero.' : gainReason),
+        share: figure(one.gainShare, one.cost === 0 ? zeroCost : gainReason),
         ...(typeof gain === 'number' && one.cost !== null ? { cost: one.cost } : {}),
       };
     });

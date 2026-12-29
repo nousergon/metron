@@ -120,9 +120,36 @@ test('unavailable quotes and evening cash never make an empty sum look like zero
     name: 'Cash',
     value: { value: null, reason: 'Cash unavailable for the last evening.' },
   });
-  for (const heading of [sections[0]?.heading, total]) {
-    same(heading, { value: { value: null }, gain: { value: null }, share: { value: null } });
+  for (const [heading, omitted] of [
+    [sections[0]?.heading, holding.symbol],
+    [total, `${holding.account}: ${holding.symbol}`],
+  ] as const) {
+    same(heading, {
+      value: { value: null },
+      gain: { value: null },
+      share: { value: null, reason: `Gain or its cost basis unavailable. Omitted: ${omitted}.` },
+    });
   }
+});
+
+test('zero known cost explains the missing gain percent even when a holding is omitted', () => {
+  const [priced, unpriced] = sample.holdings;
+  assert.ok(priced && unpriced);
+  const { sections, total } = calculate({
+    ...sample,
+    holdings: [
+      { ...priced, quantity: 1, currency: 'USD', cost: 0 },
+      { ...unpriced, account: priced.account, cost: 100 },
+    ],
+    market: { ...sample.market, closes: { [priced.symbol]: { close: 25, day: '2029-12-31' } } },
+  });
+  const section = sections.find(({ heading }) => heading.name === priced.account);
+  assert.deepEqual(section?.rows[0]?.share, { value: null, reason: 'Cost is zero.' });
+  assert.deepEqual(section?.heading.share, { value: null, reason: `Cost is zero. Omitted: ${unpriced.symbol}.` });
+  assert.deepEqual(total?.share, {
+    value: null,
+    reason: `Cost is zero. Omitted: ${priced.account}: ${unpriced.symbol}.`,
+  });
 });
 
 test('a small gain or loss gets a sign and colour only if it survives display rounding', () => {
