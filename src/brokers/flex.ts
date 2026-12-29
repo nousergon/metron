@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { readLine, type Statement } from '../data/statement.ts';
+import { marketSymbol } from './symbol.ts';
 
 type Fields = Record<string, string>;
 type Element = { name: string; fields: Fields; children: Element[]; text: string };
@@ -71,8 +72,8 @@ function cashKind(type: string | undefined, amount: number) {
 }
 
 /** A row that gives nothing here is counted as unknown: zero is no price and no amount. */
-function execution(row: Fields) {
-  const { symbol, currency, buySell } = row;
+function execution(row: Fields, symbol: string | undefined) {
+  const { currency, buySell } = row;
   if (buySell !== 'BUY' && buySell !== 'SELL') return [];
   const buy = buySell === 'BUY';
   const quantity = Math.abs(Number(row.quantity));
@@ -103,9 +104,9 @@ function execution(row: Fields) {
   return [{ ...trade, ...(inTrade && { fees: -commission }) }, ...separate];
 }
 
-function transaction(name: string, row: Fields) {
-  const { symbol, direction } = row;
-  if (name === 'Trade' && row.levelOfDetail === 'EXECUTION') return execution(row);
+function transaction(name: string, row: Fields, symbol: string | undefined) {
+  const { direction } = row;
+  if (name === 'Trade' && row.levelOfDetail === 'EXECUTION') return execution(row, symbol);
   if (name === 'CashTransaction') {
     const amount = Number(row.amount);
     const kind = cashKind(row.type, amount);
@@ -122,6 +123,22 @@ function transaction(name: string, row: Fields) {
 }
 
 function statement({ fields, children }: Element, account: Statement['account']): FlexStatement {
+  // The first stock row with an exchange wins, even if it comes after a position.
+  const listings = new Map<string, Fields>();
+  for (const section of children) {
+    for (const { fields: row } of section.children) {
+      const { assetCategory, conid, listingExchange } = row;
+      if (assetCategory !== 'STK' || !conid) continue;
+      const previous = listings.get(conid);
+      if (!previous || (listingExchange && !previous.listingExchange)) listings.set(conid, row);
+    }
+  }
+  const symbols = new Map<string, string>();
+  for (const [conid, { symbol, listingExchange }] of listings) {
+    if (!symbol?.trim()) throw new Error('Missing Flex stock symbol');
+    symbols.set(conid, marketSymbol(symbol, listingExchange));
+  }
+
   const sections = new Set(children.map((section) => section.name));
   const holdings = [];
   const openLots = [];
@@ -148,7 +165,8 @@ function statement({ fields, children }: Element, account: Statement['account'])
 
   for (const section of children) {
     for (const { name, fields: row } of section.children) {
-      const { symbol, currency, levelOfDetail: level } = row;
+      const { currency, levelOfDetail: level } = row;
+      const symbol = symbols.get(row.conid ?? '') ?? row.symbol;
       if (name === 'OpenPosition') {
         const position = { symbol, currency, quantity: money(row.position), cost: money(row.costBasisMoney) };
         if (!level || level === 'SUMMARY') {
@@ -180,7 +198,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
         });
         continue;
       }
-      const details = transaction(name, row);
+      const details = transaction(name, row, symbol);
       if (details.length) {
         const id = key(name, row);
         const date = day(row.dateTime || row.date || row.tradeDate);
@@ -199,7 +217,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
 
   const result = readLine({
     type: 'statement',
-    source: 'ibkr',
+    source: 'flex',
     account,
     day: day(fields.toDate),
     holdings: { complete: positionsKnown && (holdings.length > 0 || !openLots.length), rows: holdings },
