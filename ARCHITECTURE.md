@@ -10,6 +10,7 @@ One row per folder. A folder arrives with the first file that needs it.
 | `src/attribution` | The calculations of the attribution page     |
 | `src/data`        | Reading files                                |
 | `src/store`       | Postgres connections, steps and atomic input |
+| `src/jobs`        | Loading and storing scheduled calculations   |
 | `db`              | SQL steps in the order they run              |
 | `src/brokers`     | Fetching and reading broker reports          |
 | `src/features`    | One folder per page                          |
@@ -18,6 +19,8 @@ One row per folder. A folder arrives with the first file that needs it.
 | `test/answers`    | Invented input with the right result         |
 
 `node src/main.ts take-in` upgrades Postgres at `METRON_DATABASE_URL`, then reads statement and evening JSON lines from standard input. `src/store/take-in.ts` serializes imports and stores each run in one transaction. Only complete snapshots replace holdings or open lots; history and brought evenings only fill missing keys. A successful run prints one JSON line of counts, including distinct statement accounts and how many have incomplete snapshots after the run. A failure exits nonzero and reports the step or input line without its contents.
+
+`node src/main.ts evening --market DIR` uses the latest SPY history day. The job shares the Postgres transaction lock with `take-in` and rejects incomplete holdings snapshots, snapshots newer than the market day, and market days older than an `own` evening. It reads each held symbol and needed FX rate once through the Parquet reader. `src/core/evening.ts` values each account using only that day's closes and broker values and selects the transactions to count. If more than half of all holding rows remain unpriced, the job fails without writing. Otherwise it stores counted dates and `own` rows together. A rerun replaces only the current day and missed evenings stay gaps. Success prints one JSON line with numeric day (`YYYYMMDD`), account and unpriced holding counts, elapsed milliseconds, and peak resident memory in MB. Failure exits nonzero with a step diagnostic for the caller to handle and retry.
 
 `src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
 
