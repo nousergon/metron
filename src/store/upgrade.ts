@@ -1,7 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises';
 import type { Db } from './db.ts';
 
-const folder = new URL('../../db/', import.meta.url);
+// In the wheel the bundled command sits beside db/; in the source tree the SQL steps are two levels up.
+const folder = new URL(import.meta.url.endsWith('/main.mjs') ? './db/' : '../../db/', import.meta.url);
 
 /** Return any steps from a newer release and leave that database alone. */
 export async function upgrade(db: Db) {

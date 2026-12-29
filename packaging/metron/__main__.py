@@ -46,7 +46,7 @@ def main():
     args = iter(sys.argv[1:])
     for word in args:
         if word == "--":
-            words.extend([word, *args])
+            words.extend(args)
             break
         assignment = ASSIGNMENT.fullmatch(word)
         if assignment is None:
