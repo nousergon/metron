@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { promises as fs, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type TestContext, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { PGlite } from '@electric-sql/pglite';
+import { parquetWriteBuffer } from 'hyparquet-writer';
+import { recordEvening } from '../src/jobs/evening.ts';
+import { parsers } from '../src/store/db.ts';
+import { takeIn } from '../src/store/take-in.ts';
+import { upgrade } from '../src/store/upgrade.ts';
+
+const thursday = '2030-01-03';
+const friday = '2030-01-04';
+const sunday = '2030-01-06';
+const tuesday = '2030-01-08';
+const account = { id: 'ZQACCOUNT', portfolio: 'ZQPORTFOLIO', name: 'ZQ Private Name', taxType: null };
+const second = { ...account, id: 'ZQSECOND' };
+const holding = { symbol: 'ZQAA', currency: 'SEK', quantity: 2, cost: 180, value: null };
+const deposit = { key: 'ZQDEPOSIT', date: friday, kind: 'deposit', amount: 98562.31, currency: 'USD' };
+
+function market(t: TestContext) {
+  const folder = mkdtempSync(join(tmpdir(), 'evening-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  mkdirSync(join(folder, 'portfolio'));
+  mkdirSync(join(folder, 'rates'));
+  return folder;
+}
+
+function parquet(folder: string, file: string, currency: string, days: string[], closes: number[]) {
+  const absent = days.map(() => null);
+  writeFileSync(
+    join(folder, `${file}.parquet`),
+    new Uint8Array(
+      parquetWriteBuffer({
+        columnData: [
+          { name: 'day', data: days },
+          { name: 'close', data: closes, type: 'DOUBLE' },
+          { name: 'dividend', data: absent, type: 'DOUBLE' },
+          { name: 'split', data: absent, type: 'DOUBLE' },
+          { name: 'spin_off', data: absent, type: 'DOUBLE' },
+          { name: 'source', data: days.map(() => 'sample') },
+        ],
+        kvMetadata: [{ key: 'collector', value: JSON.stringify({ currency, first: days[0], last: days.at(-1) }) }],
+      }),
+    ),
+  );
+}
+
+function statement(who = account, holdings = [holding], transactions: (typeof deposit)[] = []) {
+  return JSON.stringify({
+    type: 'statement',
+    source: 'sample',
+    day: friday,
+    account: who,
+    holdings: { complete: true, rows: holdings },
+    openLots: { complete: true, rows: [] },
+    cash: [{ currency: holding.currency, amount: 50 }],
+    transactions,
+    closedLots: [],
+  });
+}
+
+async function database(t: TestContext) {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  return db;
+}
+
+async function snapshot(db: PGlite) {
+  return {
+    evenings: (await db.query<{ day: string; value: number | null }>('select * from evening order by day, account'))
+      .rows,
+    transactions: (await db.query('select key, counted_on from "transaction" order by key')).rows,
+  };
+}
+
+function equal(actual: unknown, expected: unknown, diagnostic: string) {
+  assert.ok(isDeepStrictEqual(actual, expected), diagnostic);
+}
+
+test('a Sunday run takes Friday closes and ignores later prices and transactions', async (t) => {
+  const db = await database(t);
+  await takeIn(db, statement());
+  await takeIn(db, statement(account, [holding], [deposit, { ...deposit, key: 'ZQLATER', date: tuesday }]));
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [thursday, friday], [250, 252]);
+  parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday, tuesday], [100, 140]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday, tuesday], [0.1, 0.2]);
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(sunday) });
+
+  equal(await recordEvening(db, folder), { day: 20300104, accounts: 1, withoutPrice: 0 }, 'wrong evening counts');
+  equal(
+    await snapshot(db),
+    {
+      evenings: [
+        {
+          account: account.id,
+          day: friday,
+          value: 20,
+          cost: 18,
+          cash: 5,
+          shares: { [holding.symbol]: 2 },
+          without_price: [],
+          origin: 'own',
+        },
+      ],
+      transactions: [
+        { key: deposit.key, counted_on: friday },
+        { key: 'ZQLATER', counted_on: null },
+      ],
+    },
+    'wrong Friday valuation or transaction day',
+  );
+});
+
+test('reruns preserve counted dates, replace the current row, and never fill a missed evening', async (t) => {
+  const db = await database(t);
+  const brought = JSON.stringify({
+    type: 'evening',
+    account: account.id,
+    day: thursday,
+    value: 11,
+    cost: null,
+    cash: null,
+    shares: null,
+  });
+  await takeIn(db, `${statement()}\n${brought}`);
+  await takeIn(db, statement(account, [holding], [deposit]));
+  const folder = market(t);
+  const benchmark = (days: string[]) =>
+    parquet(
+      folder,
+      'portfolio/SPY',
+      'USD',
+      days,
+      days.map(() => 250),
+    );
+  const prices = (closes: number[]) =>
+    parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday, tuesday], closes);
+  benchmark([friday]);
+  prices([100, 140]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday, tuesday], [0.1, 0.1]);
+
+  await recordEvening(db, folder);
+  const first = await snapshot(db);
+  await recordEvening(db, folder);
+  equal(await snapshot(db), first, 'unchanged rerun changed stored data');
+  prices([150, 140]);
+  await recordEvening(db, folder);
+  const replaced = await snapshot(db);
+  equal(
+    replaced.evenings.map((row) => row.value),
+    [11, 30],
+    'rerun did not replace only the current value',
+  );
+
+  benchmark([friday, '2030-01-07', tuesday]);
+  await recordEvening(db, folder);
+  const later = await snapshot(db);
+  equal(
+    later.evenings.map((row) => row.day),
+    [thursday, friday, tuesday],
+    'the missed evening was filled',
+  );
+  equal(later.evenings.slice(0, 2), replaced.evenings, 'an earlier evening changed');
+  equal(later.transactions, first.transactions, 'a counted date moved');
+
+  benchmark([friday]);
+  await assert.rejects(recordEvening(db, folder), /evening checking recorded day$/);
+  equal(await snapshot(db), later, 'an older market snapshot rewrote historical data');
+});
+
+test('more than half of holding rows missing the close leaves all accounts and transactions untouched', async (t) => {
+  const db = await database(t);
+  const missing = { ...holding, symbol: 'ZQBB' };
+  await takeIn(db, `${statement(account, [holding, missing])}\n${statement(second, [missing])}`);
+  await takeIn(db, statement(account, [holding, missing], [deposit]));
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
+  parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday], [100]);
+  parquet(folder, `portfolio/${missing.symbol}`, missing.currency, [thursday, tuesday], [120, 150]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday], [0.1]);
+  const before = await snapshot(db);
+  await assert.rejects(recordEvening(db, folder), /evening waiting for market closes$/);
+  equal(await snapshot(db), before, 'the unready collector caused a write');
+  parquet(folder, `portfolio/${missing.symbol}`, missing.currency, [friday], [120]);
+  equal(
+    await recordEvening(db, folder),
+    { day: 20300104, accounts: 2, withoutPrice: 0 },
+    'collector retry did not finish',
+  );
+});
+
+test('shared and missing symbols are each loaded once and unrelated histories are not read', async (t) => {
+  const db = await database(t);
+  const missing = { ...holding, symbol: 'ZQBB' };
+  const spy = { ...holding, symbol: 'SPY', currency: 'USD' };
+  await takeIn(db, `${statement(account, [spy, holding, missing])}\n${statement(second, [holding, missing])}`);
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
+  parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday], [100]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday], [0.1]);
+  writeFileSync(join(folder, 'portfolio/ZQUNHELD.parquet'), 'not parquet');
+  const stat = t.mock.method(fs, 'stat');
+  equal(await recordEvening(db, folder), { day: 20300104, accounts: 2, withoutPrice: 2 }, 'incorrect coverage counts');
+  equal(
+    stat.mock.calls.map(({ arguments: [path] }) => path).sort(),
+    ['portfolio/SPY', `portfolio/${holding.symbol}`, `portfolio/${missing.symbol}`, `rates/${holding.currency}`]
+      .map((file) => join(folder, `${file}.parquet`))
+      .sort(),
+    'market history was read twice or unrelated history was read',
+  );
+});
+
+test('a failed write for the second account rolls back the first evening and its counted dates', async (t) => {
+  const db = await database(t);
+  await takeIn(db, `${statement()}\n${statement(second)}`);
+  await takeIn(db, statement(account, [holding], [deposit]));
+  await db.query("alter table evening add check (account <> 'ZQSECOND')");
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
+  parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday], [100]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday], [0.1]);
+  const before = await snapshot(db);
+  await assert.rejects(recordEvening(db, folder), /evening writing evenings$/);
+  equal(await snapshot(db), before, 'a failed write left a partial evening');
+});
+
+test('the command prints numeric metrics but not rejected broker or database details', (t) => {
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
+  parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday], [100]);
+  parquet(folder, `rates/${holding.currency}`, 'USD', [friday], [0.1]);
+  const broker = 'ZQBROKERANSWER';
+  // Run the real entry point with only its connection factory replaced by an in-process Postgres.
+  const dbUrl = new URL('../src/store/db.ts', import.meta.url).href;
+  const source = `import { PGlite } from ${JSON.stringify(import.meta.resolve('@electric-sql/pglite'))};
+    import { parsers } from ${JSON.stringify(`${dbUrl}?parsers`)};
+    import { upgrade } from ${JSON.stringify(new URL('../src/store/upgrade.ts', import.meta.url).href)};
+    import { takeIn } from ${JSON.stringify(new URL('../src/store/take-in.ts', import.meta.url).href)};
+    export async function open() {
+      const db = new PGlite({ parsers });
+      await upgrade(db);
+      await takeIn(db, ${JSON.stringify(statement())});
+      if (process.env.METRON_DATABASE_URL === 'ZQBAD') {
+        await db.exec(\`create function reject_evening() returns trigger language plpgsql as $$
+          begin raise exception '${broker} ${account.id} ${account.name} ${holding.symbol} ${deposit.amount}'; end;
+          $$; create trigger reject_evening before insert on evening for each row execute function reject_evening();\`);
+      }
+      return { query: db.query.bind(db), end: () => db.close() };
+    }`;
+  const hook = `import { registerHooks } from 'node:module';
+    registerHooks({ load(url, context, next) {
+      if (url === ${JSON.stringify(dbUrl)}) return { format: 'module', shortCircuit: true, source: ${JSON.stringify(source)} };
+      return next(url, context);
+    } });`;
+  const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url));
+  const run = (url: string) =>
+    spawnSync(
+      process.execPath,
+      ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, entry, 'evening', '--market', folder],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, METRON_DATABASE_URL: url },
+      },
+    );
+  const good = run('ZQGOOD');
+  assert.equal(good.status, 0, 'the evening command failed');
+  assert.ok(
+    !good.stderr &&
+      /^\{"day":20300104,"accounts":1,"withoutPrice":0,"milliseconds":\d+,"peakMb":\d+(\.\d+)?\}\n$/.test(good.stdout),
+    'expected one line of numeric metrics',
+  );
+  const bad = run('ZQBAD');
+  assert.equal(bad.status, 1, 'rejected data did not fail the command');
+  const printed = bad.stdout + bad.stderr;
+  for (const value of [broker, account.id, account.name, holding.symbol, String(deposit.amount)]) {
+    assert.ok(!printed.includes(value), 'the command printed a private value');
+  }
+  assert.ok(!bad.stdout && bad.stderr === 'Error: evening writing evenings\n', 'expected only a safe step diagnostic');
+});

@@ -1,28 +1,48 @@
+import { resourceUsage } from 'node:process';
 import { arrayBuffer } from 'node:stream/consumers';
+import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { open } from './store/db.ts';
 import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
+const [, , verb, option, market] = process.argv;
+const command = verb === 'evening' ? 'evening' : 'take-in';
+const started = performance.now();
 let at = 'arguments';
 try {
-  if (process.argv.length !== 3 || process.argv[2] !== 'take-in') throw new Error();
+  if (command === 'evening') {
+    if (process.argv.length !== 5 || option !== '--market' || !market) throw new Error();
+  } else if (process.argv.length !== 3 || verb !== 'take-in') throw new Error();
   at = 'database connection';
   const url = process.env.METRON_DATABASE_URL;
   if (!url) throw new Error();
   const db = await open(url);
-  let counts: Awaited<ReturnType<typeof takeIn>>;
+  let counts: Awaited<ReturnType<typeof takeIn>> | Awaited<ReturnType<typeof recordEvening>>;
   try {
     at = 'database upgrade';
     if ((await upgrade(db)).unknown.length) throw new Error();
-    at = 'standard input';
-    const input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await arrayBuffer(process.stdin));
-    at = 'import';
-    counts = await takeIn(db, input);
+    if (command === 'evening' && market) {
+      counts = await recordEvening(db, market);
+    } else {
+      at = 'standard input';
+      const input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await arrayBuffer(process.stdin));
+      at = 'import';
+      counts = await takeIn(db, input);
+    }
+    at = 'database close';
   } finally {
     await db.end();
   }
-  console.log(JSON.stringify(counts));
+  console.log(
+    JSON.stringify(
+      command === 'evening'
+        ? { ...counts, milliseconds: Math.round(performance.now() - started), peakMb: resourceUsage().maxRSS / 1024 }
+        : counts,
+    ),
+  );
 } catch (error) {
-  console.error(error instanceof TakeInError ? error.message : `Error: take-in ${at}`);
+  console.error(
+    error instanceof TakeInError || error instanceof EveningJobError ? error.message : `Error: ${command} ${at}`,
+  );
   process.exitCode = 1;
 }
