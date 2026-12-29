@@ -33,6 +33,7 @@ export type PriceFrom = 'quote' | 'close' | 'broker' | null;
 
 export type HoldingValue = {
   symbol: string;
+  quantity: number;
   price: number | null;
   priceDay: string | null;
   priceFrom: PriceFrom;
@@ -130,6 +131,7 @@ export function values(input: ValuesInput): ValuesResult {
 
     holdings.push({
       symbol: holding.symbol,
+      quantity: holding.quantity,
       price,
       priceDay,
       priceFrom,
