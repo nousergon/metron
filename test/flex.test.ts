@@ -44,6 +44,60 @@ test('summary positions with and without a level exclude individual lots', () =>
   });
 });
 
+test('a foreign holding, its lots, purchase and dividend use the same listing symbol', () => {
+  const listed = 'symbol="ZQAB" currency="EUR" listingExchange="SBF"';
+  const result = read(`<CashTransactions>
+    <CashTransaction ${date} type="Dividends" symbol="ZQAB" currency="USD" amount="2"/>
+  </CashTransactions><OpenPositions>
+    <OpenPosition ${listed} position="2"/>
+    <OpenPosition ${listed} levelOfDetail="LOT" position="2"/>
+  </OpenPositions><Trades>
+    <Trade ${listed} ${date} levelOfDetail="EXECUTION" buySell="BUY" quantity="2" tradePrice="6"/>
+    <Lot ${listed} ${date} quantity="1"/>
+  </Trades><Transfers/>`);
+  same(result, {
+    source: 'flex',
+    holdings: { rows: [{ symbol: 'ZQAB.PA' }] },
+    openLots: { rows: [{ symbol: 'ZQAB.PA' }] },
+    closedLots: [{ symbol: 'ZQAB.PA' }],
+    transactionsComplete: true,
+    transactions: [
+      { kind: 'dividend', symbol: 'ZQAB.PA', currency: 'USD' },
+      { kind: 'buy', symbol: 'ZQAB.PA', currency: 'EUR' },
+    ],
+  });
+  assert.deepEqual(result.unknownTypes, {});
+});
+
+test('same-ticker US and Canadian holdings stay separate and cannot resolve a dividend uniquely', () => {
+  const result = read(`<OpenPositions>
+    <OpenPosition ${stock} position="2"/>
+    <OpenPosition symbol="ZQAB" currency="CAD" listingExchange="TSE" position="3"/>
+  </OpenPositions><CashTransactions>
+    <CashTransaction ${date} type="Dividends" symbol="ZQAB" currency="EUR" amount="2"/>
+  </CashTransactions>`);
+  same(result, {
+    holdings: {
+      rows: [
+        { symbol: 'ZQAB', quantity: 2 },
+        { symbol: 'ZQAB.TO', quantity: 3 },
+      ],
+    },
+    transactions: [{ kind: 'dividend', symbol: 'ZQAB.EUR' }],
+  });
+});
+
+test('unmapped Flex exchanges are counted by code, not by ticker or execution venue', () => {
+  const result = read(`<OpenPositions>
+    <OpenPosition symbol="ZQAA" currency="EUR" listingExchange="ZQEX" position="1"/>
+    <OpenPosition symbol="ZQBB" currency="CAD" listingExchange="ZQEX" position="1"/>
+  </OpenPositions><Trades>
+    <Trade ${stock} ${date} levelOfDetail="EXECUTION" exchange="ZQVENUE" buySell="BUY" quantity="1" tradePrice="2"/>
+  </Trades>`);
+  same(result.holdings.rows, [{ symbol: 'ZQAA.EUR' }, { symbol: 'ZQBB.TO' }]);
+  assert.deepEqual(result.unknownTypes, { ZQEX: 2 });
+});
+
 test('a lot alone does not assert an empty summary and vice versa', () => {
   for (const level of ['LOT', 'SUMMARY']) {
     const result = read(

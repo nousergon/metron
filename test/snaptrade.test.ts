@@ -27,8 +27,8 @@ test('cash equivalents remain holdings but reduce only cash of their own currenc
     holdings: {
       complete: true,
       rows: [
-        { symbol: 'ZQAA', quantity: 2.5, cost: 10.25, currency: 'CAD', value: 12.5 },
-        { symbol: 'ZQBB', value: 12.5 },
+        { symbol: 'ZQAA.TO', quantity: 2.5, cost: 10.25, currency: 'CAD', value: 12.5 },
+        { symbol: 'ZQBB.TO', value: 12.5 },
       ],
     },
     cash: [
@@ -37,6 +37,71 @@ test('cash equivalents remain holdings but reduce only cash of their own currenc
     ],
     openLots: { complete: false, rows: [] },
   });
+});
+
+test('a foreign holding, its tax lot, purchase and dividend use the same listing symbol', () => {
+  const listed = { ...instrument, exchange: 'XPAR', currency: 'EUR' };
+  const position = {
+    instrument: { ...listed, symbol: 'ZQAA.PA' },
+    currency: 'EUR',
+    units: '2',
+    tax_lots: [{ quantity: '2', cost_basis: '12', original_purchase_date: date }],
+  };
+  const purchase = { ...buy, instrument: listed, priced_in: { kind: 'cash', code: 'EUR' } as const };
+  const dividend = { ...buy, type: 'DIVIDEND', id: 'ZQDividend', amount: '2' };
+  const result = readAccount({ ...answers, positions: [position], transactions: [purchase, dividend] }, account);
+  same(result, {
+    holdings: { rows: [{ symbol: 'ZQAA.PA' }] },
+    openLots: { complete: true, rows: [{ symbol: 'ZQAA.PA', quantity: 2, cost: 12, acquired: '2030-04-02' }] },
+    transactionsComplete: true,
+    transactions: [
+      { kind: 'dividend', symbol: 'ZQAA.PA', currency: 'USD' },
+      { kind: 'buy', symbol: 'ZQAA.PA', currency: 'EUR' },
+    ],
+  });
+  assert.deepEqual(result.unknownTypes, {});
+});
+
+test('missing, partial or malformed tax lots do not replace the transaction history or invalidate holdings', () => {
+  const position = { instrument, currency: 'USD', units: '2' };
+  for (const tax_lots of [[], [{ quantity: '1' }], [{ quantity: '2', cost_basis: 'private value' }]]) {
+    const result = readAccount({ ...answers, positions: [{ ...position, tax_lots }], transactions: [buy] }, account);
+    same(result, { holdings: { complete: true }, openLots: { complete: false }, transactionsComplete: true });
+    assert.ok(!JSON.stringify(result).includes('private value'));
+  }
+});
+
+test('a dividend can use a later trade’s listing even when the share is no longer held', () => {
+  const purchase = {
+    ...buy,
+    instrument: { ...instrument, currency: 'JPY', exchange: 'XTKS' },
+    priced_in: { kind: 'cash', code: 'JPY' } as const,
+  };
+  const dividend = { ...buy, type: 'DIVIDEND', id: 'ZQDividend', amount: '2' };
+  same(readAccount({ ...answers, transactions: [purchase, dividend] }, account).transactions, [
+    { kind: 'dividend', symbol: 'ZQAA.T', currency: 'USD' },
+    { kind: 'buy', symbol: 'ZQAA.T', currency: 'JPY' },
+  ]);
+});
+
+test('unmapped SnapTrade exchanges are counted by code without losing readable fallback symbols', () => {
+  const listed = { ...instrument, exchange: 'ZQEX' };
+  const positions = [
+    { instrument, currency: 'USD', units: '1' },
+    { instrument: listed, currency: 'CAD', units: '2' },
+  ];
+  const transactions = [{ ...buy, instrument: listed, priced_in: { kind: 'cash', code: 'CAD' } as const }];
+  const result = readAccount({ ...answers, positions, transactions }, account);
+  same(result, {
+    holdings: {
+      rows: [
+        { symbol: 'ZQAA', quantity: 1 },
+        { symbol: 'ZQAA.TO', quantity: 2 },
+      ],
+    },
+    transactions: [{ kind: 'buy', symbol: 'ZQAA.TO' }],
+  });
+  assert.deepEqual(result.unknownTypes, { ZQEX: 2 });
 });
 
 test('unrecognized account types are not assumed to be taxable', () => {
