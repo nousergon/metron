@@ -8,7 +8,6 @@ import type {
 } from 'snaptrade-typescript-sdk';
 import { readTransactions } from '../core/transactions.ts';
 import { readLine, type Statement } from '../data/statement.ts';
-import { reportSymbols, type SymbolRequest } from './symbol.ts';
 
 const types = {
   BUY: 'buy',
@@ -159,70 +158,7 @@ function taxType(raw: string | null | undefined) {
   return null;
 }
 
-function instrumentKey(instrument: AccountPosition['instrument']) {
-  return typeof instrument.id === 'string' && instrument.id.trim() ? instrument.id : undefined;
-}
-
-function instrumentCurrency(instrument: AccountPosition['instrument']) {
-  return typeof instrument.currency === 'string' ? instrument.currency : undefined;
-}
-
-function positionRequest(
-  instrument: AccountPosition['instrument'],
-  currency: string | null | undefined,
-): SymbolRequest {
-  return {
-    ticker: instrument.symbol,
-    exchange: instrument.exchange,
-    currency: instrumentCurrency(instrument),
-    payment: typeof currency === 'string' ? currency : undefined,
-    key: instrumentKey(instrument),
-    listing: true,
-    candidate: true,
-  };
-}
-
-function transactionRequest(
-  instrument: AccountPosition['instrument'],
-  payment: string,
-  candidate: boolean,
-): SymbolRequest {
-  return {
-    ticker: instrument.symbol,
-    exchange: instrument.exchange,
-    currency: instrumentCurrency(instrument),
-    payment,
-    key: instrumentKey(instrument),
-    listing: false,
-    candidate,
-  };
-}
-
-function positionLots(
-  taxLots: AccountPosition['tax_lots'],
-  symbol: string,
-  currency: string,
-): Statement['openLots']['rows'] | undefined {
-  if (!taxLots?.length) return;
-  try {
-    return taxLots.map((lot) => {
-      const size = number(lot.quantity);
-      const acquired = date(lot.original_purchase_date);
-      if (size === null || (lot.original_purchase_date != null && !acquired)) throw new Error();
-      return {
-        symbol,
-        currency,
-        quantity: lot.position_type === 'SHORT' ? -Math.abs(size) : size,
-        cost: number(lot.cost_basis),
-        acquired: acquired?.day ?? null,
-      };
-    });
-  } catch {
-    // Bad optional lot data cannot invalidate a readable holding.
-  }
-}
-
-function positions(answers: Answers, complete: boolean, symbols: ReturnType<typeof reportSymbols>) {
+function positions(answers: Answers, complete: boolean) {
   if (!Array.isArray(answers.balances)) throw new Error();
   const cash = new Map<string, number>();
   let known = complete;
@@ -241,34 +177,22 @@ function positions(answers: Answers, complete: boolean, symbols: ReturnType<type
       cash.set(code, amount);
     }
   }
-  const lots: Statement['openLots']['rows'] = [];
-  const rows = answers.positions.map(
-    ({ instrument, currency, units, cost_basis, price, cash_equivalent, tax_lots }) => {
-      const quantity = number(units);
-      if (!currency || quantity === null || (cash_equivalent !== undefined && typeof cash_equivalent !== 'boolean')) {
-        throw new Error();
-      }
-      const perShare = number(cost_basis);
-      const pricePerShare = number(price);
-      const cost = perShare === null ? null : quantity * perShare;
-      const value = pricePerShare === null ? null : quantity * pricePerShare;
-      if (cash_equivalent && quantity !== 0) {
-        const amount = cash.get(currency);
-        if (value === null || amount === undefined) known = false;
-        else cash.set(currency, amount - value);
-      }
-      const symbol = symbols.resolve(positionRequest(instrument, currency));
-      if (quantity !== 0) {
-        const reported = positionLots(tax_lots, symbol, currency);
-        if (reported) lots.push(...reported);
-      }
-      return { symbol, currency, quantity, cost, value };
-    },
-  );
+  const rows = answers.positions.map(({ instrument, currency, units, cost_basis, price, cash_equivalent }) => {
+    const quantity = number(units);
+    if (quantity === null || (cash_equivalent !== undefined && typeof cash_equivalent !== 'boolean')) throw new Error();
+    const perShare = number(cost_basis);
+    const pricePerShare = number(price);
+    const cost = perShare === null ? null : quantity * perShare;
+    const value = pricePerShare === null ? null : quantity * pricePerShare;
+    if (cash_equivalent && quantity !== 0) {
+      const amount = currency == null ? undefined : cash.get(currency);
+      if (value === null || amount === undefined || currency == null) known = false;
+      else cash.set(currency, amount - value);
+    }
+    return { symbol: instrument.symbol, currency, quantity, cost, value };
+  });
   return {
     holdings: { complete, rows },
-    // SnapTrade returns open tax lots only, so this snapshot can never be complete.
-    openLots: { complete: false, rows: lots },
     cash: known ? [...cash].map(([currency, amount]) => ({ currency, amount })) : null,
   };
 }
@@ -330,12 +254,9 @@ function transaction(one: Entry, account: string) {
   }
   const result = { ...base, ...row };
   const [validated] = readTransactions([{ ...result, account }]);
-  const cash = kind === 'interest-or-fee' || kind === 'deposit' || kind === 'withdrawal';
-  const request =
-    symbol && one.instrument ? transactionRequest(one.instrument, currency, !(kind === 'dividend' || cash)) : undefined;
   // A repeated page row can be dropped, but the statement day alone cannot identify a fill.
-  const identity = () => JSON.stringify([stableId ?? id, one.type, one.date, validated]);
-  return { row: result, request, identity };
+  const identity = JSON.stringify([stableId ?? id, one.type, one.date, validated]);
+  return { row: result, identity };
 }
 
 /** Turn one account's answers into a draft. Different broker keys are kept for take-in to reconcile. */
@@ -365,38 +286,22 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
       fresh &&
       sync?.holdings?.initial_sync_completed === true &&
       (sync.holdings.holdings_unavailable === false || sync.holdings.holdings_unavailable === undefined);
+    const snapshot = positions(answers, complete);
     const unknown = new Map<string, number>();
-    const symbols = reportSymbols();
-    for (const position of answers.positions) {
-      symbols.countExchange(position?.instrument?.exchange);
-      if (position?.instrument) symbols.note(positionRequest(position.instrument, position.currency));
-    }
-    const pending: (NonNullable<ReturnType<typeof transaction>> & { unknownType: string })[] = [];
+    const transactions = [];
     // The API sends newest first, including within a day; lots need oldest first.
     for (const one of answers.transactions.toReversed()) {
-      const type = typeof one?.type === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(one.type) ? one.type : 'unknown';
-      symbols.countExchange(one?.instrument?.exchange);
       try {
         const entry = transaction(one, account.id);
         if (entry) {
-          if (entry.request) symbols.note(entry.request);
-          pending.push({ ...entry, unknownType: type });
+          transactions.push(entry);
           continue;
         }
       } catch {
         // Keep readable transactions, but never call a partial history complete.
       }
+      const type = typeof one?.type === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(one.type) ? one.type : 'unknown';
       unknown.set(type, (unknown.get(type) ?? 0) + 1);
-    }
-    const snapshot = positions(answers, complete, symbols);
-    const transactions: typeof pending = [];
-    for (const entry of pending) {
-      try {
-        if (entry.request) entry.row.symbol = symbols.resolve(entry.request);
-        transactions.push(entry);
-      } catch {
-        unknown.set(entry.unknownType, (unknown.get(entry.unknownType) ?? 0) + 1);
-      }
     }
     // Reserve raw keys before suffixing, so a generated key cannot take another row's broker key.
     const used = new Set(transactions.map(({ row }) => row.key));
@@ -404,13 +309,12 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
     const rows = transactions.flatMap(({ row, identity }) => {
       const key = row.key;
       const group = byKey.get(key);
-      const id = identity();
       if (!group) {
-        byKey.set(key, { identities: new Set([id]), next: 2 });
+        byKey.set(key, { identities: new Set([identity]), next: 2 });
         return [row];
       }
-      if (group.identities.has(id)) return [];
-      group.identities.add(id);
+      if (group.identities.has(identity)) return [];
+      group.identities.add(identity);
       do {
         row.key = `${key}:${group.next++}`;
       } while (used.has(row.key));
@@ -419,14 +323,10 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
     });
     const statement = readLine({ ...empty, ...snapshot, transactions: rows });
     if (statement.type !== 'statement') throw new Error();
-    const unknownTypes = new Map(unknown);
-    for (const [code, count] of symbols.unknownExchanges()) {
-      unknownTypes.set(code, (unknownTypes.get(code) ?? 0) + count);
-    }
     return {
       ...statement,
       transactionsComplete: fresh && sync?.transactions?.initial_sync_completed === true && !unknown.size,
-      unknownTypes: Object.fromEntries(unknownTypes),
+      unknownTypes: Object.fromEntries(unknown),
     };
   } catch {
     return { ...empty, error: { step: 'readAccount', status: null } };
