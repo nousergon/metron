@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { readLine, type Statement } from '../data/statement.ts';
-import { needsDividendListing, reportSymbols } from './symbol.ts';
 
 type Fields = Record<string, string>;
 type Element = { name: string; fields: Fields; children: Element[]; text: string };
@@ -130,8 +129,6 @@ function statement({ fields, children }: Element, account: Statement['account'])
   const transactions = [];
   const cash = [];
   const unknown = new Map<string, number>();
-  const resolve = reportSymbols(unknown);
-  const dividends: (() => void)[] = [];
   const occurrences = new Map<string, number>();
   const hasLots = children.some((section) => section.children.some((row) => row.name === 'Lot'));
   let positionsKnown = sections.has('OpenPositions');
@@ -151,34 +148,29 @@ function statement({ fields, children }: Element, account: Statement['account'])
 
   for (const section of children) {
     for (const { name, fields: row } of section.children) {
-      const { symbol: ticker, currency, listingExchange: exchange, levelOfDetail: level } = row;
-
-      if (name === 'OpenPosition' && (!level || level === 'SUMMARY' || level === 'LOT')) {
-        const position = {
-          symbol: resolve({ ticker, currency, exchange }, 'listing'),
-          currency,
-          quantity: money(row.position),
-          cost: money(row.costBasisMoney),
-        };
-        if (level !== 'LOT') {
+      const { symbol, currency, levelOfDetail: level } = row;
+      if (name === 'OpenPosition') {
+        const position = { symbol, currency, quantity: money(row.position), cost: money(row.costBasisMoney) };
+        if (!level || level === 'SUMMARY') {
           holdings.push({ ...position, value: money(row.positionValue) });
-        } else {
-          openLots.push({ ...position, acquired: day(row.openDateTime) || null });
+          continue;
         }
-        continue;
+        if (level === 'LOT') {
+          openLots.push({ ...position, acquired: day(row.openDateTime) || null });
+          continue;
+        }
       }
       if (name === 'CashReportCurrency') {
         if (currency !== 'BASE_SUMMARY') cash.push({ currency, amount: money(row.endingCash) });
         continue;
       }
-      const listing = { ticker, settlement: currency, exchange };
       if (name === 'Lot' || (name === 'Trade' && level === 'CLOSED_LOT')) {
         if (name === 'Trade' && hasLots) continue;
         const cost = money(row.cost);
         const gain = money(row.fifoPnlRealized);
         closedLots.push({
           key: key('Lot', row),
-          symbol: resolve(listing, 'listing'),
+          symbol,
           currency,
           quantity: Math.abs(money(row.quantity) ?? Number.NaN),
           acquired: day(row.openDateTime) || null,
@@ -194,18 +186,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
         const date = day(row.dateTime || row.date || row.tradeDate);
         for (const [index, one] of details.entries()) {
           // The second one is the commission of the same trade.
-          const entry = { key: index ? `${id}:commission` : id, date, currency, ...one };
-          if ('symbol' in entry && entry.symbol) {
-            if (entry.kind === 'dividend' && needsDividendListing(ticker, exchange)) {
-              // Another row can identify the listing later in the report.
-              dividends.push(() => {
-                entry.symbol = resolve(listing, 'dividend');
-              });
-            } else {
-              entry.symbol = resolve(listing, name === 'CashTransaction' ? undefined : 'listing');
-            }
-          }
-          transactions.push(entry);
+          transactions.push({ key: index ? `${id}:commission` : id, date, currency, ...one });
         }
         continue;
       }
@@ -216,10 +197,9 @@ function statement({ fields, children }: Element, account: Statement['account'])
     }
   }
 
-  for (const resolveDividend of dividends) resolveDividend();
   const result = readLine({
     type: 'statement',
-    source: 'flex',
+    source: 'ibkr',
     account,
     day: day(fields.toDate),
     holdings: { complete: positionsKnown && (holdings.length > 0 || !openLots.length), rows: holdings },
