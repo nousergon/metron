@@ -1,7 +1,12 @@
 import type { PricesNowResult } from '../../core/prices-now.ts';
+import { Refresh } from '../../parts/refresh.tsx';
 import { Table } from '../../parts/table.tsx';
 import { calculate, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
+
+export function refreshPauseMs(state: PricesNowResult['state']) {
+  return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
+}
 
 function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
   if (at) {
@@ -27,6 +32,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const { status, ...table } = calculate(data);
   return (
     <>
+      <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
       <Table<Row>
