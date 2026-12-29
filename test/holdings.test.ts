@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { buildSync } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { sample } from '../src/data/sample.ts';
-import { calculate } from '../src/features/holdings/calculate.ts';
+import { sample, sampleAt } from '../src/data/sample.ts';
+import { calculate, type Row } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
@@ -31,6 +31,8 @@ const { Holdings, Table } = module.exports as {
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
   Table: typeof import('../src/parts/table.tsx').Table;
 };
+
+const market = { now: sample.market.now, rates: sample.market.rates };
 
 function close(price: number) {
   return { close: price, day: '2029-12-31' };
@@ -65,6 +67,65 @@ function amount(value: unknown) {
   return value;
 }
 
+test('the price line distinguishes live, closing and late sample prices in New York', () => {
+  same(calculate(sample).sections[0]?.rows[0], { overnight: 0.01, sinceOpen: -0.005 });
+  assert.ok(render().includes('<p>Live prices, 10:58 in New York</p>'));
+  assert.ok(render(sampleAt('closed')).includes('<p>Closing prices of Wednesday, January 2</p>'));
+  assert.ok(render(sampleAt('late')).includes('<p>Prices of 10:58, the newest we have</p>'));
+});
+
+test('broker prices, older prices and suspect quotes explain their marks', () => {
+  const { quotes } = sample.market;
+  assert.ok(quotes?.ZQA && quotes.ZQB);
+  const data = {
+    ...sample,
+    market: {
+      ...sample.market,
+      quotes: {
+        ...quotes,
+        ZQA: { ...quotes.ZQA, suspect: true },
+        ZQB: { ...quotes.ZQB, day: '2029-12-31' },
+      },
+    },
+  };
+  const html = render(data);
+  assert.ok(html.includes('ZQA * (Suspect quote)'));
+  assert.ok(html.includes('ZQB * (2029-12-31)'));
+  assert.ok(html.includes('ZQE * (Broker price, 2029-12-31)'));
+  const { sections, total } = calculate(data);
+  const rows = sections.flatMap(({ rows }) => rows);
+  for (const symbol of ['ZQB', 'ZQE']) {
+    same(
+      rows.find((row) => row.name === symbol),
+      {
+        dayChange: { value: null },
+        dayShare: { value: null },
+        overnight: { value: null },
+        sinceOpen: { value: null },
+      },
+    );
+  }
+  const change = (symbol: string) => amount(rows.find((row) => row.name === symbol)?.dayChange);
+  const first = change('ZQA') + change('ZQC');
+  same(sections[0]?.heading.dayChange, { value: first, reason: 'Omitted: ZQB.' });
+  same(total?.dayChange, { value: first + change('ZQD'), reason: 'Omitted: ZQ1: ZQB, ZQ2: ZQE.' });
+});
+
+test('sample quotes and closing histories never replace the broker value of the fund', () => {
+  for (const moment of ['open', 'closed', 'late'] as const) {
+    const data = sampleAt(moment);
+    assert.equal(data.market.quotes?.ZQE, undefined);
+    assert.equal(data.market.histories?.ZQE, undefined);
+    const fund = data.holdings.find((one) => one.symbol === 'ZQE');
+    assert.ok(fund?.brokerValue);
+    const rows = calculate(data).sections.flatMap(({ rows }) => rows);
+    same(
+      rows.find((row) => row.name === fund.symbol),
+      { value: fund.brokerValue, note: 'Broker price, 2029-12-31' },
+    );
+  }
+});
+
 test('sample account values include the last evening cash and reconcile to Total to the cent', () => {
   const { sections, total } = calculate(sample);
   assert.ok(total);
@@ -74,6 +135,10 @@ test('sample account values include the last evening cash and reconcile to Total
     sections.map(({ heading }) => heading.name),
     Object.keys(sample.history.accounts),
   );
+  function measured(figure: Row['dayChange']) {
+    return amount(typeof figure === 'number' ? figure : figure?.value);
+  }
+  let previous = 0;
   for (const { heading, rows } of sections) {
     const evening = sample.history.accounts[heading.name]?.at(-1);
     assert.ok(evening);
@@ -81,7 +146,22 @@ test('sample account values include the last evening cash and reconcile to Total
     assert.equal(rows.length, sample.holdings.filter(({ account }) => account === heading.name).length + 1);
     const value = amount(heading.value);
     assert.equal(cents(value), cents(rows.reduce((sum, row) => sum + amount(row.value), 0)));
-    same(value, evening.cash + evening.holdings);
+    const basis = evening.cash + evening.holdings;
+    assert.ok(evening.cash > 0);
+    previous += basis;
+    const change = rows
+      .filter((row) => typeof row.dayChange === 'number')
+      .reduce((sum, row) => sum + amount(row.dayChange), 0);
+    same(value, basis + change);
+    same(measured(heading.dayChange), change);
+    same(measured(heading.dayShare), change / basis);
+  }
+  const change = sections.reduce((sum, { heading }) => sum + measured(heading.dayChange), 0);
+  same(measured(total.dayChange), change);
+  same(measured(total.dayShare), change / previous);
+  for (const row of [...sections.map(({ heading }) => heading), total]) {
+    assert.equal(row.overnight, undefined);
+    assert.equal(row.sinceOpen, undefined);
   }
   assert.equal(
     cents(amount(total.value)),
@@ -95,7 +175,7 @@ test('a cash-only account counts toward Total and a missing evening leaves it ma
   assert.ok(holding);
   const { sections, total } = calculate({
     holdings: [{ ...holding, quantity: 1, currency: 'USD' }],
-    market: { ...sample.market, closes: { [holding.symbol]: close(25) } },
+    market: { ...market, closes: { [holding.symbol]: close(25) } },
     history: { accounts: { ZQCASH: [{ cash: 50 }] } },
   });
   assert.deepEqual(sections[0]?.rows, [{ name: 'Cash', value: 50 }]);
@@ -122,7 +202,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
       { ...other, account: second, quantity: 1, currency: 'USD', cost: secondCost },
     ],
     market: {
-      ...sample.market,
+      ...market,
       closes: {
         [priced.symbol]: close(firstPrice),
         [other.symbol]: close(secondPrice),
@@ -160,7 +240,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
   assert.match(
     html,
-    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td><\/td>){2}(?:<td class="wide-only"><\/td>){2}<\/tr>(?!<tr[^>]*row-more)/,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){8}<\/tr>(?!<tr[^>]*row-more)/,
   );
 });
 
@@ -169,7 +249,7 @@ test('unavailable quotes and evening cash never make an empty sum look like zero
   assert.ok(holding);
   const { sections, total } = calculate({
     holdings: [holding],
-    market: { ...sample.market, closes: {} },
+    market: { ...market, closes: {} },
     history: { accounts: { [holding.account]: [{ cash: 100 }, { cash: null }] } },
   });
   same(sections[0]?.rows.at(-1), {
@@ -197,7 +277,7 @@ test('zero known cost explains the missing gain percent even when a holding is o
       { ...priced, quantity: 1, currency: 'USD', cost: 0 },
       { ...unpriced, account: priced.account, cost: 100 },
     ],
-    market: { ...sample.market, closes: { [priced.symbol]: close(25) } },
+    market: { ...market, closes: { [priced.symbol]: close(25) } },
   });
   const section = sections.find(({ heading }) => heading.name === priced.account);
   assert.deepEqual(section?.rows[0]?.share, { value: null, reason: 'Cost is zero.' });
@@ -222,14 +302,15 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
     ...sample,
     holdings: cases.map(([symbol]) => ({ ...holding, symbol, cost, quantity: 1, currency: 'USD' })),
     market: {
-      ...sample.market,
+      ...market,
       closes: Object.fromEntries(cases.map(([symbol, gain]) => [symbol, close(cost + gain)])),
     },
   });
   for (const [symbol, , sign, colour, dollars, percent] of cases) {
     const row = html.split(`<span class="wide-only">${symbol}</span></th>`)[1]?.split('</tr>')[0];
-    const cell = (text: string) => `<td><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
-    assert.ok(row?.includes(cell(`$${dollars}`) + cell(`${percent}%`)), row);
+    const cell = (text: string, hidden = false) =>
+      `<td${hidden ? ' class="wide-only"' : ''}><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
+    assert.ok(row?.includes(cell(`$${dollars}`, true) + cell(`${percent}%`)), row);
   }
 });
 
@@ -242,7 +323,11 @@ test('the root feature shows column headings and only an empty message when noth
     [
       ['Symbol', false],
       ['Value', false],
-      ['Gain ($)', false],
+      ['Day ($)', true],
+      ['Day (%)', false],
+      ['Before open (%)', true],
+      ['Since open (%)', true],
+      ['Gain ($)', true],
       ['Gain (%)', false],
       ['Shares', true],
       ['Cost', true],
@@ -250,7 +335,7 @@ test('the root feature shows column headings and only an empty message when noth
   );
   assert.match(
     html,
-    /<td class="wide-only" colSpan="6">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
+    /<td class="wide-only" colSpan="10">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
   );
 });
 
@@ -261,7 +346,7 @@ test('phone details open from each row name, not from a separate More control', 
   const data = {
     ...sample,
     holdings: [{ ...holding, quantity: 1.25, cost: 80, currency: 'SEK' }],
-    market: { closes: {}, rates: { SEK: 0.1 } },
+    market: { now: market.now, closes: {}, rates: { SEK: 0.1 } },
   };
   const html = render(data);
   const links = columnLinks(html);
@@ -303,7 +388,7 @@ test('missing cost leaves account and total costs partial, even when market valu
       { ...known, cost: 80, currency: 'USD' },
       { ...unknown, cost: null, currency: 'USD', account: known.account },
     ],
-    market: { closes: {}, rates: {} },
+    market: { now: market.now, closes: {}, rates: {} },
   });
   const section = sections.find(({ heading }) => heading.name === known.account);
   assert.deepEqual(section?.rows[1]?.cost, { value: null, reason: 'Cost unavailable in dollars.' });
@@ -360,7 +445,7 @@ test('value sorting keeps unknown values and cash last in each section without m
       { ...holding, symbol: 'ZQLOW', quantity: 1, currency: 'USD', account: first },
       { ...holding, symbol: 'ZQOTHER', quantity: 1, currency: 'USD', account: second },
     ],
-    market: { ...sample.market, closes: { ZQLOW: close(8), ZQOTHER: close(25), ZQHIGH: close(50) } },
+    market: { ...market, closes: { ZQLOW: close(8), ZQOTHER: close(25), ZQHIGH: close(50) } },
   };
   const value = (html: string) => columnLinks(html).find(({ title }) => title === 'Value');
   const original = render(data);

@@ -1,5 +1,6 @@
 import type { Observation } from '../core/account-return.ts';
 import { lots, positions } from '../core/lots.ts';
+import type { PricesNowInput, PricesNowResult, QuoteNow } from '../core/prices-now.ts';
 import type { Transaction } from '../core/transactions.ts';
 import { type Close, values } from '../core/values.ts';
 
@@ -74,4 +75,33 @@ function portfolio() {
   return { holdings: all, history: { accounts, transactions }, market: { closes, rates } };
 }
 
-export const sample = portfolio();
+const data = portfolio();
+
+export function sampleAt(moment: PricesNowResult['state']) {
+  const { closes } = data.market;
+  const day = '2030-01-02';
+  const at = `${day}T10:58:00-05:00`;
+  const time = { open: '11:00', closed: '17:00', late: '12:00' }[moment];
+  const quotes: Record<string, QuoteNow> = {};
+  const histories: Record<string, Close[]> = {};
+  for (const { symbol, currency } of securities) {
+    const close = closes[symbol];
+    if (!close) continue;
+    const previous = close.close;
+    const open = previous * 1.01;
+    const last = open * 0.995;
+    quotes[symbol] = { day, at, previous, open, last, currency };
+    if (moment === 'closed') {
+      histories[symbol] = [close, { day, close: last }];
+    }
+  }
+  const prices: PricesNowInput = {
+    now: `${day}T${time}:00-05:00`,
+    indexQuote: { day, at, last: 100 },
+    quotes,
+    histories,
+  };
+  return { ...data, market: { ...data.market, ...prices } };
+}
+
+export const sample = sampleAt('open');
