@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,34 @@ class PackagingTests(unittest.TestCase):
                 status = cli.main(["serve", "SECRET=/metron/secret"])
         self.assertEqual(status, 1)
         self.assertEqual(error.getvalue(), "SECRET\n")
+
+    def test_an_assignment_without_a_parameter_name_names_only_its_variable(self) -> None:
+        error = io.StringIO()
+        with mock.patch.object(cli, "read_parameter", side_effect=RuntimeError("private detail")) as reader:
+            with redirect_stderr(error):
+                status = cli.main(["serve", "SECRET=/"])
+        self.assertEqual(status, 1)
+        self.assertEqual(error.getvalue(), "SECRET\n")
+        reader.assert_called_once_with("/")
+
+    def test_an_argument_separator_stops_wrapper_options(self) -> None:
+        node, parameters, words = cli.parse_arguments(
+            ["take-in", "--", "--node", "x", "A=/one", "--node=/bad"]
+        )
+        self.assertIsNone(node)
+        self.assertEqual(parameters, [])
+        self.assertEqual(words, ["take-in", "--node", "x", "A=/one", "--node=/bad"])
+
+    def test_aws_cli_cannot_write_history(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout=json.dumps({"Parameter": {"Value": "secret-value"}}),
+            stderr="",
+        )
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as run:
+            self.assertEqual(cli.read_parameter("/metron/secret"), "secret-value")
+        self.assertEqual(run.call_args.kwargs["env"]["AWS_CLI_HISTORY_FILE"], os.devnull)
 
     def test_serve_runs_the_web_part_and_other_words_run_the_command_with_real_node(self) -> None:
         node = shutil.which("node")

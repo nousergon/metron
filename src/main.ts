@@ -7,13 +7,8 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 
 function webServer(): string {
-  const candidates = [
-    join(here, 'web', 'server.js'),
-    join(here, '..', '.next', 'standalone', 'server.js'),
-    join(here, '..', '..', '.next', 'standalone', 'server.js'),
-  ];
-  const found = candidates.find((one) => existsSync(one));
-  if (!found) throw new Error('web part not found');
+  const found = join(here, 'web', 'server.js');
+  if (!existsSync(found)) throw new Error('web part not found');
   return found;
 }
 
@@ -59,14 +54,14 @@ async function stop(child: ChildProcess): Promise<void> {
   }
 }
 
-async function waitForPage(port: number, child: ChildProcess, ms = 30000): Promise<Response> {
+async function waitForPage(port: number, child: ChildProcess, ms = 30000): Promise<string> {
   const until = Date.now() + ms;
   let last: unknown;
   while (Date.now() < until) {
     if (ended(child)) throw new Error('web part ended before it answered');
     try {
       const response = await fetch(`http://127.0.0.1:${port}/`);
-      if (response.ok) return response;
+      if (response.ok) return await response.text();
       await response.body?.cancel();
       last = new Error(`web part answered ${response.status}`);
     } catch (error) {
@@ -92,8 +87,10 @@ async function check(): Promise<void> {
     stdio: 'ignore',
   });
   try {
-    const response = await waitForPage(port, child);
-    await response.text();
+    const body = await waitForPage(port, child);
+    if (body.includes('Could not show') || !body.includes('About Metron')) {
+      throw new Error('sample page did not render');
+    }
   } finally {
     await stop(child);
   }

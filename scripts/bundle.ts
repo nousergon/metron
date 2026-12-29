@@ -1,7 +1,7 @@
 /** Build the command and the web part that go into the Python wheel. */
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
@@ -57,16 +57,15 @@ function clean(folder: string): void {
 
 clean(dist);
 
+const LICENSE_FALLBACKS: Record<string, string> = {
+  '@edge-runtime/cookies@6.0.0': 'node_modules/next/dist/compiled/edge-runtime/LICENSE',
+  'client-only@0.0.1': 'node_modules/react/LICENSE',
+  '@img/sharp-libvips-linux-x64@1.3.5': 'packaging/licenses/LGPL-3.0-or-later.txt',
+  '@img/sharp-libvips-linuxmusl-x64@1.3.5': 'packaging/licenses/LGPL-3.0-or-later.txt',
+};
+
 function packageRoots(): Set<string> {
   const roots = new Set<string>();
-  const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) as {
-    packages?: Record<string, { dev?: boolean }>;
-  };
-  for (const [key, value] of Object.entries(lock.packages ?? {})) {
-    if (!key.startsWith('node_modules/') || value.dev) continue;
-    const folder = join(root, key);
-    if (existsSync(join(folder, 'package.json'))) roots.add(folder);
-  }
   for (const input of Object.keys(result.metafile?.inputs ?? {})) {
     const parts = input.split(sep);
     const at = parts.lastIndexOf('node_modules');
@@ -76,39 +75,34 @@ function packageRoots(): Set<string> {
     const folder = join(root, ...parts.slice(0, at + 1 + length));
     if (existsSync(join(folder, 'package.json'))) roots.add(folder);
   }
-  function walkNodeModules(path: string): void {
-    if (!existsSync(path)) return;
-    for (const child of readdirSync(path, { withFileTypes: true })) {
-      if (!child.isDirectory()) continue;
-      if (child.name.startsWith('@')) {
-        for (const scoped of readdirSync(join(path, child.name), { withFileTypes: true })) {
-          if (!scoped.isDirectory()) continue;
-          const packageFolder = join(path, child.name, scoped.name);
-          if (existsSync(join(packageFolder, 'package.json'))) roots.add(packageFolder);
-          walkNodeModules(join(packageFolder, 'node_modules'));
-        }
-      } else {
-        const packageFolder = join(path, child.name);
-        if (existsSync(join(packageFolder, 'package.json'))) roots.add(packageFolder);
-        walkNodeModules(join(packageFolder, 'node_modules'));
-      }
-    }
-  }
+  const web = join(dist, 'web');
   function walk(folder: string): void {
     if (!existsSync(folder)) return;
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const path = join(folder, entry.name);
-      if (entry.name === 'node_modules') walkNodeModules(path);
-      else walk(path);
+      const metaFile = join(path, 'package.json');
+      if (existsSync(metaFile)) {
+        try {
+          const meta = JSON.parse(readFileSync(metaFile, 'utf8')) as { name?: unknown };
+          if (typeof meta.name === 'string' && meta.name) {
+            const rel = relative(web, path);
+            const source = join(root, rel);
+            roots.add(existsSync(join(source, 'package.json')) ? source : path);
+          }
+        } catch {
+          // A package.json that cannot be read is not a package root.
+        }
+      }
+      walk(path);
     }
   }
-  walk(join(dist, 'web'));
+  walk(web);
   return roots;
 }
 
 function licenseFiles(folder: string): string[] {
-  return readdirSync(folder).filter((name) => /^(licen[cs]e|copying|notice)(\.|$)/i.test(name));
+  return readdirSync(folder).filter((name) => /^(licen[cs]e|copying|notice|unlicense)([.-]|$)/i.test(name));
 }
 
 function copyLicenses(): void {
@@ -118,18 +112,19 @@ function copyLicenses(): void {
   const packages = new Map<string, { name: string; version: string; license: string; folders: string[] }>();
   for (const folder of packageRoots()) {
     const meta = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as {
-      name?: string;
-      version?: string;
-      license?: string;
+      name?: unknown;
+      version?: unknown;
+      license?: unknown;
     };
-    const name = meta.name ?? basename(folder);
-    const version = meta.version ?? '0';
+    const name = typeof meta.name === 'string' && meta.name ? meta.name : basename(folder);
+    const version = typeof meta.version === 'string' && meta.version ? meta.version : '0';
+    const license = typeof meta.license === 'string' && meta.license ? meta.license : 'see LICENSE';
     const key = `${name}@${version}`;
     const existing = packages.get(key);
     if (existing) {
       existing.folders.push(folder);
     } else {
-      packages.set(key, { name, version, license: meta.license ?? 'unknown', folders: [folder] });
+      packages.set(key, { name, version, license, folders: [folder] });
     }
   }
   const versions = new Map<string, Set<string>>();
@@ -148,11 +143,19 @@ function copyLicenses(): void {
       const files = licenseFiles(folder).filter((file) => statSync(join(folder, file)).isFile());
       for (const file of files) {
         const to = join(destination, file);
-        if (!existsSync(to)) cpSync(join(folder, file), to);
+        if (!existsSync(to)) cpSync(join(folder, file), to, { dereference: true });
         copied = true;
       }
     }
-    if (!copied) writeFileSync(join(destination, 'LICENSE'), `${pkg.license}\n`);
+    if (!copied) {
+      const fallback = LICENSE_FALLBACKS[`${pkg.name}@${pkg.version}`];
+      const file = fallback ? join(root, fallback) : '';
+      if (file && existsSync(file)) {
+        cpSync(file, join(destination, 'LICENSE'), { dereference: true });
+        copied = true;
+      }
+    }
+    if (!copied) throw new Error(`no license file for ${pkg.name}@${pkg.version}`);
     notice.push(`${pkg.name}@${pkg.version}: ${pkg.license}`);
   }
   notice.sort();

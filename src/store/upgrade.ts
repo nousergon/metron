@@ -2,13 +2,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import type { Db } from './db.ts';
 
 async function folder(): Promise<URL> {
-  for (const candidate of [new URL('../../db/', import.meta.url), new URL('./db/', import.meta.url)]) {
-    try {
-      await readdir(candidate);
-      return candidate;
-    } catch {}
-  }
-  return new URL('../../db/', import.meta.url);
+  const fromSource = import.meta.url.endsWith('/src/store/upgrade.ts');
+  return new URL(fromSource ? '../../db/' : './db/', import.meta.url);
 }
 
 /** Return any steps from a newer release and leave that database alone. */

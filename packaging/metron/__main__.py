@@ -14,7 +14,7 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent
 COMMAND = PACKAGE / "main.js"
 WEB = PACKAGE / "web" / "server.js"
-ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=/.+$")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(?:/.*)?$")
 NODE_VERSION = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
 
 
@@ -24,6 +24,9 @@ class ParameterError(Exception):
 
 def read_parameter(name: str) -> str:
     """Read one decrypted parameter from the AWS parameter store."""
+    env = os.environ.copy()
+    # The operator's AWS CLI may keep a history database with command output.
+    env["AWS_CLI_HISTORY_FILE"] = os.devnull
     try:
         completed = subprocess.run(
             ["aws", "ssm", "get-parameter", "--name", name, "--with-decryption", "--output", "json"],
@@ -31,6 +34,7 @@ def read_parameter(name: str) -> str:
             text=True,
             timeout=30,
             check=False,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         raise RuntimeError(name) from None
@@ -52,6 +56,9 @@ def parse_arguments(argv: Sequence[str]) -> tuple[str | None, list[tuple[str, st
     index = 0
     while index < len(argv):
         word = argv[index]
+        if word == "--":
+            words.extend(argv[index + 1 :])
+            break
         if word == "--node":
             index += 1
             if index >= len(argv):
