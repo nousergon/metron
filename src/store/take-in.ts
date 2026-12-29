@@ -84,57 +84,23 @@ function sourceOf(source: string): string {
   throw new Error('source is invalid');
 }
 
-function safeLineError(at: number, error: unknown): Error {
-  const message = error instanceof Error ? error.message : '';
-  return new Error(message ? `Line ${at}: ${message}` : `Line ${at} is invalid`);
-}
-
-function safeDatabaseError(at: number, error: unknown): Error {
-  const raw = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
-  const code = /^[0-9A-Z]{5}$/.test(raw) ? raw : 'unknown';
-  return new Error(`Line ${at} failed (${code})`);
-}
-
 async function readEntries(input: Input): Promise<Entry[]> {
-  const items: unknown[] = [];
-  if (typeof input === 'string' || input instanceof Uint8Array) {
-    items.push(input);
-  } else if (Symbol.asyncIterator in input) {
-    for await (const item of input as AsyncIterable<unknown>) items.push(item);
-  } else {
-    for (const item of input as Iterable<unknown>) items.push(item);
-  }
-
   const entries: Entry[] = [];
-  let at = 0;
-  for (const item of items) {
-    if (typeof item === 'string' || item instanceof Uint8Array) {
-      const text = typeof item === 'string' ? item : Buffer.from(item).toString('utf8');
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        at++;
-        let value: unknown;
-        try {
-          value = JSON.parse(line);
-        } catch {
-          throw new Error(`Line ${at} is not valid JSON`);
-        }
-        try {
-          const read = readLine(value);
-          if (read.type === 'statement') sourceOf(read.source);
-          entries.push({ at, value: read });
-        } catch (error) {
-          throw safeLineError(at, error);
-        }
-      }
-    } else {
-      at++;
+  const items = typeof input === 'string' || input instanceof Uint8Array ? [input] : input;
+  if (typeof input === 'string' && !input.trim()) throw new Error('No input');
+  for await (const item of items) {
+    const text = item instanceof Uint8Array ? Buffer.from(item).toString('utf8') : item;
+    const lines = typeof text === 'string' ? text.split(/\r?\n/) : [text];
+    // A final newline terminates the last record. Every other line must parse.
+    if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+    for (const line of lines) {
+      const at = entries.length + 1;
       try {
-        const read = readLine(item);
-        if (read.type === 'statement') sourceOf(read.source);
-        entries.push({ at, value: read });
-      } catch (error) {
-        throw safeLineError(at, error);
+        const value = readLine(typeof line === 'string' ? JSON.parse(line) : line);
+        if (value.type === 'statement') sourceOf(value.source);
+        entries.push({ at, value });
+      } catch {
+        throw new Error(`Line ${at} is invalid`);
       }
     }
   }
@@ -179,7 +145,7 @@ function transactionRow(transaction: Statement['transactions'][number]): Transac
   return row;
 }
 
-function transactionFromDb(row: Record<string, unknown>): TransactionRow {
+function transactionFromDb(row: Record<string, unknown>, incoming: TransactionRow): TransactionRow {
   return {
     date: dayValue(row.date),
     currency: String(row.currency),
@@ -191,10 +157,9 @@ function transactionFromDb(row: Record<string, unknown>): TransactionRow {
     fees: numberValue(row.fees),
     ratio: numberValue(row.ratio),
     cost_per_share: numberValue(row.cost_per_share),
+    // Before step 002, a null cost could mean either omitted or explicitly null.
     cost_per_share_given:
-      row.cost_per_share_given === null || row.cost_per_share_given === undefined
-        ? null
-        : Boolean(row.cost_per_share_given),
+      row.cost_per_share_given == null ? incoming.cost_per_share_given : Boolean(row.cost_per_share_given),
     market_value: numberValue(row.market_value),
     acquired: dayValue(row.acquired),
     to_amount: numberValue(row.to_amount),
@@ -226,18 +191,9 @@ function lotFromDb(row: Record<string, unknown>): LotRow {
   };
 }
 
-async function usedLotKeys(db: Db, accountId: string, extra: Iterable<string> = []): Promise<Set<string>> {
-  const { rows } = await db.query<{ key: string }>('select key from lot where account = $1', [accountId]);
-  const used = new Set(rows.map((row) => row.key));
-  for (const key of extra) used.add(key);
-  return used;
-}
-
-function freeLotKey(base: string, used: Set<string>): string {
-  if (!used.has(base)) return base;
-  let suffix = 1;
-  while (used.has(`${base}:${suffix}`)) suffix++;
-  return `${base}:${suffix}`;
+// Escape both reserved prefixes so distinct broker keys always stay distinct.
+function soldKey(key: string): string {
+  return key.startsWith('open:') || key.startsWith('sold:') ? `sold:${key}` : key;
 }
 
 async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, touched: Set<string>): Promise<void> {
@@ -285,7 +241,8 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
     if (existing) {
       await db.query(
         `update statement
-         set day = $2, cash = $3::jsonb, holdings_complete = $4, lots_complete = $5, holdings_day = $6, lots_day = $7
+         set received_at = case when day < $2 then now() else received_at end,
+             day = $2, cash = $3::jsonb, holdings_complete = $4, lots_complete = $5, holdings_day = $6, lots_day = $7
          where account = $1`,
         [accountId, statement.day, cash, holdingsComplete, lotsComplete, holdingsDay, lotsDay],
       );
@@ -310,15 +267,8 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
 
     if (statement.openLots.complete) {
       await db.query('delete from lot where account = $1 and closed is null', [accountId]);
-      const used = await usedLotKeys(
-        db,
-        accountId,
-        statement.closedLots.map((lot) => lot.key),
-      );
       for (const [index, lot] of statement.openLots.rows.entries()) {
-        const base = `open:${index}:${lot.symbol}:${lot.acquired ?? ''}`;
-        const key = freeLotKey(base, used);
-        used.add(key);
+        const key = `open:${index}`;
         await db.query(
           `insert into lot (account, key, symbol, acquired, closed, quantity, cost, proceeds, currency)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -338,7 +288,7 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
     );
     const stored = existingTransaction.rows[0];
     if (stored) {
-      if (!isDeepStrictEqual(transactionFromDb(stored), row)) counts.differed++;
+      if (!isDeepStrictEqual(transactionFromDb(stored, row), row)) counts.differed++;
     } else {
       const countedOn = hadCompleteHoldings ? null : transaction.date;
       await db.query(
@@ -373,24 +323,19 @@ async function takeStatement(db: Db, statement: Statement, counts: BaseCounts, t
 
   for (const lot of statement.closedLots) {
     const row = lotRow(lot);
+    const key = soldKey(lot.key);
     const existingLot = await db.query(
       'select symbol, acquired, closed, quantity, cost, proceeds, currency from lot where account = $1 and key = $2',
-      [accountId, lot.key],
+      [accountId, key],
     );
-    let stored = existingLot.rows[0];
-    if (stored && stored.closed === null) {
-      const used = await usedLotKeys(db, accountId);
-      const moved = freeLotKey(lot.key, used);
-      await db.query('update lot set key = $3 where account = $1 and key = $2', [accountId, lot.key, moved]);
-      stored = undefined;
-    }
+    const stored = existingLot.rows[0];
     if (stored) {
       if (!isDeepStrictEqual(lotFromDb(stored), row)) counts.differed++;
     } else {
       await db.query(
         `insert into lot (account, key, symbol, acquired, closed, quantity, cost, proceeds, currency)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [accountId, lot.key, row.symbol, row.acquired, row.closed, row.quantity, row.cost, row.proceeds, row.currency],
+        [accountId, key, row.symbol, row.acquired, row.closed, row.quantity, row.cost, row.proceeds, row.currency],
       );
       counts.lots++;
     }
@@ -435,20 +380,22 @@ export async function takeIn(db: Db, input?: Input, ...rest: unknown[]): Promise
   const touched = new Set<string>();
   await db.query('begin');
   try {
+    // Serialize imports before reading even an account's first (absent) statement.
+    await db.query("select pg_advisory_xact_lock(hashtext('metron.take-in'))");
     for (const entry of entries) {
       if (entry.value.type !== 'statement') continue;
       try {
         await takeStatement(db, entry.value, counts, touched);
-      } catch (error) {
-        throw safeDatabaseError(entry.at, error);
+      } catch {
+        throw new Error(`Line ${entry.at} failed`);
       }
     }
     for (const entry of entries) {
       if (entry.value.type !== 'evening') continue;
       try {
         await takeEvening(db, entry.value, counts);
-      } catch (error) {
-        throw safeDatabaseError(entry.at, error);
+      } catch {
+        throw new Error(`Line ${entry.at} failed`);
       }
     }
     for (const account of touched) {

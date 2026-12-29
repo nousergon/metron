@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { Readable } from 'node:stream';
 import { type TestContext, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { PGlite } from '@electric-sql/pglite';
+import { runTakeIn } from '../src/main.ts';
 import { parsers } from '../src/store/db.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
@@ -52,6 +53,10 @@ function line(value: unknown) {
   return JSON.stringify(value);
 }
 
+function checkRows(actual: unknown, expected: unknown) {
+  assert.ok(isDeepStrictEqual(actual, expected), 'stored rows differ');
+}
+
 async function snapshot(db: PGlite) {
   const tables = ['account', 'statement', 'holding', 'transaction', 'lot', 'evening'];
   const result: Record<string, unknown[]> = {};
@@ -68,7 +73,7 @@ test('the same input twice changes nothing', async (t) => {
   same(await takeIn(db, input), { accounts: 1, transactions: 1, lots: 0, evenings: 1, differed: 0, incomplete: 0 });
   const before = await snapshot(db);
   same(await takeIn(db, input), { accounts: 1, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 });
-  assert.deepEqual(await snapshot(db), before);
+  checkRows(await snapshot(db), before);
 });
 
 test('complete empty holdings and open lots clear what was stored', async (t) => {
@@ -84,9 +89,9 @@ test('complete empty holdings and open lots clear what was stored', async (t) =>
       }),
     ),
   ]);
-  same((await db.query('select account from holding')).rows, []);
-  same((await db.query('select account from lot where closed is null')).rows, []);
-  same((await db.query('select holdings_day, lots_day from statement')).rows, [
+  checkRows((await db.query('select account from holding')).rows, []);
+  checkRows((await db.query('select account from lot where closed is null')).rows, []);
+  checkRows((await db.query('select holdings_day, lots_day from statement')).rows, [
     { holdings_day: '2030-02-28', lots_day: '2030-02-28' },
   ]);
 });
@@ -105,9 +110,9 @@ test('incomplete holdings and open lots clear nothing and keep their day', async
       }),
     ),
   ]);
-  same((await db.query('select symbol, quantity from holding')).rows, [{ symbol: 'ZQAA', quantity: 2 }]);
-  same((await db.query('select symbol from lot where closed is null')).rows, [{ symbol: 'ZQAA' }]);
-  same((await db.query('select day, cash, holdings_day, lots_day from statement')).rows, [
+  checkRows((await db.query('select symbol, quantity from holding')).rows, [{ symbol: 'ZQAA', quantity: 2 }]);
+  checkRows((await db.query('select symbol from lot where closed is null')).rows, [{ symbol: 'ZQAA' }]);
+  checkRows((await db.query('select day, cash, holdings_day, lots_day from statement')).rows, [
     { day: '2030-02-28', cash: null, holdings_day: '2030-01-31', lots_day: '2030-01-31' },
   ]);
 });
@@ -116,15 +121,12 @@ test('a wrong line in the middle rolls the whole run back', async (t) => {
   const db = await database(t);
   await takeIn(db, [line(statement())]);
   const before = await snapshot(db);
-  await assert.rejects(
-    takeIn(db, [
-      line(statement({ day: '2030-02-28', transactions: [{ ...transaction, key: 't2' }] })),
-      '{"type":"statement","source":"file"',
-      line(statement({ day: '2030-03-31', transactions: [{ ...transaction, key: 't3' }] })),
-    ]),
-    /Line 2/,
-  );
-  assert.deepEqual(await snapshot(db), before);
+  const first = line(statement({ day: '2030-02-28', transactions: [{ ...transaction, key: 't2' }] }));
+  const last = line(statement({ day: '2030-03-31', transactions: [{ ...transaction, key: 't3' }] }));
+  for (const bad of ['{"type":"statement","source":"file"', '', '  \t', line(evening({ account: 'ZQMISSING' }))]) {
+    await assert.rejects(takeIn(db, `${first}\n${bad}\n${last}\n`), /Line 2/);
+    checkRows(await snapshot(db), before);
+  }
 });
 
 test('an own evening stays and a brought one is only added when absent', async (t) => {
@@ -136,7 +138,7 @@ test('an own evening stays and a brought one is only added when absent', async (
   same(await takeIn(db, [line(evening({ value: 99 })), line(evening({ day: '2030-01-29' }))]), {
     evenings: 1,
   });
-  same((await db.query('select day, value, origin from evening order by day')).rows, [
+  checkRows((await db.query('select day, value, origin from evening order by day')).rows, [
     { day: '2030-01-29', value: 25, origin: 'brought' },
     { day: '2030-01-30', value: 25, origin: 'own' },
   ]);
@@ -148,7 +150,7 @@ test('two accounts with the same name in two portfolios stay two', async (t) => 
     line(statement({ account: { ...account, id: 'ZQONE', portfolio: 'ZQPF1', name: 'ZQ Same' }, transactions: [] })),
     line(statement({ account: { ...account, id: 'ZQTWO', portfolio: 'ZQPF2', name: 'ZQ Same' }, transactions: [] })),
   ]);
-  same((await db.query('select id, portfolio, name from account order by id')).rows, [
+  checkRows((await db.query('select id, portfolio, name from account order by id')).rows, [
     { id: 'ZQONE', portfolio: 'ZQPF1', name: 'ZQ Same' },
     { id: 'ZQTWO', portfolio: 'ZQPF2', name: 'ZQ Same' },
   ]);
@@ -174,7 +176,12 @@ test('an older statement changes nothing but adds missing transactions and sold 
       },
     ],
   });
+  await takeIn(db, line(statement({ holdings: { complete: false, rows: [] }, transactions: [] })));
+  await db.query("update statement set received_at = '2028-01-01'");
   await takeIn(db, [line(newer)]);
+  const receipt = async () => (await db.query('select received_at from statement')).rows;
+  const received = await receipt();
+  checkRows((await db.query("select received_at <> '2028-01-01' as changed from statement")).rows, [{ changed: true }]);
   const older = statement({
     day: '2030-05-31',
     holdings: { complete: true, rows: [] },
@@ -198,15 +205,16 @@ test('an older statement changes nothing but adds missing transactions and sold 
     ],
   });
   same(await takeIn(db, [line(older)]), { transactions: 1, lots: 1, differed: 1 });
-  same((await db.query('select day, cash from statement')).rows, [
+  checkRows(await receipt(), received);
+  checkRows((await db.query('select day, cash from statement')).rows, [
     { day: '2030-06-30', cash: [{ currency: 'USD', amount: 300 }] },
   ]);
-  same((await db.query('select symbol, quantity from holding')).rows, [{ symbol: 'ZQAA', quantity: 3 }]);
-  same((await db.query('select key, amount, counted_on from "transaction" order by key')).rows, [
+  checkRows((await db.query('select symbol, quantity from holding')).rows, [{ symbol: 'ZQAA', quantity: 3 }]);
+  checkRows((await db.query('select key, amount, counted_on from "transaction" order by key')).rows, [
     { key: 't1', amount: 100, counted_on: null },
     { key: 't2', amount: 300, counted_on: '2030-06-01' },
   ]);
-  same((await db.query('select key from lot where closed is not null order by key')).rows, [
+  checkRows((await db.query('select key from lot where closed is not null order by key')).rows, [
     { key: 'c1' },
     { key: 'c2' },
   ]);
@@ -241,8 +249,7 @@ test('transactions count on their own day until the first complete holdings, the
     )
   ).rows;
   for (const row of rows) {
-    if (row.key === 't13') same(row, { key: 't13', counted_on: null });
-    else same(row, { key: row.key, counted_on: row.date });
+    checkRows(row.counted_on, row.key === 't13' ? null : row.date);
   }
 });
 
@@ -257,7 +264,7 @@ test('an unknown source is refused and nothing changes', async (t) => {
     ]),
     /Line 2/,
   );
-  assert.deepEqual(await snapshot(db), before);
+  checkRows(await snapshot(db), before);
 });
 
 test('omitted and explicit null cost per share are different transactions', async (t) => {
@@ -297,77 +304,41 @@ test('omitted and explicit null cost per share are different transactions', asyn
   );
 });
 
-test('open lot keys do not collide with sold lot keys', async (t) => {
+test('replaying a transfer from before the cost flag was added does not count a difference', async (t) => {
   const db = await database(t);
-  const sold = {
-    key: 'open:0:ZQAA:',
-    symbol: 'ZQAA',
-    quantity: 1,
-    cost: 10,
-    currency: 'USD',
-    acquired: '2030-01-02',
-    closed: '2030-01-20',
-    proceeds: 12,
-  };
-  await takeIn(db, [
-    line(
-      statement({
-        day: '2030-01-31',
-        holdings: { complete: false, rows: [] },
-        openLots: { complete: false, rows: [] },
-        closedLots: [sold],
-        transactions: [],
-      }),
-    ),
-  ]);
-  same(
-    await takeIn(db, [
-      line(
-        statement({
-          day: '2030-02-28',
-          openLots: { complete: true, rows: [{ ...openLot, acquired: null }] },
-          closedLots: [],
-          transactions: [],
-        }),
-      ),
-    ]),
-    { lots: 0, differed: 0 },
-  );
-  same((await db.query('select key from lot where closed is not null')).rows, [{ key: sold.key }]);
-  same((await db.query('select count(*)::int as count from lot where closed is null')).rows, [{ count: 1 }]);
+  const transfer = { key: 'tr', date: '2030-01-03', kind: 'transfer-in', symbol: 'ZQAA', quantity: 2 };
+  const input = line(statement({ transactions: [transfer, { ...transfer, key: 'tr2', costPerShare: 10 }] }));
+  await takeIn(db, input);
+  await db.query('update "transaction" set cost_per_share_given = null');
+  same(await takeIn(db, input), { transactions: 0, differed: 0 });
+  const changed = line(statement({ transactions: [{ ...transfer, key: 'tr2', costPerShare: 11 }] }));
+  same(await takeIn(db, changed), { transactions: 0, differed: 1 });
+});
 
-  await takeIn(db, [
-    line(
-      statement({
-        account: { ...account, id: 'ZQACC2' },
-        day: '2030-01-31',
-        openLots: { complete: true, rows: [{ ...openLot, acquired: null }] },
-        closedLots: [],
-        transactions: [],
-      }),
-    ),
-  ]);
-  same(
-    await takeIn(db, [
-      line(
-        statement({
-          account: { ...account, id: 'ZQACC2' },
-          day: '2030-02-28',
-          openLots: { complete: false, rows: [] },
-          closedLots: [sold],
-          transactions: [],
-        }),
-      ),
-    ]),
-    { lots: 1, differed: 0 },
+test('sold lot keys cannot move an open lot or collide with another sold lot', async (t) => {
+  const db = await database(t);
+  const open = async () => (await db.query<{ key: string }>('select * from lot where closed is null')).rows;
+  await takeIn(db, line(statement()));
+  const before = await open();
+  const key = before[0]?.key;
+  assert.ok(key, 'missing open lot');
+  const sold = { ...openLot, key, closed: '2030-01-20', proceeds: 12 };
+  const older = line(statement({ day: '2030-01-30', closedLots: [sold] }));
+  const incomplete = line(
+    statement({
+      day: '2030-02-28',
+      openLots: { complete: false, rows: [] },
+      closedLots: [sold, { ...sold, key: `sold:${key}` }],
+    }),
   );
-  same((await db.query('select key from lot where account = $1 and closed is not null', ['ZQACC2'])).rows, [
-    { key: sold.key },
-  ]);
-  same(
-    (await db.query('select count(*)::int as count from lot where account = $1 and closed is null', ['ZQACC2'])).rows,
-    [{ count: 1 }],
-  );
+  for (const input of [older, incomplete]) {
+    same(await takeIn(db, input), { lots: 1, differed: 0 });
+    checkRows(await open(), before);
+    same(await takeIn(db, input), { lots: 0, differed: 0 });
+  }
+  await takeIn(db, line(statement({ day: '2030-03-31' })));
+  checkRows(await open(), before);
+  same(await takeIn(db, incomplete), { lots: 0, differed: 0 });
 });
 
 test('no input at all is an error', async (t) => {
@@ -380,30 +351,34 @@ test('no input at all is an error', async (t) => {
 test('bad invented data never appears in an error or command output', async (t) => {
   const db = await database(t);
   const values = ['ZQPRIVATEACC', 'ZQ Private Name', 'ZQSYMBOL', '98765.43', 'ZQBROKER'];
-  const bad = line(
-    statement({
-      account: { ...account, id: values[0], name: values[1] },
-      holdings: { complete: true, rows: [{ ...holding, symbol: values[2] }] },
-      transactions: [{ ...transaction, amount: values[3], kind: 'buy', symbol: values[2] }],
-    }),
-  );
+  const valid = statement({
+    account: { ...account, id: values[0], name: values[1] },
+    holdings: { complete: true, rows: [{ ...holding, symbol: values[2] }] },
+    transactions: [{ ...transaction, amount: Number(values[3]) }],
+  });
+  const bad = line({ ...valid, transactions: [{ ...transaction, amount: values[3] }] });
   const printed: string[] = [];
-  for (const input of [[bad], [`${bad.slice(0, -1)} ${values[4]}`]]) {
+  function capture(chunk: string | Uint8Array) {
+    printed.push(String(chunk));
+    return true;
+  }
+  t.mock.method(process.stdout, 'write', capture);
+  t.mock.method(process.stderr, 'write', capture);
+  const invalid = line(evening({ account: values[0], value: Number(values[3]) }));
+  for (const input of [bad, `${bad.slice(0, -1)} ${values[4]}`, invalid]) {
+    let failed = false;
     try {
-      await takeIn(db, input);
+      await runTakeIn(db, Readable.from([input, '\n']));
     } catch (error) {
       printed.push(String(error), error instanceof Error ? (error.stack ?? '') : '');
+      failed = error instanceof Error && error.message.startsWith('Line 1');
     }
+    assert.ok(failed, 'the command must reach the bad record and reject it');
   }
-
-  const main = fileURLToPath(new URL('../src/main.ts', import.meta.url));
-  const child = spawnSync(process.execPath, [main, 'take-in'], {
-    input: `${bad}\n${bad.slice(0, -1)} ${values[4]}\n`,
-    encoding: 'utf8',
-    env: { ...process.env, METRON_DATABASE_URL: 'postgres://127.0.0.1:1/none' },
-    timeout: 10000,
-  });
-  printed.push(child.stdout ?? '', child.stderr ?? '', String(child.error ?? ''));
+  const start = printed.length;
+  await runTakeIn(db, Readable.from([line(valid), '\r\n']));
+  const summary = { accounts: 1, transactions: 1, lots: 0, evenings: 0, differed: 0, incomplete: 0 };
+  assert.ok(printed.slice(start).join('') === `${line(summary)}\n`, 'expected just one line of counts');
   const output = printed.join('\n');
   for (const value of values) assert.ok(!output.includes(value), 'a private value was printed');
 });

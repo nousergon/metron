@@ -1,12 +1,14 @@
-import { open } from './store/db.ts';
+import { type Db, open } from './store/db.ts';
 import { takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
-async function readStdin(): Promise<string> {
+export async function runTakeIn(db: Db, stdin: AsyncIterable<string>): Promise<void> {
+  const { unknown } = await upgrade(db);
+  if (unknown.length) throw new Error('Database has a newer step');
   let input = '';
-  process.stdin.setEncoding('utf8');
-  for await (const chunk of process.stdin) input += typeof chunk === 'string' ? chunk : String(chunk);
-  return input;
+  for await (const chunk of stdin) input += chunk;
+  const counts = await takeIn(db, input);
+  console.log(JSON.stringify(counts));
 }
 
 async function run(): Promise<void> {
@@ -17,12 +19,7 @@ async function run(): Promise<void> {
   if (!url) throw new Error('METRON_DATABASE_URL is missing');
   const db = await open(url);
   try {
-    const { unknown } = await upgrade(db);
-    if (unknown.length) throw new Error('Database has a newer step');
-    const input = await readStdin();
-    if (!input.trim()) throw new Error('No input');
-    const counts = await takeIn(db, input);
-    console.log(JSON.stringify(counts));
+    await runTakeIn(db, process.stdin.setEncoding('utf8'));
   } finally {
     await db.end();
   }
