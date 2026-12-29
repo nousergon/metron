@@ -3,3 +3,5 @@
 /local/
 /.next/
 /next-env.d.ts
+/dist/
+__pycache__/
