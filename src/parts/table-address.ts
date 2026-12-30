@@ -17,12 +17,17 @@ export function readTableAddress(query: Query) {
   return { sort, folded: new Set(typeof folded === 'string' ? [folded] : folded) };
 }
 
-export function writeTableAddress(query: Query, change: { sort: Sort } | { section: string }) {
+export function queryParams(query: Query) {
   const params = new URLSearchParams();
   for (const [name, values] of Object.entries(query)) {
     if (typeof values === 'string') params.append(name, values);
     else for (const value of values ?? []) params.append(name, value);
   }
+  return params;
+}
+
+export function writeTableAddress(query: Query, change: { sort: Sort } | { section: string }) {
+  const params = queryParams(query);
   if ('sort' in change) {
     params.set(sortName, change.sort.column);
     params.set(directionName, change.sort.direction);

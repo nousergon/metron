@@ -1,0 +1,54 @@
+import type { Figure, Table } from '../../parts/table.tsx';
+import type { Row } from './calculate.ts';
+
+export type Column = Parameters<typeof Table<Row>>[0]['columns'][1] & {
+  aggregate?: (rows: readonly Row[], previous: number | null, sameSymbol: boolean) => Partial<Row>;
+};
+
+export function column(
+  key: string,
+  title: string,
+  format: Column['format'],
+  get: Column['get'],
+  options?: Pick<Column, 'phone' | 'aggregate'>,
+): Column {
+  return { key, title, format, get, ...options };
+}
+
+export const zeroCost = 'Cost is zero.';
+
+export function figure(value: number | null | undefined, unavailable: string, partial?: string): Figure {
+  if (value == null || !Number.isFinite(value)) {
+    return { value: null, reason: partial ? `${unavailable} ${partial}` : unavailable };
+  }
+  return partial ? { value, reason: partial } : value;
+}
+
+export function sum(rows: readonly Row[], metric: 'value' | 'gain' | 'cost' | 'dayChange' | 'shares') {
+  let amount: number | null = null;
+  const missing: string[] = [];
+  for (const row of rows) {
+    const value = row[metric];
+    if (typeof value === 'number') amount = (amount ?? 0) + value;
+    else if (value !== undefined) missing.push(row.name);
+  }
+  return { amount, partial: missing.length ? `Omitted: ${missing.join(', ')}.` : undefined };
+}
+
+export function ratio(amount: Figure | null | undefined, basis: Figure | null | undefined) {
+  return typeof amount === 'number' && typeof basis === 'number' && Number.isFinite(basis) && basis !== 0
+    ? amount / basis
+    : null;
+}
+
+export function sumFigure(rows: readonly Row[], field: Parameters<typeof sum>[1] = 'value', reason?: string) {
+  const { amount, partial } = sum(rows, field);
+  return figure(amount, reason ?? 'No usable value sum.', partial);
+}
+
+export function common(rows: readonly Row[], get: Column['get']) {
+  const first = rows[0] && get(rows[0]);
+  return typeof first === 'number' && rows.every((row) => get(row) === first)
+    ? first
+    : figure(null, 'No common figure across accounts.');
+}

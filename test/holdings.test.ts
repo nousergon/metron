@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { Observation } from '../src/core/account-return.ts';
 import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
+import { column } from '../src/features/holdings/figures.ts';
 import { features, findFeature } from '../src/features/list.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
@@ -15,7 +16,8 @@ import { same } from './same.ts';
 const bundle = buildSync({
   stdin: {
     contents: `export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
-export { Table } from './src/parts/table.tsx';`,
+export { Table } from './src/parts/table.tsx';
+export { groups } from './src/features/holdings/groups/list.ts';`,
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -32,7 +34,8 @@ const load = createRequire(import.meta.url);
 new Function('module', 'require', bundle)(module, (name: string) =>
   name === 'next/navigation' ? { useRouter: () => ({}) } : load(name),
 );
-const { Holdings, refreshPauseMs, Table } = module.exports as {
+const { Holdings, refreshPauseMs, Table, groups } = module.exports as {
+  groups: typeof import('../src/features/holdings/groups/list.ts').groups;
   refreshPauseMs: typeof import('../src/features/holdings/page.tsx').refreshPauseMs;
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
   Table: typeof import('../src/parts/table.tsx').Table;
@@ -186,7 +189,7 @@ test('broker prices, older prices and suspect quotes explain their marks', () =>
   const html = render(data);
   assert.ok(html.includes('ZQA * (Suspect quote)'));
   assert.ok(html.includes('ZQB * (2029-12-31)'));
-  assert.ok(html.includes('ZQE * (Broker price, 2029-12-31)'));
+  assert.ok(html.includes('ZQE ZQ Index Fund * (Broker price, 2029-12-31)'));
   const { sections, total } = calculate(data);
   const rows = sections.flatMap(({ rows }) => rows);
   for (const symbol of ['ZQB', 'ZQE']) {
@@ -237,7 +240,7 @@ test('sample account values include the last evening cash and reconcile to Total
   for (const { heading, rows } of sections) {
     const evening = sample.history.accounts[heading.name]?.at(-1);
     assert.ok(evening);
-    assert.deepEqual(rows.at(-1), { name: 'Cash', value: evening.cash });
+    same(rows.at(-1), { name: 'Cash', value: evening.cash, weight: evening.cash / amount(total.value) });
     assert.equal(rows.length, sample.holdings.filter(({ account }) => account === heading.name).length + 1);
     const value = amount(heading.value);
     assert.equal(cents(value), cents(rows.reduce((sum, row) => sum + amount(row.value), 0)));
@@ -273,7 +276,7 @@ test('a cash-only account counts toward Total and a missing evening leaves it ma
     market: { ...market, closes: { [holding.symbol]: close(25) } },
     history: { accounts: { ZQCASH: [{ cash: 50 }] } },
   });
-  assert.deepEqual(sections[0]?.rows, [{ name: 'Cash', value: 50 }]);
+  same(sections[0]?.rows, [{ name: 'Cash', value: 50, weight: { value: null } }]);
   assert.equal(sections[0]?.heading.value, 50);
   assert.deepEqual(sections[1]?.heading.value, { value: 25, reason: 'Omitted: Cash.' });
   assert.deepEqual(total?.value, { value: 75, reason: `Omitted: ${holding.account}: Cash.` });
@@ -335,7 +338,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
   assert.match(
     html,
-    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){8}<\/tr>(?!<tr[^>]*row-more)/,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){7}<\/tr>(?!<tr[^>]*row-more)/,
   );
 });
 
@@ -418,19 +421,18 @@ test('the root feature shows column headings and only an empty message when noth
     [
       ['Symbol', false],
       ['Value', false],
+      ['Price', true],
       ['Day ($)', true],
       ['Day (%)', false],
       ['Before open (%)', true],
       ['Since open (%)', true],
       ['Gain ($)', true],
       ['Gain (%)', false],
-      ['Shares', true],
-      ['Cost', true],
     ],
   );
   assert.match(
     html,
-    /<td class="wide-only" colSpan="10">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
+    /<td class="wide-only" colSpan="9">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
   );
 });
 
@@ -443,17 +445,13 @@ test('phone details open from each row name, not from a separate More control', 
     holdings: [{ ...holding, quantity: 1.25, cost: 80, currency: 'SEK' }],
     market: { now: market.now, closes: {}, rates: { SEK: 0.1 } },
   };
-  const html = render(data);
+  const html = render(data, choice(render(data), 'Position'));
   const links = columnLinks(html);
   const sharesLink = links.find(({ title }) => title === 'Shares')?.href;
   const costLink = links.find(({ title }) => title === 'Cost')?.href;
   assert.ok(sharesLink && costLink);
   const ids = new Set<string>();
-  for (const [name, shares] of [
-    [symbol, true],
-    [account, false],
-    ['Total', false],
-  ] as const) {
+  for (const name of [symbol, account, 'Total']) {
     const [before, after] = html.split(`">${name}</summary></details>`);
     const id = before?.match(
       /<th scope="(?:row|rowgroup)"><details class="phone-only row-toggle"><summary aria-controls="([^"]+)$/,
@@ -462,14 +460,14 @@ test('phone details open from each row name, not from a separate More control', 
     ids.add(id);
     const [row, panel] = after?.split('</tr>') ?? [];
     assert.ok(
-      row?.endsWith(
-        `<td class="wide-only">${shares ? '<span>1.25</span>' : ''}</td><td class="wide-only"><span>$8.00</span></td>`,
+      row?.includes(
+        `<td class="wide-only"><span>1.25</span></td><td class="wide-only"><span>$6.40</span></td><td class="wide-only"><span>$8.00</span></td>`,
       ),
     );
     assert.ok(panel);
     assert.ok(panel.startsWith(`<tr id="${id}" class="phone-only row-more"><td colSpan="4"><dl>`));
     assert.ok(panel.includes(`<dt><a href="${costLink}">Cost</a></dt><dd><span>$8.00</span></dd>`));
-    assert.equal(panel.includes(`<dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd>`), shares);
+    assert.ok(panel.includes(`<dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd>`));
   }
   assert.equal(ids.size, 3);
 });
@@ -591,4 +589,69 @@ test('folding a section hides only its rows and leaves its heading and figures a
   assert.equal((folded.match(/aria-expanded="true" class="wide-only"/g) ?? []).length, 1);
   assert.ok(closed[3].includes(`<a href="${closed[1]}" aria-expanded="false">Show holdings in `));
   assert.equal(render(sample, follow(closed[1])), original);
+});
+
+const choice = (html: string, label: string) => follow(html.match(new RegExp(`href="([^"]+)">${label}</a>`))?.[1]);
+
+test('combined views neither duplicate symbols nor drop cash or position value', () => {
+  const [first] = sample.holdings;
+  const other = sample.holdings.find((row) => row.account !== first?.account);
+  assert.ok(first && other);
+  const data = { ...sample, holdings: [...sample.holdings, { ...first, account: other.account, quantity: 2 }] };
+  const cents = (value: number) => Math.round(value * 100);
+  const expected = cents(amount(calculate(data).total?.value));
+  for (const mode of ['account', 'symbol', 'kind'] as const) {
+    const { sections, total } = calculate(data, mode);
+    const rows = sections.flatMap((section) => section.rows);
+    assert.equal(cents(rows.reduce((sum, row) => sum + amount(row.value), 0)), expected);
+    assert.equal(cents(sections.reduce((sum, { heading }) => sum + amount(heading.value), 0)), expected);
+    assert.equal(cents(amount(total?.value)), expected);
+    for (const { heading, rows } of sections) {
+      const positions = rows.filter((row) => row.shares !== undefined);
+      assert.equal(
+        heading.shares,
+        positions.length ? positions.reduce((sum, row) => sum + amount(row.shares), 0) : undefined,
+      );
+    }
+    assert.equal(
+      total?.shares,
+      data.holdings.reduce((sum, row) => sum + row.quantity, 0),
+    );
+    const matching: Row[] = rows.filter(({ name }) => name === first.symbol);
+    assert.equal(matching.length, mode === 'account' ? 2 : 1);
+    if (mode !== 'account') assert.equal(matching[0]?.shares, first.quantity + 2);
+    if (mode === 'kind')
+      assert.ok(
+        sections.find(({ heading }) => heading.name === first.kind)?.rows.some((row) => row.name === first.symbol),
+      );
+  }
+});
+
+test('a registered group renders its total and switching links retain grouping and sorting', () => {
+  groups.push({
+    name: 'ZQExtra',
+    columns: [
+      column('count', 'ZQCount', 'number', (row) => row.shares, {
+        aggregate: (rows) => ({ shares: rows.length }),
+      }),
+    ],
+  });
+  try {
+    const query = { sort: 'value', direction: 'desc', tag: ['ZQ&', 'ZQ+'] };
+    const kind = choice(render(sample, query), 'By kind');
+    const chosen = choice(render(sample, kind), 'ZQExtra');
+    assert.deepEqual(chosen, { ...query, rows: 'kind', group: 'zqextra' });
+    const html = render(sample, chosen);
+    assert.equal(
+      columnLinks(html)
+        .map(({ title }) => title)
+        .join(','),
+      'Symbol,Value,ZQCount',
+    );
+    const count = sample.holdings.length + Object.keys(sample.history.accounts).length;
+    assert.ok(html.split('<tfoot>')[1]?.includes(`<td><span>${count}</span></td>`));
+    assert.deepEqual(follow(columnLinks(html)[1]?.href), { ...chosen, direction: 'asc' });
+  } finally {
+    groups.pop();
+  }
 });
