@@ -5,7 +5,7 @@ import { queryParams } from '../../parts/table-address.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { column } from './figures.ts';
-import { groups } from './groups/list.ts';
+import { groupKey, groups } from './groups/list.ts';
 import { gains } from './groups/position.ts';
 import { day, dayPercent } from './groups/today.ts';
 
@@ -36,7 +36,6 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
 const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
-  const groupKey = ({ name }: (typeof groups)[number]) => name.toLowerCase();
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
   const { status, returns, ...table } = calculate(data, mode);
