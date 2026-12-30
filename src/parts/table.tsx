@@ -2,7 +2,7 @@ import { Fragment, useId } from 'react';
 import { type Query, readTableAddress, writeTableAddress } from './table-address.ts';
 import './table.css';
 
-export type Figure = number | { value: number | null; reason: string };
+export type Figure = number | { value: number | null; reason: string; reported?: boolean };
 
 type Format = keyof typeof formats;
 type Column = { key: string; title: string };
@@ -13,6 +13,7 @@ type Props<Row> = {
   query: Query;
   pinLast?: boolean; // Keep the last row of each section out of the sort.
   columns: readonly [LabelColumn<Row>, ...FigureColumn<Row>[]];
+  groups?: readonly { name: string; columns: readonly FigureColumn<Row>[] }[] | undefined;
   sections: readonly { heading: Row; rows: readonly Row[] }[];
   total: Row | null;
   empty: string;
@@ -20,6 +21,8 @@ type Props<Row> = {
 
 const dollars = { style: 'currency', currency: 'USD' } as const;
 const formats = {
+  compact: new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }),
+  ratio: new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
   number: new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 }),
   dollars: new Intl.NumberFormat('en-US', { ...dollars, signDisplay: 'negative' }),
   'signed dollars': new Intl.NumberFormat('en-US', { ...dollars, signDisplay: 'exceptZero' }),
@@ -43,14 +46,19 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
   const sign = parts.find((part) => part.type === 'minusSign' || part.type === 'plusSign')?.type;
   const signed = format === 'signed dollars' || format === 'percent';
   const colour = !signed ? undefined : sign === 'minusSign' ? 'loss' : sign === 'plusSign' ? 'gain' : undefined;
-  const text = value === null ? '—' : parts.map((part) => part.value).join('');
+  const text =
+    value === null ? '—' : parts.map((part) => (part.type === 'compact' ? ` ${part.value}` : part.value)).join('');
   const written = <span className={colour}>{text}</span>;
   if (typeof figure === 'number') return written;
+  const partial = value !== null && !figure.reported;
   return (
     <details>
-      <summary aria-label={`${text}: ${value === null ? 'unavailable' : 'partial sum'}`}>
+      <summary
+        title={figure.reported ? figure.reason : undefined}
+        aria-label={`${text}: ${partial ? 'partial sum' : value === null ? 'unavailable' : figure.reason}`}
+      >
         {written}
-        {value !== null && '*'}
+        {partial && '*'}
       </summary>
       {figure.reason}
     </details>
@@ -59,9 +67,15 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
 
 const phoneLimit = 4;
 
-export function Table<Row>({ columns, sections, total, empty, query, pinLast }: Props<Row>) {
+export function Table<Row>({ columns: base, groups, sections, total, empty, query, pinLast }: Props<Row>) {
   const id = useId();
-  const [label, ...figures] = columns;
+  const [label, ...common] = base;
+  const figures = groups
+    ? common.concat(
+        groups.flatMap(({ name, columns }) => columns.map((column) => ({ ...column, key: `${name}-${column.key}` }))),
+      )
+    : common;
+  const columns = [label, ...figures];
   const { sort, folded } = readTableAddress(query);
   const sorted = sort && columns.find(({ key }) => key === sort.column);
 
@@ -94,7 +108,7 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
   const columnCount = columns.length;
   let phoneCount = 1;
   const fields = figures.map((column, index) => {
-    const shown = columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
+    const shown = groups || columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
     if (shown) phoneCount++;
     return { ...column, className: shown ? undefined : 'wide-only' };
   });
@@ -159,9 +173,19 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
     );
   }
 
-  return (
+  const table = (
     <table className="metron-table">
       <thead>
+        {groups && (
+          <tr>
+            <th colSpan={base.length} />
+            {groups.map(({ name, columns }) => (
+              <th key={name} scope="colgroup" colSpan={columns.length}>
+                {name}
+              </th>
+            ))}
+          </tr>
+        )}
         <tr>
           {[{ ...label, className: undefined }, ...fields].map((column) => (
             <th
@@ -204,4 +228,5 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
       {total !== null && <tfoot>{line(total)}</tfoot>}
     </table>
   );
+  return groups ? <div className="table-scroll">{table}</div> : table;
 }
