@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addresses, chrome, watch } from '../scripts/phone.ts';
+import { addresses, chrome, featureReady, watch } from '../scripts/phone.ts';
 import { features } from '../src/features/list.ts';
 
 test('a page outside the menu cannot silently miss the phone check', () => {
@@ -10,7 +10,7 @@ test('a page outside the menu cannot silently miss the phone check', () => {
   const hidden = { ...visible, name: 'detail', menu: false };
   assert.throws(() => addresses([visible, hidden]), /detail needs/);
   const examples = ['/detail?symbol=ZQA'];
-  assert.deepEqual(addresses([visible, { ...hidden, examples }]), [`/${first.name}`, ...examples]);
+  assert.deepEqual(addresses([visible, { ...hidden, examples }]), [`/${first.name}`, ...examples, '/']);
   assert.throws(() => addresses([{ ...hidden, examples: ['/'] }]), /Invalid/);
 });
 
@@ -67,6 +67,25 @@ test('phone layout faults cannot pass inside a page that fits', async (t) => {
       await page.close();
     }
   }
+  await t.test('the loading fallback cannot be measured in place of a streamed column group', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.setContent(`<main><p data-feature-loading>Loading …</p></main>`);
+      const ready = featureReady(page);
+      await page.evaluate(() => {
+        const fallback = document.querySelector('[data-feature-loading]');
+        if (fallback) {
+          setTimeout(() => {
+            fallback.outerHTML = '<h1>Holdings</h1><a href="?group=today" aria-current="true">Today</a>';
+          }, 100);
+        }
+      });
+      assert.equal(await ready, true);
+      assert.equal(await page.locator('main a[aria-current]').isVisible(), true);
+    } finally {
+      await page.close();
+    }
+  });
   for (const [name, body, fault] of cases) {
     await t.test(name, async () => {
       const errors = await faults((body ? viewport : '') + body);

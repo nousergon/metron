@@ -29,7 +29,7 @@ export function addresses(list: readonly Feature[]) {
     }
   }
   if (!paths.size) throw new Error('No phone pages');
-  return [...paths];
+  return [...paths, '/'];
 }
 
 // Runs in Chrome. Measure text too: its box can fit while its contents escape.
@@ -129,6 +129,18 @@ export function watch(page: Page) {
   };
 }
 
+export async function featureReady(page: Page) {
+  const main = page.locator('main');
+  // Next can finish loading the document before React reveals the streamed feature.
+  try {
+    await main.locator('[data-feature-loading]').waitFor({ state: 'detached' });
+  } catch {
+    return false;
+  }
+  const content = (await main.isVisible()) && (await main.textContent())?.trim();
+  return Boolean(content && !content.startsWith('Could not show '));
+}
+
 async function visit(browser: Browser, base: string, path: string, width: number, colorScheme: 'light' | 'dark') {
   const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true, colorScheme });
   page.setDefaultTimeout(5000);
@@ -139,12 +151,10 @@ async function visit(browser: Browser, base: string, path: string, width: number
   }
   try {
     const response = await page.goto(base + path);
-    const main = page.locator('main');
-    const content = (await main.isVisible()) && (await main.textContent())?.trim();
-    if (!response?.ok() || !content || content.startsWith('Could not show ')) {
-      failures.push(`${path} ${width}px ${colorScheme} <main> page did not render`);
-    }
+    const ready = response?.ok() && (await featureReady(page));
+    if (!ready) failures.push(`${path} ${width}px ${colorScheme} <main> page did not render`);
     await measure();
+    if (!ready) return failures;
     const more = page.locator('header nav summary');
     if (await more.isVisible()) {
       await more.tap();

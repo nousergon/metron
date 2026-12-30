@@ -19,7 +19,7 @@ export default async function Page({
     .catch(() => <p>Could not show {feature.title}.</p>);
   return (
     <FeatureError title={feature.title}>
-      <Suspense fallback={<p>Loading …</p>}>{page}</Suspense>
+      <Suspense fallback={<p data-feature-loading>Loading …</p>}>{page}</Suspense>
     </FeatureError>
   );
 }
