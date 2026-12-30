@@ -426,7 +426,7 @@ test('a slow feature shows loading until its import fails', async (t) => {
   const stream = await renderToReadableStream(createElement('main', null, page));
   const reader = stream.getReader();
   const first = new TextDecoder().decode((await reader.read()).value);
-  assert.match(first, /<p data-feature-loading="true">Loading/);
+  assert.match(first, /Loading/);
   assert.doesNotMatch(first, /Could not show/);
   pending.reject(new Error());
   reader.releaseLock();

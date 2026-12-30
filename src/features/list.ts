@@ -9,7 +9,7 @@ export const features: Feature[] = [
 ];
 
 export function menu(list: readonly Feature[]) {
-  return list.filter((one) => one.menu !== false).map(({ name, title }) => ({ href: `/${name}`, title }));
+  return list.map(({ name, title }) => ({ href: `/${name}`, title }));
 }
 
 export function findFeature(list: readonly Feature[], name?: string) {

@@ -1,13 +1,12 @@
-import { readFile } from 'node:fs/promises';
+import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
+import type { TradingPrice } from '../core/trading.ts';
 
 export { dayReturns } from '../core/growth.ts';
 
-type Price = {
-  day: string;
-  close: number;
+type Price = TradingPrice & {
   dividend: number | null;
   split: number | null;
   spin_off: number | null;
@@ -47,9 +46,15 @@ function checkCurrency(value: unknown, type: string): void {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${type} missing currency`);
 }
 
-async function header(folder: string, type: 'portfolio' | 'rates', name: string) {
+function marketPath(folder: string, type: 'portfolio' | 'rates', name: string) {
   checkName(name);
-  const file = await openFile(type, () => asyncBufferFromFile(join(folder, type, `${name}.parquet`)));
+  return join(folder, type, `${name}.parquet`);
+}
+
+async function header(path: string, type: 'portfolio' | 'rates', whole = false) {
+  const file = whole
+    ? await openFile(type, async () => new Uint8Array(await fs.readFile(path)).buffer)
+    : await openFile(type, () => asyncBufferFromFile(path));
   if (!file) return null;
   const metadata = await parquetMetadataAsync(file).catch(() => {
     throw new Error(`Cannot read ${type} parquet metadata`);
@@ -68,8 +73,8 @@ async function header(folder: string, type: 'portfolio' | 'rates', name: string)
   return { file, metadata, collector };
 }
 
-async function prices(folder: string, type: 'portfolio' | 'rates', name: string): Promise<History | null> {
-  const info = await header(folder, type, name);
+async function prices(path: string, type: 'portfolio' | 'rates'): Promise<History | null> {
+  const info = await header(path, type, type === 'portfolio');
   if (!info) return null;
   const { file, metadata, collector } = info;
   const data = await parquetReadObjects({
@@ -81,16 +86,19 @@ async function prices(folder: string, type: 'portfolio' | 'rates', name: string)
   });
   function number(value: unknown, column: string): number {
     if (typeof value === 'bigint') return Number(value);
-    if (typeof value !== 'number') throw new Error(`Invalid ${type} column ${column}`);
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`Invalid ${type} column ${column}`);
     return value;
   }
-  const rows = data.map(({ day, close, dividend, split, spin_off, source }) => {
+  const rows = data.map(({ day, close, high, low, volume, dividend, split, spin_off, source }) => {
     if (day instanceof Date && Number.isFinite(day.getTime())) day = day.toISOString().slice(0, 10);
     if (typeof day !== 'string' || !day) throw new Error(`Invalid ${type} day`);
     if (typeof source !== 'string' || !source) throw new Error(`Invalid ${type} source`);
     return {
       day,
       close: number(close, 'close'),
+      high: high == null ? null : number(high, 'high'),
+      low: low == null ? null : number(low, 'low'),
+      volume: volume == null ? null : number(volume, 'volume'),
       dividend: dividend == null ? null : number(dividend, 'dividend'),
       split: split == null ? null : number(split, 'split'),
       spin_off: spin_off == null ? null : number(spin_off, 'spin_off'),
@@ -102,12 +110,30 @@ async function prices(folder: string, type: 'portfolio' | 'rates', name: string)
   return { ...collector, rows };
 }
 
-export function history(folder: string, symbol: string) {
-  return prices(folder, 'portfolio', symbol);
+const histories = new Map<string, { version: string; reading: Promise<History | null> }>();
+
+export async function history(folder: string, symbol: string) {
+  const path = marketPath(folder, 'portfolio', symbol);
+  const file = await openFile('portfolio', () => fs.stat(path, { bigint: true }));
+  if (!file) {
+    histories.delete(path);
+    return null;
+  }
+  const version = `${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
+  const cached = histories.get(path);
+  if (cached?.version === version) return cached.reading;
+  const reading = prices(path, 'portfolio');
+  histories.set(path, { version, reading });
+  try {
+    return await reading;
+  } catch (error) {
+    if (histories.get(path)?.reading === reading) histories.delete(path);
+    throw error;
+  }
 }
 
-export function rate(folder: string, currency: string) {
-  return prices(folder, 'rates', currency);
+export async function rate(folder: string, currency: string) {
+  return prices(marketPath(folder, 'rates', currency), 'rates');
 }
 
 async function entries<T extends { currency: string }>(
@@ -115,7 +141,7 @@ async function entries<T extends { currency: string }>(
   file: string,
   key: string,
 ): Promise<Record<string, T> | null> {
-  const text = await openFile(file, () => readFile(join(folder, file), 'utf8'));
+  const text = await openFile(file, () => fs.readFile(join(folder, file), 'utf8'));
   if (text === null) return null;
   let items: Record<string, T>;
   try {
@@ -141,7 +167,7 @@ export async function quotes(folder: string) {
   if (!quotes) return null;
   const otherCurrency: string[] = [];
   for (const [symbol, quote] of Object.entries(quotes)) {
-    const info = await header(folder, 'portfolio', symbol);
+    const info = await header(marketPath(folder, 'portfolio', symbol), 'portfolio');
     if (info && info.collector.currency !== quote.currency) {
       otherCurrency.push(symbol);
       delete quotes[symbol];
