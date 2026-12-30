@@ -34,7 +34,6 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
 }
 
 const value = column('value', 'Value', 'dollars', (row) => row.value);
-const choices = { display: 'flex', flexWrap: 'wrap', gap: '0.25rem 0.75rem' } as const;
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
   const groupKey = ({ name }: (typeof groups)[number]) => name.toLowerCase();
@@ -77,10 +76,10 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           ))}
         </dl>
       )}
-      <nav aria-label="Columns" style={choices}>
+      <nav aria-label="Columns" className="choices">
         {groups.map((one) => link('group', groupKey(one), one.name, one === group))}
       </nav>
-      <nav aria-label="Rows" style={choices}>
+      <nav aria-label="Rows" className="choices">
         {Object.entries(modes).map(([key, name]) => link('rows', key, name, key === mode))}
       </nav>
       <Table<Row>

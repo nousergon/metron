@@ -14,16 +14,12 @@ export default async function Page({
 }) {
   const feature = findFeature(features, (await params).feature);
   if (!feature) notFound();
-  const failed = <p>Could not show {feature.title}.</p>;
-  try {
-    const page = await show(feature, sample, await searchParams);
-    // An error while the server renders leaves the Suspense fallback; one in the browser reaches FeatureError.
-    return (
-      <FeatureError title={feature.title}>
-        <Suspense fallback={failed}>{page}</Suspense>
-      </FeatureError>
-    );
-  } catch {
-    return failed;
-  }
+  const page = searchParams
+    .then((query) => show(feature, sample, query))
+    .catch(() => <p>Could not show {feature.title}.</p>);
+  return (
+    <FeatureError title={feature.title}>
+      <Suspense fallback={<p>Loading …</p>}>{page}</Suspense>
+    </FeatureError>
+  );
 }
