@@ -11,11 +11,21 @@ test('a page outside the menu cannot escape the phone check', () => {
   assert.deepEqual(menu([hidden]), []);
   assert.throws(() => addresses([hidden]), /Missing phone example/);
   const path = '/detail?symbol=ZQA';
-  assert.deepEqual([...addresses([{ ...hidden, examples: [path] }])], [path]);
+  const paths = addresses([{ ...hidden, examples: [path] }]);
+  assert.ok(paths.has(path));
+  assert.ok(!paths.has('/detail'));
   for (const example of ['/about', '//localhost/detail', '/about/../detail']) {
     assert.throws(() => addresses([{ ...hidden, examples: [example] }]), /Invalid phone example/);
   }
   assert.throws(() => addresses([first, first]), /Duplicate phone page/);
+});
+
+test('the home route is checked as well as the named first feature', () => {
+  const first = features[0];
+  assert.ok(first);
+  const paths = addresses(features);
+  assert.ok(paths.has(`/${first.name}`));
+  assert.ok(paths.has('/'));
 });
 
 test('phone measurements catch faults even when the document fits', async (t) => {
@@ -65,9 +75,15 @@ test('phone measurements catch faults even when the document fits', async (t) =>
       );
     });
   }
-  await t.test('missing viewport', async () => {
-    await page.setContent('<h1>Sample</h1>');
-    assert.match((await page.evaluate(measure)).join(), /missing viewport/);
+  await t.test('missing or conflicting viewport widths', async () => {
+    for (const meta of [
+      '',
+      `${viewport}<meta name="viewport" content="width=900">`,
+      '<meta name="viewport" content="width=device-width, width=900">',
+    ]) {
+      await page.setContent(`${meta}<h1>Sample</h1>`);
+      assert.match((await page.evaluate(measure)).join(), /expected one viewport width=device-width/);
+    }
   });
   await t.test('a sentence link and scrolling buttons fit', async () => {
     await page.setContent(`${viewport}

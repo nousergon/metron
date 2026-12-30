@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { chromium, type Page } from 'playwright-core';
+import nextConfig from '../next.config.ts';
 import holdings from '../src/features/holdings/feature.ts';
 import { features, menu, phoneMenuSize } from '../src/features/list.ts';
 import type { Feature } from '../src/features/types.ts';
@@ -34,6 +35,7 @@ export function addresses(list: readonly Feature[]) {
     }
   }
   if (!paths.size) throw new PhoneError('No phone pages');
+  paths.add('/'); // The first feature also has a home route.
   return paths;
 }
 
@@ -46,9 +48,11 @@ export function measure() {
     faults.add(`${fault} <${element.localName}> ${label || heading}`);
   }
 
-  const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
-  if (!viewport || !/(?:^|[,;])\s*width\s*=\s*device-width\s*(?:[,;]|$)/i.test(viewport.content)) {
-    report(viewport ?? document.head, 'missing viewport width=device-width');
+  const viewports = document.querySelectorAll<HTMLMetaElement>('meta[name="viewport" i]');
+  const viewport = viewports[0];
+  const widths = viewport?.content.split(/[,;]/).filter((part) => /^\s*width\s*=/i.test(part));
+  if (viewports.length !== 1 || widths?.length !== 1 || !/^\s*width\s*=\s*device-width\s*$/i.test(widths[0] ?? '')) {
+    report(viewport ?? document.head, 'expected one viewport width=device-width');
   }
 
   const width = window.screen.width;
@@ -137,7 +141,8 @@ export function browserErrors(page: Page) {
   return faults;
 }
 
-async function visit(page: Page, address: string, path: string) {
+async function visit(page: Page, base: string, path: string) {
+  const address = new URL(path === '/' ? base : base + path).href;
   const faults = browserErrors(page);
   const response = await page.goto(address);
   if (!response?.ok() || page.url() !== address) return ['failed to load requested page <html>'];
@@ -163,20 +168,23 @@ async function visit(page: Page, address: string, path: string) {
     }
   }
   const links = menu(features);
-  const checkMenu = async (count: number) => {
+  const checkMenu = async (expected: typeof links) => {
     const visible = await page
       .locator('header nav a:visible')
-      .evaluateAll((items) => items.map((item) => item.textContent));
-    if (visible.length !== count || visible.some((label, i) => label !== links[i]?.title)) {
+      .evaluateAll((items: HTMLAnchorElement[]) => items.map((item) => ({ title: item.textContent, href: item.href })));
+    if (
+      visible.length !== expected.length ||
+      expected.some(({ title, href }, i) => visible[i]?.title !== title || visible[i]?.href !== base + href)
+    ) {
       faults.add('wrong links <nav> Menu');
     }
   };
-  await checkMenu(Math.min(links.length, phoneMenuSize));
+  await checkMenu(links.slice(0, phoneMenuSize));
   if (links.length > phoneMenuSize) {
     const more = page.locator('header nav summary:visible').filter({ hasText: /^More$/ });
     if (await more.count()) {
       await more.tap();
-      await checkMenu(links.length);
+      await checkMenu(links);
       await check();
     } else faults.add('missing <summary> More');
   }
@@ -198,7 +206,7 @@ async function run() {
       await once(server, 'listening');
       const address = server.address();
       if (!address || typeof address === 'string') throw new PhoneError('Phone server unavailable');
-      const base = `http://127.0.0.1:${address.port}${process.env.METRON_BASE_PATH ?? ''}`;
+      const base = `http://127.0.0.1:${address.port}${nextConfig().basePath ?? ''}`;
       for (const width of [390, 360]) {
         for (const colorScheme of ['light', 'dark'] as const) {
           for (const path of paths) {
@@ -211,7 +219,7 @@ async function run() {
             page.setDefaultTimeout(5000);
             const prefix = `${path} ${width}px ${colorScheme}`;
             try {
-              for (const fault of await visit(page, base + path, path)) {
+              for (const fault of await visit(page, base, path)) {
                 console.error(prefix, fault);
                 process.exitCode = 1;
               }
