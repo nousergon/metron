@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { buildSync } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { Observation } from '../src/core/account-return.ts';
 import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
@@ -71,6 +72,89 @@ function amount(value: unknown) {
   assert.ok(typeof value === 'number');
   return value;
 }
+
+test('two missed trading days mark the shares date without changing the account fold key', () => {
+  const { freshness } = sample;
+  const account = 'ZQ2';
+  const mark = `${account} * (Stale shares as of ${freshness.sharesAsOf[account]})`;
+  assert.ok(render().includes(mark));
+  const folded = follow(writeTableAddress({}, { section: account }));
+  assert.match(render(sample, folded), /Show holdings in ZQ2 \* \(Stale shares/);
+  const recent = { ...freshness, tradingDays: freshness.tradingDays.slice(0, -1) };
+  const fresh = render({ ...sample, freshness: recent }, folded);
+  assert.doesNotMatch(fresh, /Stale shares/);
+  assert.match(fresh, /Show holdings in ZQ2</);
+});
+
+const returnHistory = {
+  accounts: {
+    ZQ1: (
+      [
+        ['2028-12-31', 10],
+        ['2029-01-02', 20],
+        ['2029-01-03', 30],
+        ['2029-11-30', 40],
+        ['2029-12-31', 50],
+      ] as const
+    ).map(([day, holdings]): Observation<number> => ({ day, holdings, cash: 50, shares: { ZQA: 1 } })),
+  },
+  transactions: [],
+  ratesByDay: sample.history.ratesByDay,
+};
+
+const returnData = {
+  ...sample,
+  holdings: sample.holdings.filter(({ account }) => account === 'ZQ1'),
+  history: returnHistory,
+};
+
+test('the twelve-month window advances with the market date even when neither evenings nor prices advance', () => {
+  const { returns, status } = calculate(returnData);
+  same(
+    returns.map(({ value }) => value),
+    [100 / 90 - 1, 100 / 60 - 1, 100 / 70 - 1],
+  );
+  const later = { ...returnData, market: { ...sample.market, now: '2030-01-03T11:00:00-05:00' } };
+  const result = calculate(later);
+  assert.equal(result.status.day, status.day);
+  same(result.returns[2]?.value, 100 / 80 - 1);
+});
+
+test('the summary preserves Total explanations and names the holdings-only fallback', () => {
+  const top = render().split('<table')[0] ?? '';
+  const { total, returns } = calculate(sample);
+  assert.ok(total);
+  same(amount(total.holdings) + amount(total.cash), total.value);
+  assert.ok(returns.every(({ value }) => typeof value === 'number'));
+  assert.match(top, /<dt>Day \(\$\)<\/dt>.*?Omitted: ZQ2: ZQE\.<\/details>/);
+  assert.match(render(returnData), /<dt>This month \(account return\)<\/dt>.*?\+11\.1%/);
+
+  const evenings = returnHistory.accounts.ZQ1;
+  const last = evenings.at(-1);
+  assert.ok(last);
+  function summary(latest: Observation<number>) {
+    const accounts = { ZQ1: [...evenings.slice(0, -1), latest] };
+    return render({ ...returnData, history: { ...returnHistory, accounts } }).split('<table')[0] ?? '';
+  }
+  assert.match(summary({ ...last, cash: 51 }), /This month \(holdings alone\).*?\+25\.0%/);
+  assert.match(summary({ ...last, shares: { ZQA: 2 } }), /—.*?2029-12-31 shares do not add up/);
+});
+
+test('missing or malformed evenings cannot turn one account’s history into a portfolio return', () => {
+  const { accounts } = sample.history;
+  const latest = accounts.ZQ2?.at(-1);
+  assert.ok(latest && accounts.ZQ2);
+  for (const evenings of [[], accounts.ZQ2.slice(0, -1), [{ ...latest, day: '2029-02-29' }]]) {
+    const { returns } = calculate({
+      ...sample,
+      history: { ...sample.history, accounts: { ...accounts, ZQ2: evenings } },
+    });
+    same(
+      returns.map(({ value }) => value),
+      Array(3).fill({ value: null, reason: 'Incomplete account history.' }),
+    );
+  }
+});
 
 test('late prices refresh every minute like live prices, and closing prices every fifteen minutes', () => {
   assert.equal(refreshPauseMs('open'), 60_000);
@@ -475,7 +559,7 @@ test('value sorting keeps unknown values and cash last in each section without m
   ] as const) {
     assert.deepEqual(sections(html), [
       [first, [...known, 'ZQUNKNOWN', 'Cash']],
-      [second, ['ZQOTHER', 'Cash']],
+      [`${second} * (Stale shares as of ${sample.freshness.sharesAsOf.ZQ2})`, ['ZQOTHER', 'Cash']],
     ]);
     assert.equal(value(html)?.attributes, ` aria-sort="${direction}"`);
     assert.equal(html.match(/<tfoot><tr>.*?<\/tr>/)?.[0], original.match(/<tfoot><tr>.*?<\/tr>/)?.[0]);
