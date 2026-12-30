@@ -9,7 +9,7 @@ const securities = [
   { account: 'ZQ1', symbol: 'ZQB', kind: 'bond', currency: 'USD', price: 100 },
   { account: 'ZQ1', symbol: 'ZQC', kind: 'stock', currency: 'SEK', price: 300 },
   { account: 'ZQ2', symbol: 'ZQD', kind: 'stock', currency: 'USD', price: 80 },
-  { account: 'ZQ2', symbol: 'ZQE', kind: 'fund', currency: 'USD', price: 25 },
+  { account: 'ZQ2', symbol: 'ZQE', name: 'ZQ Index Fund', kind: 'fund', currency: 'USD', price: 25 },
 ];
 
 function portfolio() {
@@ -24,9 +24,9 @@ function portfolio() {
     return positions(book, day).map(({ account, symbol, shares, cost }) => {
       const security = securities.find((one) => one.symbol === symbol);
       if (!security) throw new Error('Unknown sample holding');
-      const { currency, kind, price } = security;
+      const { currency, kind, name, price } = security;
       const broker = kind === 'fund' ? { brokerValue: price * shares, brokerDay: day } : {};
-      return { account, symbol, quantity: shares, cost, currency, kind, ...broker };
+      return { account, symbol, quantity: shares, cost, currency, kind, ...(name ? { name } : {}), ...broker };
     });
   }
 
