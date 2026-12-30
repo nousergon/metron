@@ -6,7 +6,7 @@ export type Figure = number | { value: number | null; reason: string };
 
 type Format = keyof typeof formats;
 type Column = { key: string; title: string };
-type LabelColumn<Row> = Column & { get: (row: Row) => string };
+type LabelColumn<Row> = Column & { get: (row: Row) => string; sectionKey?: (row: Row) => string };
 type FigureColumn<Row> = Column & { format: Format; phone?: boolean; get: (row: Row) => Figure | undefined };
 
 type Props<Row> = {
@@ -36,7 +36,7 @@ function figureValue(figure: Figure | undefined) {
   return Number.isFinite(value) ? value : null;
 }
 
-function writeFigure(figure: Figure | undefined, format: Format) {
+export function writeFigure(figure: Figure | undefined, format: Format) {
   if (figure === undefined) return null;
   const value = figureValue(figure);
   const parts = value === null ? [] : formats[format].formatToParts(value);
@@ -99,6 +99,7 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
     return { ...column, className: shown ? undefined : 'wide-only' };
   });
 
+  const sectionKey = label.sectionKey ?? label.get;
   let disclosures = 0;
   function line(row: Row, expanded?: boolean) {
     const name = label.get(row);
@@ -108,7 +109,7 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
     }));
     const more = cells.filter(({ className, written }) => className && written !== null);
     const panel = more.length ? `${id}-${++disclosures}` : undefined;
-    const fold = expanded === undefined ? undefined : writeTableAddress(query, { section: name });
+    const fold = expanded === undefined ? undefined : writeTableAddress(query, { section: sectionKey(row) });
     return (
       <Fragment key={name}>
         <tr>
@@ -191,10 +192,10 @@ export function Table<Row>({ columns, sections, total, empty, query, pinLast }: 
         </tbody>
       )}
       {sections.map(({ heading, rows }) => {
-        const name = label.get(heading);
-        const expanded = !folded.has(name);
+        const key = sectionKey(heading);
+        const expanded = !folded.has(key);
         return (
-          <tbody key={name}>
+          <tbody key={key}>
             {line(heading, expanded)}
             {expanded && order(rows).map((row) => line(row))}
           </tbody>

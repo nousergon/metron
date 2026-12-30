@@ -1,26 +1,23 @@
+import { type Observation, together } from '../../core/account-return.ts';
+import { type Period, periods } from '../../core/periods.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
-import { type Holding, rateOf, type ValuesInput, values } from '../../core/values.ts';
-import type { Figure, Table } from '../../parts/table.tsx';
-import { groups } from './groups/list.ts';
-
-export type Column = Parameters<typeof Table<Row>>[0]['columns'][1] & {
-  aggregate?: (rows: readonly Row[], previous: number | null) => Partial<Row>;
-};
+import { overPeriod, type ResultsInput } from '../../core/results.ts';
+import { type Holding, type ValuesInput, values } from '../../core/values.ts';
+import type { Figure } from '../../parts/table.tsx';
 
 type Input = {
-  holdings: readonly (Holding & { account: string; kind?: string; name?: string })[];
+  holdings: readonly (Holding & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
-  history: { accounts: Record<string, readonly { day?: string; holdings?: number; cash: number | null }[]> };
+  history: Partial<Omit<ResultsInput, 'observations'>> & {
+    accounts: Record<string, readonly (Partial<Observation> & Pick<Observation, 'cash'>)[]>;
+  };
+  freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
 export type Row = {
   name: string;
   value: Figure;
   note?: string;
-  description?: string;
-  kind?: string;
-  price?: Figure;
-  weight?: Figure;
   dayChange?: Figure;
   dayShare?: Figure;
   overnight?: Figure;
@@ -31,16 +28,16 @@ export type Row = {
   cost?: Figure;
 };
 
-export const zeroCost = 'Cost is zero.';
+const zeroCost = 'Cost is zero.';
 
-export function figure(value: number | null | undefined, unavailable: string, partial?: string): Figure {
+function figure(value: number | null | undefined, unavailable: string, partial?: string): Figure {
   if (value == null || !Number.isFinite(value)) {
     return { value: null, reason: partial ? `${unavailable} ${partial}` : unavailable };
   }
   return partial ? { value, reason: partial } : value;
 }
 
-export function sum(rows: readonly Row[], metric: 'value' | 'gain' | 'cost' | 'dayChange' | 'shares') {
+function sum(rows: readonly Row[], metric: 'value' | 'gain' | 'cost' | 'dayChange') {
   let amount: number | null = null;
   const missing: string[] = [];
   for (const row of rows) {
@@ -51,62 +48,107 @@ export function sum(rows: readonly Row[], metric: 'value' | 'gain' | 'cost' | 'd
   return { amount, partial: missing.length ? `Omitted: ${missing.join(', ')}.` : undefined };
 }
 
-export function sumFigure(rows: readonly Row[], metric: Parameters<typeof sum>[1], unavailable: string) {
-  const { amount, partial } = sum(rows, metric);
-  return figure(amount, unavailable, partial);
-}
-
-export function ratio(amount: Figure | null | undefined, basis: Figure | null) {
-  return typeof amount === 'number' && typeof basis === 'number' && Number.isFinite(basis) && basis !== 0
-    ? amount / basis
-    : null;
+function ratio(amount: number | null, basis: number | null) {
+  return amount !== null && basis !== null && Number.isFinite(basis) && basis !== 0 ? amount / basis : null;
 }
 
 function heading(name: string, rows: readonly Row[], previous: number | null): Row {
-  const result: Row = { name, value: sumFigure(rows, 'value', 'No usable value sum.') };
-  for (const column of new Set(groups.flatMap((group) => group.columns))) {
-    Object.assign(result, column.aggregate?.(rows, previous));
-  }
-  return result;
-}
-
-function combine(rows: Row[]): Row {
-  const [first] = rows;
-  if (!first) throw new Error('Empty symbol group');
-  if (rows.length === 1) return first;
-  const result = heading(first.name, rows, null);
-  for (const field of ['price', 'dayShare', 'overnight', 'sinceOpen'] as const) {
-    const value = first[field];
-    result[field] =
-      value !== undefined && rows.every((row) => row[field] === value)
-        ? value
-        : figure(null, 'No common figure across accounts.');
-  }
+  const change = sum(rows, 'dayChange');
+  const value = sum(rows, 'value');
+  const gain = sum(rows, 'gain');
+  const cost = sum(rows, 'cost');
+  // The gain denominator excludes holdings whose gains could not be measured.
+  const gainCost = rows.reduce(
+    (total, row) => total + (typeof row.gain === 'number' && typeof row.cost === 'number' ? row.cost : 0),
+    0,
+  );
+  const share = ratio(gain.amount, gainCost);
+  const shareReason = Number.isFinite(gain.amount) && gainCost === 0 ? zeroCost : 'Gain or its cost basis unavailable.';
   return {
-    ...first,
-    ...result,
-    description: rows.find((row) => row.description)?.description ?? '',
-    note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
+    name,
+    value: figure(value.amount, 'No usable value sum.', value.partial),
+    dayChange: figure(change.amount, 'Day change unavailable.', change.partial),
+    dayShare: figure(ratio(change.amount, previous), 'Day change or previous value unavailable.', change.partial),
+    gain: figure(gain.amount, 'No usable gain sum.', gain.partial),
+    share: figure(share, shareReason, gain.partial),
+    cost: figure(cost.amount, 'No usable cost sum.', cost.partial),
   };
 }
 
-const unknownKind = 'Unknown';
-export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
+function isDay(day: string | undefined): day is string {
+  if (!day) return false;
+  const time = Date.parse(day);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
+}
 
-export function calculate({ holdings, market, history }: Input, mode: keyof typeof modes = 'account') {
+function combined(history: Input['history'], accounts: ReadonlySet<string>, today: string) {
+  const grouped = new Map<string, Observation[]>();
+  for (const account of accounts) {
+    const seen = new Set<string>();
+    const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
+    if (!evenings?.length) return [];
+    for (const one of evenings) {
+      const { day, holdings, shares, cash } = one;
+      if (
+        !isDay(day) ||
+        day > today ||
+        seen.has(day) ||
+        holdings === undefined ||
+        !Number.isFinite(holdings) ||
+        !shares ||
+        !Object.values(shares).every(Number.isFinite) ||
+        (cash !== null && !Number.isFinite(cash))
+      ) {
+        return [];
+      }
+      seen.add(day);
+      const group = grouped.get(day) ?? [];
+      group.push({ ...one, day, holdings, shares });
+      grouped.set(day, group);
+    }
+  }
+  const groups = [...grouped.values()];
+  return groups.every((group) => group.length === accounts.size) ? groups.map((group) => together(group)) : [];
+}
+
+function accountReturns(history: Input['history'], accounts: ReadonlySet<string>, today: string) {
+  const { transactions, ratesByDay } = history;
+  const observations = combined(history, accounts, today);
+  const days = observations.map(({ day }) => day);
+  const { month, year, twelveMonths } = periods({ days, today });
+
+  function result(label: string, period: Period | null) {
+    const span =
+      period && transactions
+        ? overPeriod({ ...period, observations, transactions, ...(ratesByDay && { ratesByDay }) })
+        : null;
+    const account = span?.afterCosts;
+    const holdings = span?.holdingsAlone;
+    const alone = !Number.isFinite(account) && Number.isFinite(holdings);
+    return {
+      label: alone ? `${label} (holdings alone)` : `${label} (account return)`,
+      value: figure(alone ? holdings : account, span?.reason ?? 'Incomplete account history.'),
+    };
+  }
+  return [result('This month', month), result('This year', year), result('Twelve months', twelveMonths)];
+}
+
+const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
+
+export function calculate({ holdings, market, history, freshness }: Input) {
   const { prices, ...status } = pricesNow(market);
   const { closes, rates } = market;
-  if (holdings.length === 0) return { status, sections: [], total: null };
+  if (holdings.length === 0) return { status, sections: [], total: null, returns: [] };
 
-  const byAccount = Map.groupBy(holdings, (one) => one.account);
-  const accounts = new Set([...Object.keys(history.accounts), ...byAccount.keys()]);
+  // The prices and the evenings can both lag the actual market date.
+  const today = marketDate.format(new Date(market.now));
+  const groups = Map.groupBy(holdings, (one) => one.account);
+  const accounts = new Set([...Object.keys(history.accounts), ...groups.keys()]);
   let previousTotal: number | null = 0;
-  const accountSections = [...accounts].map((account) => {
-    const held = byAccount.get(account) ?? [];
-    const rows: Row[] = values({ holdings: held, closes, rates, quotes: prices }).holdings.map((one, index) => {
-      const holding = held[index];
-      if (!holding) throw new Error('Missing holding for valuation');
-      const rate = rateOf(holding.currency, rates);
+  const staleThrough = [...new Set(freshness?.tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
+  const sections = [...accounts].map((account) => {
+    const held = groups.get(account) ?? [];
+    const rows: Row[] = values({ holdings: held, closes, rates, quotes: prices }).holdings.map((one) => {
       const broker = one.priceFrom === 'broker';
       const price = !broker && status.day && one.priceDay === status.day ? prices[one.symbol] : undefined;
       const notes = [];
@@ -117,9 +159,6 @@ export function calculate({ holdings, market, history }: Input, mode: keyof type
       const gainReason = Number.isFinite(one.value) ? 'Cost unavailable.' : priceReason;
       return {
         name: one.symbol,
-        description: holding.name ?? '',
-        kind: holding.kind || unknownKind,
-        price: figure(one.price !== null && rate !== null ? one.price * rate : null, priceReason),
         note: notes.join(', '),
         dayChange: figure(price ? one.dayChange : null, 'Day change unavailable.'),
         dayShare: figure(price ? one.dayShare : null, 'Day change unavailable.'),
@@ -133,36 +172,25 @@ export function calculate({ holdings, market, history }: Input, mode: keyof type
       };
     });
     const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
-    const cash = { name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') };
+    rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
     const evening = evenings?.findLast(({ day }) => !!day && !!status.day && day < status.day);
     const previous = evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
-    rows.push(cash);
-    return { heading: heading(account, rows, previous), rows };
+    const title = heading(account, rows, previous);
+    const sharesDay = freshness?.sharesAsOf[account];
+    if (isDay(sharesDay) && staleThrough && sharesDay < staleThrough) title.note = `Stale shares as of ${sharesDay}`;
+    return { heading: title, rows };
   });
-  const all = accountSections.flatMap(({ heading: { name }, rows }) =>
-    rows.map((row) => ({ ...row, name: `${name}: ${row.name}` })),
+  const all = sections.flatMap(({ heading, rows }) =>
+    rows.map((row, index) => ({ ...row, name: `${heading.name}: ${row.name}`, cash: index === rows.length - 1 })),
   );
-  const total = heading('Total', all, previousTotal);
-  let sections = accountSections;
-  if (mode !== 'account') {
-    const balances = all.filter((row) => !row.kind);
-    const cash = { name: 'Cash', value: sumFigure(balances, 'value', 'Cash unavailable.') };
-    const positions = accountSections.flatMap(({ rows }) => rows.filter((row) => row.kind));
-    const symbols = Map.groupBy(positions, (row) => row.name).values();
-    const buckets = Map.groupBy(symbols, ([first, ...rest]) => {
-      if (mode === 'symbol') return modes.symbol;
-      return first?.kind && rest.every(({ kind }) => kind === first.kind) ? first.kind : unknownKind;
-    });
-    sections = Array.from(buckets, ([name, bucket]) => {
-      const rows = bucket.map(combine);
-      if (mode === 'symbol') rows.push(cash);
-      return { heading: mode === 'symbol' ? { ...total, name } : heading(name, bucket.flat(), null), rows };
-    });
-    if (mode === 'kind') sections.push({ heading: { ...cash, name: 'Cash balances' }, rows: [cash] });
+  function subtotal(cash: boolean) {
+    const { amount, partial } = sum(
+      all.filter((row) => row.cash === cash),
+      'value',
+    );
+    return figure(amount, 'No usable value sum.', partial);
   }
-  for (const row of [total, ...sections.flatMap(({ heading, rows }) => [heading, ...rows])]) {
-    row.weight = figure(ratio(row.value, total.value), 'Value or total unavailable, or total is zero.');
-  }
-  return { status, sections, total };
+  const total = { ...heading('Total', all, previousTotal), holdings: subtotal(false), cash: subtotal(true) };
+  return { status, sections, total, returns: accountReturns(history, accounts, today) };
 }
