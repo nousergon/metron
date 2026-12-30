@@ -691,9 +691,12 @@ test('All keeps repeated columns sortable under their own headings and report da
   const html = render(sample, { group: 'all' });
   assert.match(html, /class="wide-only" href="\?group=all" aria-current="true"><strong>All/);
   assert.match(html, /<div class="table-scroll"><table/);
+  const panels = [...firstTable(html).matchAll(/class="phone-only row-more">(.*?)<\/tr>/g)].map((match) => match[1]);
   for (const group of groups) {
     assert.ok(html.includes(`<th scope="colgroup" colSpan="${group.columns.length}">${group.name}</th>`));
+    assert.ok(panels.some((panel) => panel?.includes(`<dt>${group.name}<a href=`)));
   }
+  assert.ok(panels.some((panel) => panel?.includes('Report of <time>')));
   const links = columnLinks(html);
   assert.equal(new Set(links.map(({ href }) => href)).size, 2 + groups.flatMap(({ columns }) => columns).length);
   assert.match(

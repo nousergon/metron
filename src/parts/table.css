@@ -92,9 +92,6 @@ dl.metron-table dd {
     min-block-size: 24px;
   }
 
-  /* A wide-screen All address still has the two common columns on a phone. */
-  .table-scroll thead tr:has(th[scope="colgroup"]),
-  .table-scroll tr > :nth-child(n + 3),
   .choices .wide-only,
   .metron-table .wide-only {
     display: none;

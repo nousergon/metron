@@ -75,9 +75,11 @@ const phoneLimit = 4;
 export function Table<Row>({ columns: base, groups, sections, total, empty, query, pinLast }: Props<Row>) {
   const id = useId();
   const [label, ...common] = base;
-  const figures = groups
+  const figures: (FigureColumn<Row> & { group?: string })[] = groups
     ? common.concat(
-        groups.flatMap(({ name, columns }) => columns.map((column) => ({ ...column, key: `${name}-${column.key}` }))),
+        groups.flatMap(({ name, columns }) =>
+          columns.map((column) => ({ ...column, group: name, key: `${name}-${column.key}` })),
+        ),
       )
     : common;
   const columns = [label, ...figures];
@@ -113,7 +115,9 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   const columnCount = columns.length;
   let phoneCount = 1;
   const fields = figures.map((column, index) => {
-    const shown = groups || columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
+    const shown = groups
+      ? index < common.length
+      : columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
     if (shown) phoneCount++;
     return { ...column, className: shown ? undefined : 'wide-only' };
   });
@@ -162,7 +166,10 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
               <dl>
                 {more.map((cell) => (
                   <div key={cell.key}>
-                    <dt>{sortLink(cell)}</dt>
+                    <dt>
+                      {cell.group}
+                      {sortLink(cell)}
+                    </dt>
                     <dd>{cell.written}</dd>
                   </div>
                 ))}
@@ -183,7 +190,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     <table className="metron-table">
       <thead>
         {groups && (
-          <tr>
+          <tr className="wide-only">
             <th colSpan={base.length} />
             {groups.map(({ name, columns }) => (
               <th key={name} scope="colgroup" colSpan={columns.length}>
