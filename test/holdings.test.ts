@@ -451,11 +451,7 @@ test('phone details open from each row name, not from a separate More control', 
   const costLink = links.find(({ title }) => title === 'Cost')?.href;
   assert.ok(sharesLink && costLink);
   const ids = new Set<string>();
-  for (const [name, shares] of [
-    [symbol, true],
-    [account, false],
-    ['Total', false],
-  ] as const) {
+  for (const name of [symbol, account, 'Total']) {
     const [before, after] = html.split(`">${name}</summary></details>`);
     const id = before?.match(
       /<th scope="(?:row|rowgroup)"><details class="phone-only row-toggle"><summary aria-controls="([^"]+)$/,
@@ -465,13 +461,13 @@ test('phone details open from each row name, not from a separate More control', 
     const [row, panel] = after?.split('</tr>') ?? [];
     assert.ok(
       row?.includes(
-        `<td class="wide-only">${shares ? '<span>1.25</span>' : ''}</td><td class="wide-only">${shares ? '<span>$6.40</span>' : ''}</td><td class="wide-only"><span>$8.00</span></td>`,
+        `<td class="wide-only"><span>1.25</span></td><td class="wide-only"><span>$6.40</span></td><td class="wide-only"><span>$8.00</span></td>`,
       ),
     );
     assert.ok(panel);
     assert.ok(panel.startsWith(`<tr id="${id}" class="phone-only row-more"><td colSpan="4"><dl>`));
     assert.ok(panel.includes(`<dt><a href="${costLink}">Cost</a></dt><dd><span>$8.00</span></dd>`));
-    assert.equal(panel.includes(`<dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd>`), shares);
+    assert.ok(panel.includes(`<dt><a href="${sharesLink}">Shares</a></dt><dd><span>1.25</span></dd>`));
   }
   assert.equal(ids.size, 3);
 });
@@ -610,6 +606,17 @@ test('combined views neither duplicate symbols nor drop cash or position value',
     assert.equal(cents(rows.reduce((sum, row) => sum + amount(row.value), 0)), expected);
     assert.equal(cents(sections.reduce((sum, { heading }) => sum + amount(heading.value), 0)), expected);
     assert.equal(cents(amount(total?.value)), expected);
+    for (const { heading, rows } of sections) {
+      const positions = rows.filter((row) => row.shares !== undefined);
+      assert.equal(
+        heading.shares,
+        positions.length ? positions.reduce((sum, row) => sum + amount(row.shares), 0) : undefined,
+      );
+    }
+    assert.equal(
+      total?.shares,
+      data.holdings.reduce((sum, row) => sum + row.quantity, 0),
+    );
     const matching: Row[] = rows.filter(({ name }) => name === first.symbol);
     assert.equal(matching.length, mode === 'account' ? 2 : 1);
     if (mode !== 'account') assert.equal(matching[0]?.shares, first.quantity + 2);

@@ -26,8 +26,10 @@ export default {
   name: 'Position',
   columns: [
     column('shares', 'Shares', 'number', (row) => row.shares, {
-      aggregate: (rows, _, sameSymbol) =>
-        sameSymbol ? { shares: sumFigure(rows, 'shares', 'Shares unavailable.') } : {},
+      aggregate: (rows) =>
+        rows.some((row) => row.shares !== undefined)
+          ? { shares: sumFigure(rows, 'shares', 'Shares unavailable.') }
+          : {},
     }),
     column('average', 'Average cost', 'dollars', ({ cost, shares }) =>
       shares === undefined ? undefined : figure(ratio(cost, shares), 'Cost or shares unavailable, or shares are zero.'),
