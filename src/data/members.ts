@@ -20,11 +20,10 @@ async function filePath(folder: string, name: unknown, kind: string) {
   return path;
 }
 
-async function latest(folder: string) {
-  const directory = join('panel', 'published');
+async function newestJson(folder: string, directory: string, kind: string) {
   const files = await readdir(join(folder, directory)).catch((error) => {
     if (error.code === 'ENOENT') return [];
-    throw new Error('Cannot read panel publications');
+    throw new Error(`Cannot read ${kind} directory`);
   });
   let newest: { file: string; number: bigint } | undefined;
   for (const file of files) {
@@ -34,17 +33,25 @@ async function latest(folder: string) {
     if (!newest || number > newest.number) newest = { file, number };
   }
   if (!newest) return null;
-  const root = await realpath(folder);
-  const record = await filePath(root, join(directory, newest.file), 'publication');
-  const text = await readFile(record, 'utf8').catch(() => {
-    throw new Error('Cannot read publication');
+  const root = await realpath(folder).catch(() => {
+    throw new Error('Cannot read data folder');
   });
-  let publication: { day?: unknown; files?: { contributions?: unknown }; contributions?: unknown };
+  const record = await filePath(root, join(directory, newest.file), kind);
+  const bytes = await readFile(record).catch(() => {
+    throw new Error(`Cannot read ${kind}`);
+  });
   try {
-    publication = JSON.parse(text);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return { root, data: JSON.parse(text) };
   } catch {
-    throw new Error('Invalid publication JSON');
+    throw new Error(`Invalid ${kind} JSON`);
   }
+}
+
+async function latest(folder: string) {
+  const file = await newestJson(folder, join('panel', 'published'), 'publication');
+  if (!file) return null;
+  const { root, data: publication } = file;
   const day = publication?.day;
   if (typeof day !== 'string' || !day) throw new Error('Publication missing day');
   const name = publication.files?.contributions ?? publication.contributions;
@@ -78,4 +85,39 @@ export async function members(folder: string, index: string) {
     rows.push({ symbol: ticker, weight, return: result ?? null });
   }
   return rows.length ? { day: publication.day, rows } : null;
+}
+
+export type SectorMembers = {
+  day: string;
+  rows: readonly { symbol: string; sector: string | null; weight: number }[];
+};
+
+export async function sectorMembers(folder: string, index: string): Promise<SectorMembers | null> {
+  const file = await newestJson(folder, 'members', 'members');
+  if (!file) return null;
+  if (!Array.isArray(file.data)) throw new Error('Invalid members list');
+  const rows = [];
+  const seen = new Set<string>();
+  let day: string | undefined;
+  for (const row of file.data) {
+    if (typeof row?.index !== 'string' || !row.index.trim()) throw new Error('Invalid member index');
+    if (row.index !== index) continue;
+    const { symbol, sector, weight, as_of } = row;
+    if (typeof symbol !== 'string' || !symbol.trim()) throw new Error('Invalid member symbol');
+    if (seen.has(symbol)) throw new Error('Duplicate index member');
+    seen.add(symbol);
+    if (sector !== null && typeof sector !== 'string') throw new Error('Invalid member sector');
+    if (!Number.isFinite(weight) || weight < 0 || weight > 100) throw new Error('Invalid member weight');
+    if (
+      typeof as_of !== 'string' ||
+      !/^\d{4}-\d\d-\d\d$/.test(as_of) ||
+      !Number.isFinite(Date.parse(as_of)) ||
+      new Date(as_of).toISOString().slice(0, 10) !== as_of ||
+      (day && day !== as_of)
+    )
+      throw new Error('Invalid member day');
+    day = as_of;
+    rows.push({ symbol, sector, weight: weight / 100 });
+  }
+  return day ? { day, rows } : null;
 }

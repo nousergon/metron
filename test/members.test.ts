@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { parquetWriteBuffer } from 'hyparquet-writer';
-import { members } from '../src/data/members.ts';
+import { members, sectorMembers } from '../src/data/members.ts';
 
 function panel(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'members-'));
@@ -71,4 +71,42 @@ test('neither a parent path nor a symlink can point outside the folder', async (
     publish(1, '2029-01-02', path);
     await assert.rejects(members(folder, 'ZQIX'), /Invalid contributions path/);
   }
+});
+
+test('sector weights come from the newest snapshot and only the requested index', async (t) => {
+  const { folder } = panel(t);
+  assert.equal(await sectorMembers(folder, 'ZQIX'), null);
+  const directory = join(folder, 'members');
+  mkdirSync(directory);
+  const row = { symbol: 'ZQAA', index: 'ZQIX', sector: 'Energy', weight: 2.75, as_of: '2029-01-02' };
+  writeFileSync(join(directory, '9.json'), 'invalid');
+  const newest = join(directory, '10.json');
+  writeFileSync(newest, JSON.stringify([row, { ...row, index: 'ZQIY' }]));
+  assert.deepEqual(await sectorMembers(folder, 'ZQIX'), {
+    day: row.as_of,
+    rows: [{ symbol: row.symbol, sector: row.sector, weight: 0.0275 }],
+  });
+  assert.equal(await sectorMembers(folder, 'ZQIZ'), null);
+});
+
+test('a broken snapshot cannot silently reuse old weights or mix days', async (t) => {
+  const { folder } = panel(t);
+  const directory = join(folder, 'members');
+  mkdirSync(directory);
+  const row = { symbol: 'ZQAA', index: 'ZQIX', sector: 'Energy', weight: 50, as_of: '2029-01-02' };
+  writeFileSync(join(directory, '1.json'), JSON.stringify([row]));
+  for (const bad of [row, { ...row, symbol: 'ZQBB', as_of: '2029-01-03' }, { ...row, symbol: 'ZQBB', weight: null }]) {
+    writeFileSync(join(directory, '2.json'), JSON.stringify([row, bad]));
+    await assert.rejects(sectorMembers(folder, row.index), /Duplicate index member|Invalid member/);
+  }
+});
+
+test('invalid UTF-8 cannot silently change a member symbol or expose the rejected row', async (t) => {
+  const { folder } = panel(t);
+  const directory = join(folder, 'members');
+  mkdirSync(directory);
+  const bytes = Buffer.from('[{"index":"ZQIX","symbol":"ZQAA","sector":"Energy","weight":50,"as_of":"2029-01-02"}]');
+  bytes[bytes.indexOf('ZQAA')] = 0xff;
+  writeFileSync(join(directory, '1.json'), bytes);
+  await assert.rejects(sectorMembers(folder, 'ZQIX'), { message: 'Invalid members JSON' });
 });
