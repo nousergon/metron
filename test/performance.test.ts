@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { buildSync } from 'esbuild';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { sample } from '../src/data/sample.ts';
+import { calculate as holdings } from '../src/features/holdings/calculate.ts';
+import { features } from '../src/features/list.ts';
+import { calculate } from '../src/features/performance/calculate.ts';
+import { same } from './same.ts';
+
+test('performance and holdings disagree on the dates or last digit of a return', () => {
+  assert.equal(features[1]?.name, 'performance');
+  const actual = (['month', 'year', 'twelveMonths'] as const).map((span) => calculate(sample, span).result?.afterCosts);
+  assert.deepEqual(
+    actual,
+    holdings(sample).returns.map(({ value }) => value),
+  );
+});
+
+function complete() {
+  const data = structuredClone(sample);
+  // Start after the transfer missing from the sample statement.
+  for (const [account, rows] of Object.entries(data.history.accounts)) {
+    data.history.accounts[account] = rows.filter((one) => one.day >= '2028-01-05');
+  }
+  return data;
+}
+
+test('a year loses money at the boundary or counts outside money as gain', () => {
+  const { years } = calculate(complete());
+  assert.equal(years.length, 2);
+  for (const [i, { start, outsideMoney, gain, end }] of years.entries()) {
+    assert.ok(start !== null && gain !== null && end !== null);
+    same(start + outsideMoney + gain, end);
+    if (i) assert.equal(end, years[i - 1]?.start);
+  }
+});
+
+test('Everything includes an unexplained transfer or loses the day that explains its start', () => {
+  const { result, years, reason, index, risk } = calculate(sample, 'everything');
+  assert.equal(result?.from, '2028-01-05');
+  assert.equal(reason, '2028-01-05 shares do not add up');
+  assert.equal(years[1]?.reason, reason);
+  assert.equal(years[1]?.afterCosts, null);
+  assert.equal(years[1]?.index, null);
+  const clean = calculate(complete(), 'everything');
+  assert.ok(index !== null && risk?.volatility != null);
+  assert.equal(index, clean.index);
+  assert.equal(risk.volatility, clean.risk?.volatility);
+});
+
+function shortSpan() {
+  const data = structuredClone(sample);
+  for (const [account, rows] of Object.entries(data.history.accounts)) {
+    data.history.accounts[account] = rows.slice(-2);
+  }
+  data.market.indexHistory = [
+    { day: '2029-12-28', close: 50 },
+    { day: '2029-12-31', close: 54, dividend: 1 },
+    { day: '2030-01-02', close: 80 },
+  ];
+  return data;
+}
+
+test('SPY drops dividends, extends past the account or silently skips a missing close', () => {
+  const data = shortSpan();
+  const { index, difference, years, result, risk } = calculate(data);
+  assert.ok(result?.afterCosts != null);
+  same(index, 0.1);
+  same(years[0]?.index, 0.1);
+  same(difference, result.afterCosts - 0.1);
+  assert.equal(risk, null);
+  const close = data.market.indexHistory?.[1];
+  assert.ok(close);
+  close.split = 0;
+  const broken = calculate(data);
+  assert.equal(broken.index, null);
+  assert.equal(broken.result?.afterCosts, result.afterCosts);
+  data.market.indexHistory = data.market.indexHistory?.filter((row) => row !== close) ?? [];
+  assert.equal(calculate(data).difference, null);
+});
+
+test('SPY counts a dividend twice or reports a flat return without a trading calendar', () => {
+  const data = shortSpan();
+  const rows = data.market.indexHistory;
+  const close = rows?.[1];
+  assert.ok(rows && close);
+  data.market.indexHistory = [...rows, close];
+  assert.equal(calculate(data).index, null);
+  data.market.indexHistory = rows.slice(0, 1);
+  data.freshness.tradingDays = [];
+  assert.equal(calculate(data).difference, null);
+});
+
+test('a cash mismatch presents holdings as the account or compares them to SPY', () => {
+  const data = shortSpan();
+  const last = data.history.accounts.ZQ1?.at(-1);
+  assert.ok(last);
+  last.cash += 1;
+  const { result, difference } = calculate(data);
+  assert.equal(result?.afterCosts, null);
+  assert.ok(result?.holdingsAlone != null);
+  assert.equal(difference, null);
+
+  const bundle = buildSync({
+    entryPoints: ['src/features/performance/page.tsx'],
+    bundle: true,
+    packages: 'external',
+    platform: 'node',
+    jsx: 'automatic',
+    loader: { '.css': 'empty' },
+    write: false,
+  }).outputFiles[0]?.text;
+  assert.ok(bundle);
+  const module = { exports: {} };
+  new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
+  const { default: Page } = module.exports as typeof import('../src/features/performance/page.tsx');
+  const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+  assert.match(html, /Return of the holdings alone/);
+  assert.match(html, /<summary title="2029-12-31 value does not add up"/);
+});
