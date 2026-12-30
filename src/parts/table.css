@@ -4,6 +4,29 @@
   overflow-wrap: anywhere;
 }
 
+dl.metron-table {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 1rem;
+}
+
+dl.metron-table dt {
+  font-size: 0.875rem;
+}
+
+dl.metron-table dd {
+  margin: 0;
+  font-weight: bold;
+}
+
+.metron-table th:first-child {
+  width: 100%;
+}
+
+.metron-table :is(td, dd) :is(span, summary) {
+  white-space: nowrap;
+}
+
 .metron-table :is(th, td) {
   padding: 0.375rem 0.25rem;
   text-align: end;

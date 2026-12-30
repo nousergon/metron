@@ -129,7 +129,7 @@ test('the summary preserves Total explanations and names the holdings-only fallb
   assert.ok(total);
   same(amount(total.holdings) + amount(total.cash), total.value);
   assert.ok(returns.every(({ value }) => typeof value === 'number'));
-  assert.match(top, /<dt>Day \(\$\)<\/dt>.*?Omitted: ZQ2: ZQE\.<\/details>/);
+  assert.match(top, /<dt>Day \(\$\)<\/dt><dd><details>.*?Omitted: ZQ2: ZQE\.<\/details>/);
   assert.match(render(returnData), /<dt>This month \(account return\)<\/dt>.*?\+11\.1%/);
 
   const evenings = returnHistory.accounts.ZQ1;

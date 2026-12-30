@@ -58,15 +58,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
       {total && (
-        <dl
-          aria-label="Account summary"
-          className="metron-table"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 10rem), 1fr))',
-            gap: '1rem',
-          }}
-        >
+        <dl aria-label="Account summary" className="metron-table">
           {(
             [
               ['Holdings', writeFigure(total.holdings, 'dollars')],
@@ -80,7 +72,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           ).map(([label, written]) => (
             <div key={label}>
               <dt>{label}</dt>
-              <dd style={{ margin: 0, fontWeight: 'bold' }}>{written}</dd>
+              <dd>{written}</dd>
             </div>
           ))}
         </dl>
