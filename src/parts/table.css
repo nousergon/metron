@@ -75,17 +75,33 @@ dl.metron-table dd {
 }
 
 @media (max-width: 40rem) {
+  table.metron-table {
+    font-size: 0.8125rem;
+    overflow-wrap: normal;
+  }
+
+  .metron-table :is(th, td) {
+    padding-inline: 0.125rem;
+  }
+
+  .metron-table :is(a, summary) {
+    min-block-size: 24px;
+  }
+
+  /* A wide-screen All address still has the two common columns on a phone. */
+  .table-scroll thead tr:has(th[scope="colgroup"]),
+  .table-scroll tr > :nth-child(n + 3),
   .choices .wide-only,
   .metron-table .wide-only {
     display: none;
   }
 
+  .metron-table a,
   .metron-table .row-toggle {
     display: block;
   }
 
   .metron-table .row-toggle summary {
-    min-block-size: 24px;
     list-style-position: inside;
   }
 
@@ -121,8 +137,10 @@ dl.metron-table dd {
   overflow-x: auto;
 }
 
-.table-scroll .metron-table {
-  width: max-content;
+@media (width > 40rem) {
+  .table-scroll .metron-table {
+    width: max-content;
+  }
 }
 
 .table-scroll th:first-child {
