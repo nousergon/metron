@@ -1,27 +1,30 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { buildSync } from 'esbuild';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import type { Observation } from '../src/core/account-return.ts';
 import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
 import { column } from '../src/features/holdings/figures.ts';
-import { features, findFeature } from '../src/features/list.ts';
+import * as list from '../src/features/list.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
 const bundle = buildSync({
   stdin: {
-    contents: `export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
+    contents: `export { default as Page } from './app/[feature]/page.tsx';
+export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
 export { Table } from './src/parts/table.tsx';
 export { groups } from './src/features/holdings/groups/list.ts';`,
     resolveDir: process.cwd(),
   },
   bundle: true,
   packages: 'external',
+  external: ['*/features/list.ts'],
   platform: 'node',
   jsx: 'automatic',
   loader: { '.css': 'empty' },
@@ -31,10 +34,12 @@ assert.ok(bundle);
 const module = { exports: {} };
 const load = createRequire(import.meta.url);
 // Static rendering runs no effects and has no Next router.
-new Function('module', 'require', bundle)(module, (name: string) =>
-  name === 'next/navigation' ? { useRouter: () => ({}) } : load(name),
-);
-const { Holdings, refreshPauseMs, Table, groups } = module.exports as {
+new Function('module', 'require', bundle)(module, (name: string) => {
+  if (name.endsWith('/features/list.ts')) return list;
+  return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
+});
+const { Page, Holdings, refreshPauseMs, Table, groups } = module.exports as {
+  Page: typeof import('../app/[feature]/page.tsx').default;
   groups: typeof import('../src/features/holdings/groups/list.ts').groups;
   refreshPauseMs: typeof import('../src/features/holdings/page.tsx').refreshPauseMs;
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
@@ -412,9 +417,29 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
   }
 });
 
+test('a slow feature shows loading until its import fails', async (t) => {
+  const home = list.findFeature(list.features);
+  assert.ok(home);
+  const pending = Promise.withResolvers<never>();
+  t.mock.method(home, 'page', () => pending.promise);
+  const page = await Page({ params: Promise.resolve({}), searchParams: Promise.resolve({}) });
+  const stream = await renderToReadableStream(createElement('main', null, page));
+  const reader = stream.getReader();
+  const first = new TextDecoder().decode((await reader.read()).value);
+  assert.match(first, /Loading/);
+  assert.doesNotMatch(first, /Could not show/);
+  pending.reject(new Error());
+  reader.releaseLock();
+  assert.match(await text(stream), /Could not show.*Holdings/);
+});
+
+test('the browser policy would block inline styles on the group links', () => {
+  assert.doesNotMatch(render(), / style=/);
+});
+
 test('the root feature shows column headings and only an empty message when nothing is held', () => {
-  assert.equal(findFeature(features)?.name, 'holdings');
-  assert.equal(findFeature(features, 'holdings'), findFeature(features));
+  assert.equal(list.findFeature(list.features)?.name, 'holdings');
+  assert.equal(list.findFeature(list.features, 'holdings'), list.findFeature(list.features));
   const html = render({ ...sample, holdings: [] });
   assert.deepEqual(
     columnLinks(html).map(({ title, attributes }) => [title, attributes?.includes('wide-only')]),

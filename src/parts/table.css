@@ -19,6 +19,10 @@ dl.metron-table dd {
   font-weight: bold;
 }
 
+.metron-table thead {
+  overflow-wrap: normal;
+}
+
 .metron-table th:first-child {
   width: 100%;
 }

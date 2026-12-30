@@ -29,10 +29,18 @@ a {
   outline: 2px solid currentColor;
 }
 
-header nav ul {
+header nav ul,
+.choices {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 1rem;
+}
+
+.choices a {
+  min-block-size: 24px;
+}
+
+header nav ul {
   list-style: none;
   padding: 0;
 }
