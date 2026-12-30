@@ -1,6 +1,6 @@
 import { writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
-import { calculate, defaultSpan, minimumReturns, spans } from './calculate.ts';
+import { calculate, defaultSpan, minimumRiskDays, spans } from './calculate.ts';
 import type { PerformanceProps } from './feature.ts';
 
 const indexReason = 'SPY prices do not cover the full span.';
@@ -94,7 +94,7 @@ export default function Performance({ query, ...data }: PerformanceProps) {
   const span = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
   const { result, years, index, difference, risk, reason } = calculate(data, span);
   const unavailable = result ? result.reason : (reason ?? 'Need at least two complete evenings.');
-  const riskReason = unavailable ?? (!risk ? `Need at least ${minimumReturns} daily returns.` : null);
+  const riskReason = unavailable ?? (!risk ? `Need a span of at least ${minimumRiskDays} days.` : null);
   const after = result?.afterCosts;
   return (
     <>

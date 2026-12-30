@@ -94,6 +94,55 @@ test('SPY counts a dividend twice or reports a flat return without a trading cal
   assert.equal(calculate(data).difference, null);
 });
 
+test('a truncated calendar and price history leave a stale SPY return standing', () => {
+  const data = shortSpan();
+  const lastClose = '2029-12-28';
+  data.freshness.tradingDays = data.freshness.tradingDays.filter((day) => day <= lastClose);
+  data.market.indexHistory = data.market.indexHistory?.filter(({ day }) => day <= lastClose) ?? [];
+  const { result, index, difference, years } = calculate(data);
+  assert.ok(result?.afterCosts != null);
+  assert.equal(index, null);
+  assert.equal(difference, null);
+  assert.equal(years[0]?.index, null);
+  data.freshness.tradingDays.push('2029-12-32');
+  assert.equal(calculate(data).index, null);
+});
+
+test('SPY counts an off-calendar price instead of using the preceding close for a weekend', () => {
+  const data = shortSpan();
+  const weekend = '2029-12-29';
+  for (const [account, rows] of Object.entries(sample.history.accounts)) {
+    data.history.accounts[account] = rows.filter(({ day }) => day >= '2029-12-28' && day <= weekend);
+  }
+  assert.equal(calculate(data).index, 0);
+  data.market.indexHistory = [...(data.market.indexHistory ?? []), { day: weekend, close: 60 }];
+  const { index, difference, years } = calculate(data);
+  assert.equal(index, null);
+  assert.equal(difference, null);
+  assert.equal(years[0]?.index, null);
+});
+
+test('sparse evenings hide risk figures even when the span is long enough', () => {
+  const data = structuredClone(sample);
+  const days = ['2029-12-01', '2029-12-21', '2029-12-31'];
+  for (const [account, rows] of Object.entries(data.history.accounts)) {
+    data.history.accounts[account] = rows.filter(({ day }) => days.includes(day));
+  }
+  assert.ok((calculate(data).risk?.volatility ?? 0) > 0);
+  for (const rows of Object.values(data.history.accounts)) rows.pop();
+  const { risk } = calculate(data);
+  assert.ok(risk?.worstFall != null);
+  assert.equal(risk.volatility, null);
+});
+
+test('a holding without history resolves to an inherited property instead of an unavailable return', () => {
+  const data = shortSpan();
+  data.holdings = data.holdings.map((row) => ({ ...row, account: 'constructor' }));
+  const { result, years } = calculate(data);
+  assert.equal(result, null);
+  assert.deepEqual(years, []);
+});
+
 test('a cash mismatch presents holdings as the account or compares them to SPY', () => {
   const data = shortSpan();
   const last = data.history.accounts.ZQ1?.at(-1);

@@ -13,7 +13,7 @@ export const spans = {
 };
 
 export const defaultSpan = 'year';
-export const minimumReturns = 20;
+export const minimumRiskDays = 20;
 
 const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
@@ -21,18 +21,24 @@ type Input = Omit<PerformanceProps, 'query' | 'history'> & {
   history: Omit<PerformanceProps['history'], 'accounts'> & { accounts: Record<string, Observation[]> };
 };
 
+function isDay(day: string) {
+  const time = Date.parse(day);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
+}
+
 function combined({ history, holdings }: Input, today: string) {
   const accounts = new Set([...Object.keys(history.accounts), ...holdings.map((one) => one.account)]);
   const grouped = new Map<string, Observation[]>();
   for (const account of accounts) {
+    const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
+    if (!Array.isArray(evenings) || !evenings.length) return [];
     const seen = new Set<string>();
-    for (const one of history.accounts[account] ?? []) {
+    for (const one of evenings) {
       const { day, holdings, shares, cash } = one;
       if (
         seen.has(day) ||
         day > today ||
-        !Number.isFinite(Date.parse(day)) ||
-        new Date(day).toISOString().slice(0, 10) !== day ||
+        !isDay(day) ||
         !Number.isFinite(holdings) ||
         !shares ||
         !Object.values(shares).every(Number.isFinite) ||
@@ -66,20 +72,20 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
 
   const index = market.indexHistory ?? market.histories?.SPY ?? [];
   const tradingDays = freshness.tradingDays.toSorted();
-  const closes = Map.groupBy(index, (row) => row.day);
+  const calendarEnd = tradingDays.every(isDay) ? tradingDays.at(-1) : undefined;
   function benchmark({ from, to }: Period) {
-    // On a non-trading evening the opening level needs the preceding close.
+    // Use the preceding close on a non-trading evening, but not past the calendar's coverage.
     const opening = tradingDays.findLast((day) => day <= from);
-    if (!opening) return null;
-    for (const day of tradingDays) {
-      if (day < opening || day > to) continue;
-      const rows = closes.get(day);
-      const row = rows?.[0];
-      if (!row || rows?.length !== 1 || !Number.isFinite(row.close) || row.close <= 0) return null;
+    if (!opening || !calendarEnd || calendarEnd < to) return null;
+    const missing = new Set(tradingDays.filter((day) => day >= opening && day <= to));
+    const rows = index.filter(({ day }) => day >= opening && day <= to);
+    for (const { day, close } of rows) {
+      if (!missing.delete(day) || !Number.isFinite(close) || close <= 0) return null;
     }
+    if (missing.size) return null;
     let line: LinePoint[];
     try {
-      line = indexLine({ index, days: [from, to] }).line;
+      line = indexLine({ index: rows, days: [from, to] }).line;
     } catch {
       // A broken price adjustment rules out SPY, but the account is still measurable.
       return null;
@@ -112,7 +118,9 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
       series.push({ day: one.to, return: one.return, index: one.to === result.to ? (comparison?.last ?? null) : null });
     }
     const figures = ratios({ start: { day: result.from, index: comparison?.first ?? null }, days: series });
-    return { figures, short: series.length < minimumReturns };
+    const minimumEnd = new Date(result.from);
+    minimumEnd.setUTCDate(minimumEnd.getUTCDate() + minimumRiskDays);
+    return { figures, short: Date.parse(result.to) < minimumEnd.getTime() };
   }
   const measured = risk();
   return {
