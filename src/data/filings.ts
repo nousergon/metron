@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
@@ -9,14 +9,38 @@ function record(value: unknown, name: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-async function index(folder: string, name: string) {
-  try {
-    return record(JSON.parse(await readFile(join(folder, name), 'utf8')), name);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
-    throw new Error(`Cannot read ${name}`);
-  }
+function cachedReader<T>(read: (path: string) => Promise<T>) {
+  const cache = new Map<string, { version: string; data: Promise<T> }>();
+  return async (path: string) => {
+    const info = await stat(path, { bigint: true }).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+      throw new Error('Cannot inspect filing source');
+    });
+    if (!info) {
+      cache.delete(path);
+      return null;
+    }
+    const version = `${info.ino}/${info.ctimeNs}/${info.mtimeNs}/${info.size}`;
+    const old = cache.get(path);
+    if (old?.version === version) return old.data;
+    const data = read(path);
+    cache.set(path, { version, data });
+    try {
+      return await data;
+    } catch (error) {
+      if (cache.get(path)?.data === data) cache.delete(path);
+      throw error;
+    }
+  };
 }
+
+const readIndex = cachedReader(async (path) => {
+  try {
+    return record(JSON.parse(await readFile(path, 'utf8')), 'filings index');
+  } catch {
+    throw new Error('Cannot read filings index');
+  }
+});
 
 function entryValue(entry: unknown, key: 'ticker' | 'company') {
   if (typeof entry !== 'object') return entry;
@@ -47,7 +71,7 @@ function newest(history: unknown, key: 'ticker' | 'company') {
 }
 
 async function companyId(folder: string, symbol: string) {
-  const filings = await index(folder, 'filings.json');
+  const filings = await readIndex(join(folder, 'filings.json'));
   if (filings && Object.hasOwn(filings, 'others')) {
     const others = record(filings.others, 'filings index');
     if (Object.hasOwn(others, symbol)) {
@@ -56,7 +80,7 @@ async function companyId(folder: string, symbol: string) {
       return id;
     }
   }
-  const data = await index(folder, 'securities.json');
+  const data = await readIndex(join(folder, 'securities.json'));
   if (!data) return undefined;
   const entries = Object.hasOwn(data, 'securities') ? record(data.securities, 'securities index') : data;
   for (const entry of Object.values(entries)) {
@@ -79,12 +103,12 @@ export async function facts(folder: string, symbol: string): Promise<Facts | nul
     throw new Error('Invalid company');
   }
   if (/[/\\\0]/.test(String(id)) || id === '.' || id === '..') throw new Error('Invalid company');
-  const file = await asyncBufferFromFile(join(folder, 'filings', `${id}.parquet`)).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
-    throw new Error('Cannot open filings parquet');
-  });
-  if (!file) return null;
+  return readReport(join(folder, 'filings', `${id}.parquet`));
+}
+
+const readReport = cachedReader(async (path): Promise<Facts> => {
   try {
+    const file = await asyncBufferFromFile(path);
     const metadata = await parquetMetadataAsync(file);
     const columns = ['concept', 'unit', 'start', 'end', 'value', 'form', 'filed'];
     if (columns.some((column) => !metadata.schema.some(({ name }) => name === column))) {
@@ -128,4 +152,4 @@ export async function facts(folder: string, symbol: string): Promise<Facts | nul
   } catch {
     throw new Error('Cannot read filings parquet');
   }
-}
+});

@@ -75,6 +75,7 @@ dl.metron-table dd {
 }
 
 @media (max-width: 40rem) {
+  .choices .wide-only,
   .metron-table .wide-only {
     display: none;
   }
@@ -114,4 +115,25 @@ dl.metron-table dd {
     margin: 0;
     text-align: end;
   }
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.table-scroll .metron-table {
+  width: max-content;
+}
+
+.table-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  background: Canvas;
+  width: 12rem;
+  max-width: 12rem;
+}
+
+.table-scroll th[scope="colgroup"] {
+  text-align: center;
+  border-inline-start: 1px solid GrayText;
 }
