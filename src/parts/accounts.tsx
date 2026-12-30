@@ -1,6 +1,10 @@
 import type { choose } from '../core/choice.ts';
 import { type Query, queryParams } from './table-address.ts';
 
+export function readAccounts(value: Query['accounts']): string[] {
+  return (typeof value === 'string' ? [value] : (value ?? [])).flatMap((list) => list.split(','));
+}
+
 export function accountQuery(selected: readonly string[]): Query {
   return selected.length ? { accounts: selected.join(',') } : {};
 }

@@ -1,11 +1,11 @@
 import type { sample } from '../data/sample.ts';
-import { together } from './account-return.ts';
+import { rateOn, together } from './account-return.ts';
 import { cashInDollars } from './evening.ts';
-import type { RatesByDay } from './results.ts';
 
 type Portfolio = typeof sample.portfolio;
+export type AccountRestriction = 'taxable';
 
-export function choose(portfolio: Portfolio, accounts: readonly string[], restriction?: 'taxable') {
+export function choose(portfolio: Portfolio, accounts: readonly string[], restriction?: AccountRestriction) {
   const { ratesByDay } = portfolio;
   const taxTypes: Record<string, string> = portfolio.taxTypes;
   const names = Object.keys(taxTypes);
@@ -19,8 +19,9 @@ export function choose(portfolio: Portfolio, accounts: readonly string[], restri
   ) {
     throw new Error('Incomplete account data');
   }
+  const requested = names.filter((name) => accounts.includes(name));
   const available = names.filter((name) => !restriction || taxTypes[name] === restriction);
-  const selected = available.filter((name) => accounts.includes(name));
+  const selected = requested.filter((name) => available.includes(name));
   const chosen = selected.length ? selected : available;
   const included = ({ account }: { account: string }) => chosen.includes(account);
 
@@ -52,9 +53,10 @@ export function choose(portfolio: Portfolio, accounts: readonly string[], restri
     ),
   );
 
-  const rates: RatesByDay = ratesByDay;
   function dollars(day: string, cash: Record<string, number>) {
-    const today = Object.fromEntries(Object.keys(cash).map((currency) => [currency, rates[currency]?.[day]]));
+    const today = Object.fromEntries(
+      Object.keys(cash).map((currency) => [currency, rateOn(ratesByDay, currency, day)]),
+    );
     const value = cashInDollars(cash, today);
     if (value === null) throw new Error('Missing cash value');
     return value;
@@ -64,6 +66,7 @@ export function choose(portfolio: Portfolio, accounts: readonly string[], restri
   const transactions = portfolio.transactions.filter(included);
   return {
     available,
+    requested,
     selected,
     excluded: names.length - available.length,
     laterStart: histories.some((one) => one.start !== start) ? start : undefined,

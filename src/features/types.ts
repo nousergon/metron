@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { choose } from '../core/choice.ts';
+import type { AccountRestriction, choose } from '../core/choice.ts';
 import type { sample } from '../data/sample.ts';
 import type { Query } from '../parts/table-address.ts';
 
@@ -16,7 +16,7 @@ type Page<P> = ((props: P) => ReactNode) | (new (props: P) => { render(): ReactN
 export type Feature<K extends keyof Data = keyof Data> = {
   name: string;
   title: string;
-  accounts?: 'taxable';
+  accounts?: AccountRestriction;
   uses: readonly K[];
   page: () => Promise<{ default: Page<Props<K>> }>;
 };

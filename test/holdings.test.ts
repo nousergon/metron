@@ -423,6 +423,24 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
   }
 });
 
+test('repeated account parameters filter holdings and carry only known names in menu links', async (t) => {
+  const feature = list.findFeature(list.features, 'holdings');
+  assert.ok(feature);
+  t.mock.method(feature, 'page', async () => ({ default: Holdings }));
+  const page = await Page({
+    params: Promise.resolve({ feature: 'holdings' }),
+    searchParams: Promise.resolve(follow('?accounts=ZQ1,ZQUNKNOWN&accounts=ZQ3')),
+  });
+  const stream = await renderToReadableStream(page);
+  await stream.allReady;
+  const html = await text(stream);
+  assert.match(html, /href="\/about\?accounts=ZQ1%2CZQ3"/);
+  assert.match(firstTable(html), /<span class="wide-only">ZQA<\/span>/);
+  assert.match(firstTable(html), /<span class="wide-only">ZQF<\/span>/);
+  assert.doesNotMatch(firstTable(html), /<span class="wide-only">ZQD<\/span>/);
+  assert.doesNotMatch(html, /ZQUNKNOWN/);
+});
+
 test('a slow feature shows loading until its import fails', async (t) => {
   const home = list.findFeature(list.features);
   assert.ok(home);

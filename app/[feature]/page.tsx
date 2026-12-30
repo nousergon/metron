@@ -3,7 +3,7 @@ import { Suspense } from 'react';
 import { choose } from '../../src/core/choice.ts';
 import { sample } from '../../src/data/sample.ts';
 import { features, findFeature, menu, show } from '../../src/features/list.ts';
-import { Accounts, accountQuery } from '../../src/parts/accounts.tsx';
+import { Accounts, accountQuery, readAccounts } from '../../src/parts/accounts.tsx';
 import { Menu } from '../../src/parts/menu.tsx';
 import { type Query, queryParams } from '../../src/parts/table-address.ts';
 import FeatureError from '../feature-error.tsx';
@@ -18,10 +18,10 @@ export default async function Page({
   const feature = findFeature(features, (await params).feature);
   if (!feature) notFound();
   const { accounts, ...rest } = await searchParams;
-  const choice = choose(sample.portfolio, typeof accounts === 'string' ? accounts.split(',') : [], feature.accounts);
-  const { selected, holdings, portfolio, history } = choice;
-  const selection = accountQuery(selected);
-  const search = selected.length ? `?${queryParams(selection)}` : '';
+  const choice = choose(sample.portfolio, readAccounts(accounts), feature.accounts);
+  const { requested, holdings, portfolio, history } = choice;
+  const selection = accountQuery(requested);
+  const search = requested.length ? `?${queryParams(selection)}` : '';
   const sharesAsOf = Object.fromEntries(
     Object.entries(sample.freshness.sharesAsOf).filter(([name]) => Object.hasOwn(portfolio.accounts, name)),
   );
