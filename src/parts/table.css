@@ -80,6 +80,10 @@ dl.metron-table dd {
     overflow-wrap: normal;
   }
 
+  .metron-table time {
+    white-space: nowrap;
+  }
+
   .metron-table :is(th, td) {
     padding-inline: 0.125rem;
   }

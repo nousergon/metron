@@ -90,7 +90,7 @@ function amount(value: unknown) {
 test('two missed trading days mark the shares date without changing the account fold key', () => {
   const { freshness } = sample;
   const account = 'ZQ2';
-  const mark = `${account} * (Stale shares as of ${freshness.sharesAsOf[account]})`;
+  const mark = `${account} * (Stale shares as of <time>${freshness.sharesAsOf[account]}</time>)`;
   assert.ok(render().includes(mark));
   const folded = follow(writeTableAddress({}, { section: account }));
   assert.match(render(sample, folded), /Show holdings in ZQ2 \* \(Stale shares/);
@@ -151,7 +151,7 @@ test('the summary preserves Total explanations and names the holdings-only fallb
     return render({ ...returnData, history: { ...returnHistory, accounts } }).split('<table')[0] ?? '';
   }
   assert.match(summary({ ...last, cash: 51 }), /This month \(holdings alone\).*?\+25\.0%/);
-  assert.match(summary({ ...last, shares: { ZQA: 2 } }), /—.*?2029-12-31 shares do not add up/);
+  assert.match(summary({ ...last, shares: { ZQA: 2 } }), /—.*?<time>2029-12-31<\/time> shares do not add up/);
 });
 
 test('missing or malformed evenings cannot turn one account’s history into a portfolio return', () => {
@@ -199,8 +199,8 @@ test('broker prices, older prices and suspect quotes explain their marks', () =>
   };
   const html = render(data);
   assert.ok(html.includes('ZQA * (Suspect quote)'));
-  assert.ok(html.includes('ZQB * (2029-12-31)'));
-  assert.ok(html.includes('ZQE ZQ Index Fund * (Broker price, 2029-12-31)'));
+  assert.ok(html.includes('ZQB * (<time>2029-12-31</time>)'));
+  assert.ok(html.includes('ZQE ZQ Index Fund * (Broker price, <time>2029-12-31</time>)'));
   const { sections, total } = calculate(data);
   const rows = sections.flatMap(({ rows }) => rows);
   for (const symbol of ['ZQB', 'ZQE']) {
@@ -577,7 +577,7 @@ test('value sorting keeps unknown values and cash last in each section without m
   const descending = render(data, follow(value(ascending)?.href));
   const sections = (html: string) =>
     [...firstTable(html).matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
-      body?.match(/<th scope="rowgroup">.*?<\/span>([^<]+)/)?.[1],
+      body?.match(/<th scope="rowgroup">.*?<\/span>(.*?)<\/a>/)?.[1],
       [...(body?.matchAll(/<th scope="row">(?:<details.*?<span class="wide-only">)?([^<]+)/g) ?? [])].map(
         (match) => match[1],
       ),
@@ -588,7 +588,7 @@ test('value sorting keeps unknown values and cash last in each section without m
   ] as const) {
     assert.deepEqual(sections(html), [
       [first, [...known, 'ZQUNKNOWN', 'Cash']],
-      [`${second} * (Stale shares as of ${sample.freshness.sharesAsOf.ZQ2})`, ['ZQOTHER', 'Cash']],
+      [`${second} * (Stale shares as of <time>${sample.freshness.sharesAsOf.ZQ2}</time>)`, ['ZQOTHER', 'Cash']],
     ]);
     assert.equal(value(html)?.attributes, ` aria-sort="${direction}"`);
     assert.equal(html.match(/<tfoot><tr>.*?<\/tr>/)?.[0], original.match(/<tfoot><tr>.*?<\/tr>/)?.[0]);
@@ -696,7 +696,10 @@ test('All keeps repeated columns sortable under their own headings and report da
   }
   const links = columnLinks(html);
   assert.equal(new Set(links.map(({ href }) => href)).size, 2 + groups.flatMap(({ columns }) => columns).length);
-  assert.match(html, /title="Report of 2029-12-31"[^>]*><span>300 M<\/span><\/summary>Report of 2029-12-31/);
+  assert.match(
+    html,
+    /title="Report of 2029-12-31"[^>]*><span>300 M<\/span><\/summary>Report of <time>2029-12-31<\/time>/,
+  );
   assert.match(html, /<span>1 B<\/span>/);
   assert.match(html, /<span>2\.5<\/span>/);
   assert.match(html, /<span class="gain">\+25\.0%<\/span>/);
