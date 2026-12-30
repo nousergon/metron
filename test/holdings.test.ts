@@ -68,12 +68,18 @@ function follow(href: string | undefined): Query {
   );
 }
 
+function firstTable(html: string) {
+  return html.slice(0, html.indexOf('</table>'));
+}
+
 function columnLinks(html: string) {
-  return [...html.matchAll(/<th scope="col"([^>]*)><a href="([^"]+)">([^<]+)/g)].map(([, attributes, href, title]) => ({
-    title,
-    href,
-    attributes,
-  }));
+  return [...firstTable(html).matchAll(/<th scope="col"([^>]*)><a href="([^"]+)">([^<]+)/g)].map(
+    ([, attributes, href, title]) => ({
+      title,
+      href,
+      attributes,
+    }),
+  );
 }
 
 function amount(value: unknown) {
@@ -570,7 +576,7 @@ test('value sorting keeps unknown values and cash last in each section without m
   const ascending = render(data, follow(value(original)?.href));
   const descending = render(data, follow(value(ascending)?.href));
   const sections = (html: string) =>
-    [...html.matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
+    [...firstTable(html).matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
       body?.match(/<th scope="rowgroup">.*?<\/span>([^<]+)/)?.[1],
       [...(body?.matchAll(/<th scope="row">(?:<details.*?<span class="wide-only">)?([^<]+)/g) ?? [])].map(
         (match) => match[1],
@@ -611,7 +617,7 @@ test('folding a section hides only its rows and leaves its heading and figures a
   assert.ok(closed?.[3]);
   assert.equal(closed[2], first[2]);
   assert.doesNotMatch(closed[3], /<th scope="row">/);
-  assert.equal((folded.match(/aria-expanded="true" class="wide-only"/g) ?? []).length, 1);
+  assert.equal((firstTable(folded).match(/aria-expanded="true" class="wide-only"/g) ?? []).length, 1);
   assert.ok(closed[3].includes(`<a href="${closed[1]}" aria-expanded="false">Show holdings in `));
   assert.equal(render(sample, follow(closed[1])), original);
 });
@@ -708,7 +714,7 @@ test('each view shows one combined move and counts a partial symbol once', () =>
     market: { ...sample.market, quotes: { [first.symbol]: { ...quote, previous: 10, last: 11 } } },
   };
   for (const rows of ['account', 'symbol', 'kind']) {
-    const moves = render(data, { rows }).split('</table>')[1];
+    const moves = render(data, { rows }).split('</table>')[1]?.split('</section>')[0];
     assert.ok(moves);
     assert.deepEqual(moves.match(/<dt>.*?<\/dt>/g), [`<dt>${first.symbol}</dt>`]);
     assert.match(moves, /\+\$5\.00<.*\+10\.0%/);
@@ -739,4 +745,90 @@ test('only the three largest dollar moves on each side appear and flat securitie
     [4, 3, 2, -4, -3, -2],
   );
   assert.match(render({ ...data, holdings: holdings.slice(0, 1) }), /No known moves today\..*no known change today: 0/);
+});
+
+test('a held index fund uses the same live price and day percent but keeps returns at the last close', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const data = {
+    ...sample,
+    holdings: [{ ...holding, symbol: 'SPY', currency: 'USD' }],
+    market: {
+      ...sample.market,
+      quotes: { SPY: { day: '2030-01-02', last: 55, previous: 50 } },
+      histories: {
+        SPY: [
+          { day: '2028-12-28', close: 20 },
+          { day: '2028-12-29', close: 40 },
+          { day: '2029-12-28', close: 50 },
+        ],
+      },
+    },
+  };
+  const { funds, sections } = calculate(data);
+  const held = sections[0]?.rows[0];
+  assert.ok(held);
+  same(
+    funds.find((row) => row.name === 'SPY'),
+    {
+      price: held.price,
+      dayShare: held.dayShare,
+      trading: { returnYear: 0.25, returnTwelveMonths: 1.5 },
+    },
+  );
+  const html = render(data).split('<table')[2];
+  assert.ok(html);
+  assert.match(html, /Fund \(index tracked\).*This year at last close.*Twelve months at last close/);
+  assert.match(html, /SPY \(S&amp;P 500\).*\$55\.00.*\+10\.0%.*\+25\.0%.*\+150\.0%/);
+  assert.match(html, /DIA \(Dow\).*?—.*?—.*?—.*?—.*?SPY/);
+  assert.match(html, /ONEQ \(Nasdaq Composite\).*QQQ \(Nasdaq 100\).*IWM \(Russell 2000\)/);
+});
+
+test('a fallback close cannot fill a missing market price or hide a neighboring quote', () => {
+  const { funds } = calculate({
+    ...sample,
+    holdings: [],
+    market: {
+      ...market,
+      closes: { DIA: close(20) },
+      indexQuote: sample.market.indexQuote ?? null,
+      quotes: { ONEQ: { day: '2030-01-02', last: 50, previous: 40 } },
+    },
+  });
+  same(
+    funds.find((row) => row.name === 'DIA'),
+    { price: { value: null }, dayShare: { value: null } },
+  );
+  same(
+    funds.find((row) => row.name === 'ONEQ'),
+    {
+      price: 50,
+      dayShare: 0.25,
+      trading: { returnYear: null, returnTwelveMonths: null },
+    },
+  );
+});
+
+test('a broker price override cannot leave the same fund showing a live move below the holdings', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const { funds } = calculate({
+    ...sample,
+    holdings: [{ ...holding, symbol: 'SPY', quantity: 2, currency: 'USD', brokerValue: 20, brokerDay: '2030-01-02' }],
+  });
+  same(
+    funds.find((row) => row.name === 'SPY'),
+    { price: 10, dayShare: { value: null }, note: 'Broker price' },
+  );
+});
+
+test('the sample supplies prices and close returns for every index fund even without holdings', () => {
+  const { funds } = calculate({ ...sample, holdings: [] });
+  assert.equal(funds.length, 5);
+  for (const row of funds) {
+    amount(row.price);
+    amount(row.dayShare);
+    amount(row.trading?.returnYear);
+    amount(row.trading?.returnTwelveMonths);
+  }
 });
