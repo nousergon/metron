@@ -13,8 +13,7 @@ import { same } from './same.ts';
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
 const bundle = buildSync({
   stdin: {
-    contents: `export { default as Holdings } from './src/features/holdings/page.tsx';
-export { groups } from './src/features/holdings/groups/list.ts';
+    contents: `export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
 export { Table } from './src/parts/table.tsx';`,
     resolveDir: process.cwd(),
   },
@@ -27,9 +26,13 @@ export { Table } from './src/parts/table.tsx';`,
 }).outputFiles[0]?.text;
 assert.ok(bundle);
 const module = { exports: {} };
-new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
-const { Holdings, Table, groups } = module.exports as {
-  groups: typeof import('../src/features/holdings/groups/list.ts').groups;
+const load = createRequire(import.meta.url);
+// Static rendering runs no effects and has no Next router.
+new Function('module', 'require', bundle)(module, (name: string) =>
+  name === 'next/navigation' ? { useRouter: () => ({}) } : load(name),
+);
+const { Holdings, refreshPauseMs, Table } = module.exports as {
+  refreshPauseMs: typeof import('../src/features/holdings/page.tsx').refreshPauseMs;
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
   Table: typeof import('../src/parts/table.tsx').Table;
 };
@@ -68,6 +71,12 @@ function amount(value: unknown) {
   assert.ok(typeof value === 'number');
   return value;
 }
+
+test('late prices refresh every minute like live prices, and closing prices every fifteen minutes', () => {
+  assert.equal(refreshPauseMs('open'), 60_000);
+  assert.equal(refreshPauseMs('late'), 60_000);
+  assert.equal(refreshPauseMs('closed'), 900_000);
+});
 
 test('the price line distinguishes live, closing and late sample prices in New York', () => {
   same(calculate(sample).sections[0]?.rows[0], { overnight: 0.01, sinceOpen: -0.005 });
@@ -144,7 +153,7 @@ test('sample account values include the last evening cash and reconcile to Total
   for (const { heading, rows } of sections) {
     const evening = sample.history.accounts[heading.name]?.at(-1);
     assert.ok(evening);
-    same(rows.at(-1), { name: 'Cash', value: evening.cash });
+    assert.deepEqual(rows.at(-1), { name: 'Cash', value: evening.cash });
     assert.equal(rows.length, sample.holdings.filter(({ account }) => account === heading.name).length + 1);
     const value = amount(heading.value);
     assert.equal(cents(value), cents(rows.reduce((sum, row) => sum + amount(row.value), 0)));
@@ -180,7 +189,7 @@ test('a cash-only account counts toward Total and a missing evening leaves it ma
     market: { ...market, closes: { [holding.symbol]: close(25) } },
     history: { accounts: { ZQCASH: [{ cash: 50 }] } },
   });
-  same(sections[0]?.rows[0], { name: 'Cash', value: 50 });
+  assert.deepEqual(sections[0]?.rows, [{ name: 'Cash', value: 50 }]);
   assert.equal(sections[0]?.heading.value, 50);
   assert.deepEqual(sections[1]?.heading.value, { value: 25, reason: 'Omitted: Cash.' });
   assert.deepEqual(total?.value, { value: 75, reason: `Omitted: ${holding.account}: Cash.` });
@@ -242,7 +251,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
   assert.match(
     html,
-    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){7}<\/tr>(?!<tr[^>]*row-more)/,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){8}<\/tr>(?!<tr[^>]*row-more)/,
   );
 });
 
@@ -325,18 +334,19 @@ test('the root feature shows column headings and only an empty message when noth
     [
       ['Symbol', false],
       ['Value', false],
-      ['Price', true],
       ['Day ($)', true],
       ['Day (%)', false],
       ['Before open (%)', true],
       ['Since open (%)', true],
       ['Gain ($)', true],
       ['Gain (%)', false],
+      ['Shares', true],
+      ['Cost', true],
     ],
   );
   assert.match(
     html,
-    /<td class="wide-only" colSpan="9">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
+    /<td class="wide-only" colSpan="10">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
   );
 });
 
@@ -349,7 +359,7 @@ test('phone details open from each row name, not from a separate More control', 
     holdings: [{ ...holding, quantity: 1.25, cost: 80, currency: 'SEK' }],
     market: { now: market.now, closes: {}, rates: { SEK: 0.1 } },
   };
-  const html = render(data, follow(render(data).match(/href="([^"]+)">Position<\/a>/)?.[1]));
+  const html = render(data);
   const links = columnLinks(html);
   const sharesLink = links.find(({ title }) => title === 'Shares')?.href;
   const costLink = links.find(({ title }) => title === 'Cost')?.href;
@@ -367,8 +377,11 @@ test('phone details open from each row name, not from a separate More control', 
     assert.ok(id);
     ids.add(id);
     const [row, panel] = after?.split('</tr>') ?? [];
-    assert.ok(row?.includes('<td class="wide-only"><span>$8.00</span></td>'));
-    assert.equal(row?.includes('<span>$6.40</span>'), shares);
+    assert.ok(
+      row?.endsWith(
+        `<td class="wide-only">${shares ? '<span>1.25</span>' : ''}</td><td class="wide-only"><span>$8.00</span></td>`,
+      ),
+    );
     assert.ok(panel);
     assert.ok(panel.startsWith(`<tr id="${id}" class="phone-only row-more"><td colSpan="4"><dl>`));
     assert.ok(panel.includes(`<dt><a href="${costLink}">Cost</a></dt><dd><span>$8.00</span></dd>`));
@@ -494,66 +507,4 @@ test('folding a section hides only its rows and leaves its heading and figures a
   assert.equal((folded.match(/aria-expanded="true" class="wide-only"/g) ?? []).length, 1);
   assert.ok(closed[3].includes(`<a href="${closed[1]}" aria-expanded="false">Show holdings in `));
   assert.equal(render(sample, follow(closed[1])), original);
-});
-
-test('combining accounts counts cash once and merges the same symbol without averaging percentages', () => {
-  const [first] = sample.holdings;
-  assert.ok(first);
-  const second = sample.holdings.find((row) => row.account !== first.account);
-  assert.ok(second);
-  const extra = { ...first, account: second.account, quantity: 1, cost: 10, name: 'ZQ Security' };
-  const data = { ...sample, holdings: [...sample.holdings, extra] };
-  assert.ok(render(data, { rows: 'symbol' }).includes(`${first.symbol} ZQ Security`));
-  const cents = (value: number) => Math.round(value * 100);
-  const expected = cents(amount(calculate(data).total?.value));
-  for (const mode of ['account', 'symbol', 'kind'] as const) {
-    const { sections, total } = calculate(data, mode);
-    const rows = sections.flatMap((section) => section.rows);
-    assert.equal(cents(rows.reduce((sum, row) => sum + amount(row.value), 0)), expected);
-    assert.equal(cents(amount(total?.value)), expected);
-    const matches: Row[] = rows.filter((row) => row.name === first.symbol);
-    assert.equal(matches.length, mode === 'account' ? 2 : 1);
-    if (mode === 'account') continue;
-    const [row] = matches;
-    assert.ok(row && first.cost);
-    same(row, {
-      shares: first.quantity + 1,
-      cost: first.cost + 10,
-      share: amount(row.gain) / (first.cost + 10),
-      weight: amount(row.value) / amount(total?.value),
-    });
-    if (mode === 'kind') assert.ok(sections.find((section) => section.heading.name === first.kind)?.rows.includes(row));
-  }
-});
-
-test('a registered group renders its totals and keeps the row view and sort through query links', () => {
-  groups.push({
-    name: 'ZQExtra',
-    columns: [
-      {
-        key: 'extra',
-        title: 'ZQCount',
-        format: 'number',
-        get: (row) => row.shares,
-        aggregate: (rows) => ({ shares: rows.length }),
-      },
-    ],
-  });
-  try {
-    const query = { sort: 'value', direction: 'desc', tag: ['ZQ&', 'ZQ+'] };
-    const link = (html: string, label: string) => follow(html.match(new RegExp(`href="([^"]+)">${label}</a>`))?.[1]);
-    const kind = link(render(sample, query), 'By kind');
-    const chosen = link(render(sample, kind), 'ZQExtra');
-    assert.deepEqual(chosen, { ...query, rows: 'kind', group: 'zqextra' });
-    const html = render(sample, chosen);
-    assert.deepEqual(
-      columnLinks(html).map((col) => col.title),
-      ['Symbol', 'Value', 'ZQCount'],
-    );
-    const count = sample.holdings.length + Object.keys(sample.history.accounts).length;
-    assert.ok(html.split('<tfoot>')[1]?.includes(`<td><span>${count}</span></td>`));
-    assert.deepEqual(follow(columnLinks(html)[1]?.href), { ...chosen, direction: 'asc' });
-  } finally {
-    groups.pop();
-  }
 });

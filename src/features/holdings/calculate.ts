@@ -1,16 +1,10 @@
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
-import { type Holding, rateOf, type ValuesInput, values } from '../../core/values.ts';
-import type { Figure, Table } from '../../parts/table.tsx';
-import { groups } from './groups/list.ts';
-import { figure, ratio, sumFigure, zeroCost } from './groups/position.ts';
-
-export type Column = Parameters<typeof Table<Row>>[0]['columns'][1] & {
-  aggregate?: (rows: Row[], previous: number | null) => Partial<Row>;
-};
+import { type Holding, type ValuesInput, values } from '../../core/values.ts';
+import type { Figure } from '../../parts/table.tsx';
 
 type Input = {
-  holdings: readonly (Holding & { account: string; kind?: string; name?: string })[];
-  market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'> & { symbols?: Record<string, { name: string }> };
+  holdings: readonly (Holding & { account: string })[];
+  market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: { accounts: Record<string, readonly { day?: string; holdings?: number; cash: number | null }[]> };
 };
 
@@ -18,10 +12,6 @@ export type Row = {
   name: string;
   value: Figure;
   note?: string;
-  description?: string;
-  kind?: string;
-  price?: Figure;
-  weight?: Figure;
   dayChange?: Figure;
   dayShare?: Figure;
   overnight?: Figure;
@@ -32,50 +22,64 @@ export type Row = {
   cost?: Figure;
 };
 
-function heading(name: string, rows: Row[], previous: number | null): Row {
-  const result = { name, value: sumFigure(rows, 'value', 'No usable value sum.') };
-  const columns = new Set<Column>(groups.flatMap((group) => group.columns));
-  for (const column of columns) Object.assign(result, column.aggregate?.(rows, previous));
-  return result;
+const zeroCost = 'Cost is zero.';
+
+function figure(value: number | null | undefined, unavailable: string, partial?: string): Figure {
+  if (value == null || !Number.isFinite(value)) {
+    return { value: null, reason: partial ? `${unavailable} ${partial}` : unavailable };
+  }
+  return partial ? { value, reason: partial } : value;
 }
 
-function combine(name: string, rows: Row[]): Row {
-  const [first] = rows;
-  if (!first) throw new Error('Empty symbol group');
-  if (rows.length === 1) return first;
-  const result = heading(name, rows, null);
-  for (const field of ['price', 'dayShare', 'overnight', 'sinceOpen'] as const) {
-    const value = first[field];
-    result[field] =
-      value !== undefined && rows.every((row) => row[field] === value)
-        ? value
-        : figure(null, 'No common figure across accounts.');
+function sum(rows: readonly Row[], metric: 'value' | 'gain' | 'cost' | 'dayChange') {
+  let amount: number | null = null;
+  const missing: string[] = [];
+  for (const row of rows) {
+    const value = row[metric];
+    if (typeof value === 'number') amount = (amount ?? 0) + value;
+    else if (value !== undefined) missing.push(row.name);
   }
+  return { amount, partial: missing.length ? `Omitted: ${missing.join(', ')}.` : undefined };
+}
+
+function ratio(amount: number | null, basis: number | null) {
+  return amount !== null && basis !== null && Number.isFinite(basis) && basis !== 0 ? amount / basis : null;
+}
+
+function heading(name: string, rows: readonly Row[], previous: number | null): Row {
+  const change = sum(rows, 'dayChange');
+  const value = sum(rows, 'value');
+  const gain = sum(rows, 'gain');
+  const cost = sum(rows, 'cost');
+  // The gain denominator excludes holdings whose gains could not be measured.
+  const gainCost = rows.reduce(
+    (total, row) => total + (typeof row.gain === 'number' && typeof row.cost === 'number' ? row.cost : 0),
+    0,
+  );
+  const share = ratio(gain.amount, gainCost);
+  const shareReason = Number.isFinite(gain.amount) && gainCost === 0 ? zeroCost : 'Gain or its cost basis unavailable.';
   return {
-    ...first,
-    ...result,
-    description: rows.find((row) => row.description)?.description ?? '',
-    shares: sumFigure(rows, 'shares', 'Shares unavailable.'),
-    note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
+    name,
+    value: figure(value.amount, 'No usable value sum.', value.partial),
+    dayChange: figure(change.amount, 'Day change unavailable.', change.partial),
+    dayShare: figure(ratio(change.amount, previous), 'Day change or previous value unavailable.', change.partial),
+    gain: figure(gain.amount, 'No usable gain sum.', gain.partial),
+    share: figure(share, shareReason, gain.partial),
+    cost: figure(cost.amount, 'No usable cost sum.', cost.partial),
   };
 }
 
-export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
-
-export function calculate({ holdings, market, history }: Input, mode: keyof typeof modes = 'account') {
+export function calculate({ holdings, market, history }: Input) {
   const { prices, ...status } = pricesNow(market);
   const { closes, rates } = market;
   if (holdings.length === 0) return { status, sections: [], total: null };
 
-  const byAccount = Map.groupBy(holdings, (one) => one.account);
-  const accounts = new Set([...Object.keys(history.accounts), ...byAccount.keys()]);
+  const groups = Map.groupBy(holdings, (one) => one.account);
+  const accounts = new Set([...Object.keys(history.accounts), ...groups.keys()]);
   let previousTotal: number | null = 0;
-  const accountsHeld = [...accounts].map((account) => {
-    const held = byAccount.get(account) ?? [];
-    const rows: Row[] = values({ holdings: held, closes, rates, quotes: prices }).holdings.map((one, index) => {
-      const holding = held[index];
-      if (!holding) throw new Error('Missing holding for valuation');
-      const rate = rateOf(holding.currency, rates);
+  const sections = [...accounts].map((account) => {
+    const held = groups.get(account) ?? [];
+    const rows: Row[] = values({ holdings: held, closes, rates, quotes: prices }).holdings.map((one) => {
       const broker = one.priceFrom === 'broker';
       const price = !broker && status.day && one.priceDay === status.day ? prices[one.symbol] : undefined;
       const notes = [];
@@ -86,9 +90,6 @@ export function calculate({ holdings, market, history }: Input, mode: keyof type
       const gainReason = Number.isFinite(one.value) ? 'Cost unavailable.' : priceReason;
       return {
         name: one.symbol,
-        description: holding.name ?? market.symbols?.[one.symbol]?.name ?? '',
-        kind: holding.kind || 'Unknown',
-        price: figure(one.price !== null && rate !== null ? one.price * rate : null, priceReason),
         note: notes.join(', '),
         dayChange: figure(price ? one.dayChange : null, 'Day change unavailable.'),
         dayShare: figure(price ? one.dayShare : null, 'Day change unavailable.'),
@@ -110,28 +111,8 @@ export function calculate({ holdings, market, history }: Input, mode: keyof type
   });
   const total = heading(
     'Total',
-    accountsHeld.flatMap(({ heading, rows }) => rows.map((row) => ({ ...row, name: `${heading.name}: ${row.name}` }))),
+    sections.flatMap(({ heading, rows }) => rows.map((row) => ({ ...row, name: `${heading.name}: ${row.name}` }))),
     previousTotal,
   );
-  const sections = mode === 'account' ? accountsHeld : [];
-  if (mode !== 'account') {
-    const all = accountsHeld.flatMap((section) => section.rows);
-    const balances = all.filter((row) => !row.kind);
-    const cash = { name: 'Cash', value: sumFigure(balances, 'value', 'Cash unavailable.') };
-    const positions = all.filter((row): row is Row & { kind: string } => !!row.kind);
-    const buckets = Map.groupBy(positions, (row) => (mode === 'kind' ? row.kind : modes.symbol));
-    for (const [name, held] of buckets) {
-      const rows = Array.from(
-        Map.groupBy(held, (row) => row.name),
-        ([symbol, entries]) => combine(symbol, entries),
-      );
-      if (mode === 'symbol') rows.push(cash);
-      sections.push({ heading: mode === 'symbol' ? { ...total, name } : heading(name, held, null), rows });
-    }
-    if (mode === 'kind') sections.push({ heading: { ...cash, name: 'Cash balances' }, rows: [cash] });
-  }
-  for (const row of [total, ...sections.flatMap(({ heading, rows }) => [heading, ...rows])]) {
-    row.weight = ratio(row.value, total.value, 'Total value unavailable.');
-  }
   return { status, sections, total };
 }
