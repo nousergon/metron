@@ -110,7 +110,7 @@ export function sampleAt(moment: PricesNowResult['state']) {
     const previous = close.close;
     const open = previous * 1.01;
     const last = open * 0.995;
-    quotes[symbol] = { day, at, previous, open, last, currency };
+    quotes[symbol] = { day, at, previous, previous_day: close.day, open, last, currency };
     if (moment === 'closed') {
       histories[symbol] = [...(histories[symbol] ?? []), { day, close: last }];
     }

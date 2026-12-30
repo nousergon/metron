@@ -160,8 +160,8 @@ function marketReturns(market: Input['market'], { prices, day }: PricesNowResult
 }
 
 function movers(rows: readonly Row[]) {
-  const known = rows.flatMap(({ name, dayChange, dayShare }) =>
-    typeof dayChange === 'number' && typeof dayShare === 'number' ? [{ name, dayChange, dayShare }] : [],
+  const known = rows.flatMap(({ name, dayChange, dayShare }, holdingIndex) =>
+    typeof dayChange === 'number' && typeof dayShare === 'number' ? [{ holdingIndex, name, dayChange, dayShare }] : [],
   );
   known.sort((a, b) => b.dayChange - a.dayChange);
   return {
@@ -278,7 +278,7 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
   return {
     status,
     marketFunds,
-    moved: movers(symbols),
+    moved: movers(held),
     sections,
     total,
     returns: accountReturns(history, accounts, today),

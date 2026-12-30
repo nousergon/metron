@@ -755,3 +755,31 @@ test('dollar leaders omit flat and unknown holdings without dropping smaller mov
   assert.match(render(data), /What moved.*ZQ0.*\+\$5.00.*\+10.0%.*ZQ1.*-\$2.00.*-20.0%.*today: 1/);
   assert.match(render({ ...data, holdings: holdings.slice(2, 3) }), /Nothing moved today.*today: 0/);
 });
+
+test('dollar leaders keep holdings of the same symbol separate even when some changes are unknown', () => {
+  const first = sample.holdings[0];
+  assert.ok(first);
+  const day = '2030-01-02';
+  const holdings = [
+    { ...first, account: 'ZQ1', symbol: 'ZQA', quantity: 1 },
+    { ...first, account: 'ZQ2', symbol: 'ZQA', quantity: 2 },
+    { ...first, account: 'ZQ3', symbol: 'ZQA', quantity: 1, brokerValue: 50, brokerDay: day },
+    { ...first, account: 'ZQ2', symbol: 'ZQB', quantity: 1 },
+    { ...first, account: 'ZQ3', symbol: 'ZQB', quantity: 1 },
+  ];
+  const quote = { day, last: 11, previous: 10 };
+  const data = { ...sample, holdings, market: { ...market, closes: {}, quotes: { ZQA: quote }, indexQuote: quote } };
+  for (const mode of ['account', 'symbol', 'kind'] as const) {
+    const { moved, total } = calculate(data, mode);
+    same(moved, {
+      gains: [
+        { name: 'ZQA', dayChange: 2, dayShare: 0.1 },
+        { name: 'ZQA', dayChange: 1, dayShare: 0.1 },
+      ],
+      losses: [],
+      missing: 3,
+    });
+    same(total?.dayChange, { value: 3 });
+  }
+  assert.match(render(data), /What moved.*ZQA.*\+\$2.00.*ZQA.*\+\$1.00.*today: 3/);
+});

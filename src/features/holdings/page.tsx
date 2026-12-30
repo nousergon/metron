@@ -132,8 +132,8 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <h2>What moved</h2>
       {leaders.length ? (
         <dl className="metron-table">
-          {leaders.map(({ name, dayChange, dayShare }) => (
-            <div key={name}>
+          {leaders.map(({ holdingIndex, name, dayChange, dayShare }) => (
+            <div key={holdingIndex}>
               <dt>{name}</dt>
               <dd>
                 {writeFigure(dayChange, 'signed dollars')} ({percent(dayShare)})
