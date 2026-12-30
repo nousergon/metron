@@ -40,8 +40,9 @@ function inspect(width: number) {
   function fail(element: Element, fault: string) {
     faults.add(`<${element.localName}> ${title}: ${fault}`);
   }
-  const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
-  if (!viewport || !/(?:^|[,;])\s*width\s*=\s*device-width\s*(?:[,;]|$)/i.test(viewport.content)) {
+  const viewports = document.querySelectorAll<HTMLMetaElement>('meta[name="viewport" i]');
+  const widths = viewports[0]?.content.split(/[,;]/).filter((part) => /^\s*width\s*=/i.test(part));
+  if (viewports.length !== 1 || widths?.length !== 1 || !/^\s*width\s*=\s*device-width\s*$/i.test(widths[0] ?? '')) {
     faults.add(`<meta> ${title}: missing device-width viewport`);
   }
 
@@ -73,10 +74,10 @@ function inspect(width: number) {
 
     if (el.matches('a[href],button,summary,input,select,textarea,[role="button"],[role="link"],[onclick]')) {
       const sentence =
-        el.matches('a') &&
+        el.matches('a[href]') &&
         getComputedStyle(el).display === 'inline' &&
         Array.from(el.parentNode?.childNodes ?? []).some(
-          (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+          (node) => node.nodeType === Node.TEXT_NODE && /\p{L}/u.test(node.textContent ?? ''),
         );
       if (!sentence && (box.width < 24 || box.height < 24)) fail(el, 'tap target under 24 × 24');
     }

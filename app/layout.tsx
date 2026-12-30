@@ -1,9 +1,10 @@
+import type { Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { features, findFeature, menu } from '../src/features/list.ts';
 import { Menu } from '../src/parts/menu.tsx';
 import './look.css';
 
-export const viewport = { width: 'device-width', initialScale: 1 };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 export const dynamic = 'force-dynamic';
 
 export default function Layout({ children }: { children: ReactNode }) {

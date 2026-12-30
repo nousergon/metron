@@ -7,6 +7,7 @@ const CHECKS = [
   'node scripts/boundaries.ts',
   'node --test "test/**/*.test.ts"',
   'npm run build',
+  // Chrome visits the production build with the sample data.
   'node scripts/phone.ts',
 ];
 

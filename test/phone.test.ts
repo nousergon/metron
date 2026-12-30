@@ -38,6 +38,7 @@ const cases = [
   ['broken column', `<table><tr><th><div ${narrow}>Value</div></th></tr></table>`, 'split heading word'],
   ['short button', '<button style="height:20px">Action</button>', 'tap target'],
   ['narrow link', '<a href="/">X</a>', 'tap target'],
+  ['menu separator is not a sentence', '<nav><a href="/">X</a> · <a href="/">Y</a></nav>', 'tap target'],
   ['small input', '<input style="font-size:15px">', 'field font'],
   [
     'bar covers last line',
@@ -45,6 +46,7 @@ const cases = [
     'covers end',
   ],
   ['missing viewport', '', 'missing device-width'],
+  ['conflicting viewport', '<meta name="viewport" content="width=980">', 'missing device-width'],
   [
     'blocked style',
     `<meta http-equiv="Content-Security-Policy" content="style-src 'none'"><style>p{color:red}</style>`,
