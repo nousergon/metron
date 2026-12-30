@@ -75,17 +75,34 @@ dl.metron-table dd {
 }
 
 @media (max-width: 40rem) {
+  table.metron-table {
+    font-size: 0.8125rem;
+    overflow-wrap: normal;
+  }
+
+  .metron-table time {
+    white-space: nowrap;
+  }
+
+  .metron-table :is(th, td) {
+    padding-inline: 0.125rem;
+  }
+
+  .metron-table :is(a, summary) {
+    min-block-size: 24px;
+  }
+
   .choices .wide-only,
   .metron-table .wide-only {
     display: none;
   }
 
+  .metron-table a,
   .metron-table .row-toggle {
     display: block;
   }
 
   .metron-table .row-toggle summary {
-    min-block-size: 24px;
     list-style-position: inside;
   }
 
@@ -111,6 +128,10 @@ dl.metron-table dd {
     gap: 0.5rem;
   }
 
+  .metron-table .row-more dt {
+    white-space: nowrap;
+  }
+
   .metron-table .row-more dd {
     margin: 0;
     text-align: end;
@@ -121,8 +142,10 @@ dl.metron-table dd {
   overflow-x: auto;
 }
 
-.table-scroll .metron-table {
-  width: max-content;
+@media (width > 40rem) {
+  .table-scroll .metron-table {
+    width: max-content;
+  }
 }
 
 .table-scroll th:first-child {

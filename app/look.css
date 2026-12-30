@@ -36,7 +36,9 @@ header nav ul,
   gap: 0.25rem 1rem;
 }
 
+header nav a,
 .choices a {
+  display: block;
   min-block-size: 24px;
 }
 

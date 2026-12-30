@@ -39,6 +39,11 @@ function figureValue(figure: Figure | undefined) {
   return Number.isFinite(value) ? value : null;
 }
 
+function writeDates(text: string) {
+  const parts = text.split(/\b(\d{4}-\d{2}-\d{2})\b/);
+  return parts.length === 1 ? text : parts.map((part, index) => (index % 2 ? <time key={index}>{part}</time> : part));
+}
+
 export function writeFigure(figure: Figure | undefined, format: Format) {
   if (figure === undefined) return null;
   const value = figureValue(figure);
@@ -60,7 +65,7 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
         {written}
         {partial && '*'}
       </summary>
-      {figure.reason}
+      {writeDates(figure.reason)}
     </details>
   );
 }
@@ -70,9 +75,11 @@ const phoneLimit = 4;
 export function Table<Row>({ columns: base, groups, sections, total, empty, query, pinLast }: Props<Row>) {
   const id = useId();
   const [label, ...common] = base;
-  const figures = groups
+  const figures: (FigureColumn<Row> & { group?: string })[] = groups
     ? common.concat(
-        groups.flatMap(({ name, columns }) => columns.map((column) => ({ ...column, key: `${name}-${column.key}` }))),
+        groups.flatMap(({ name, columns }) =>
+          columns.map((column) => ({ ...column, group: name, key: `${name}-${column.key}` })),
+        ),
       )
     : common;
   const columns = [label, ...figures];
@@ -108,7 +115,9 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   const columnCount = columns.length;
   let phoneCount = 1;
   const fields = figures.map((column, index) => {
-    const shown = groups || columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
+    const shown = groups
+      ? index < common.length
+      : columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
     if (shown) phoneCount++;
     return { ...column, className: shown ? undefined : 'wide-only' };
   });
@@ -117,6 +126,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   let disclosures = 0;
   function line(row: Row, expanded?: boolean) {
     const name = label.get(row);
+    const writtenName = writeDates(name);
     const cells = fields.map((column) => ({
       ...column,
       written: writeFigure(column.get(row), column.format),
@@ -130,18 +140,18 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
           <th scope={fold ? 'rowgroup' : 'row'}>
             {panel && (
               <details className="phone-only row-toggle">
-                <summary aria-controls={panel}>{name}</summary>
+                <summary aria-controls={panel}>{writtenName}</summary>
               </details>
             )}
             {fold ? (
               <a href={fold} aria-expanded={expanded} className={panel ? 'wide-only' : undefined}>
                 <span aria-hidden="true">{expanded ? '▾' : '▸'} </span>
-                {name}
+                {writtenName}
               </a>
             ) : panel ? (
-              <span className="wide-only">{name}</span>
+              <span className="wide-only">{writtenName}</span>
             ) : (
-              name
+              writtenName
             )}
           </th>
           {cells.map(({ key, className, written }) => (
@@ -156,14 +166,17 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
               <dl>
                 {more.map((cell) => (
                   <div key={cell.key}>
-                    <dt>{sortLink(cell)}</dt>
+                    <dt>
+                      {cell.group}
+                      {sortLink(cell)}
+                    </dt>
                     <dd>{cell.written}</dd>
                   </div>
                 ))}
               </dl>
               {fold && (
                 <a href={fold} aria-expanded={expanded}>
-                  {expanded ? 'Hide' : 'Show'} holdings in {name}
+                  {expanded ? 'Hide' : 'Show'} holdings in {writtenName}
                 </a>
               )}
             </td>
@@ -177,7 +190,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     <table className="metron-table">
       <thead>
         {groups && (
-          <tr>
+          <tr className="wide-only">
             <th colSpan={base.length} />
             {groups.map(({ name, columns }) => (
               <th key={name} scope="colgroup" colSpan={columns.length}>
