@@ -28,20 +28,24 @@ export type LinePoint = {
   value: number | null;
 };
 
+export function dayReturn(rows: readonly PriceRow[], i: number, dividends: boolean): number | null {
+  const row = rows[i];
+  const previous = rows[i - 1]?.close;
+  if (!row) return null;
+  const split = row.split ?? 1;
+  const spin = row.spin_off ?? 1;
+  if (!previous || previous <= 0 || row.close <= 0 || split <= 0 || spin <= 0) return null;
+  const dividend = dividends ? (row.dividend ?? 0) : 0;
+  const change = ((row.close + dividend) * split * spin) / previous - 1;
+  return Number.isFinite(change) ? change : null;
+}
+
 /** One return per row after the first. A bad close also rules out using it as the next day's base. */
 export function dayReturns(
   { rows }: { rows: readonly PriceRow[] },
   { dividends }: { dividends: boolean },
 ): (number | null)[] {
-  return rows.slice(1).map((row, i) => {
-    const previous = rows[i]?.close;
-    const split = row.split ?? 1;
-    const spin = row.spin_off ?? 1;
-    if (!previous || previous <= 0 || row.close <= 0 || split <= 0 || spin <= 0) return null;
-    const dividend = dividends ? (row.dividend ?? 0) : 0;
-    const change = ((row.close + dividend) * split * spin) / previous - 1;
-    return Number.isFinite(change) ? change : null;
-  });
+  return rows.slice(1).map((_, i) => dayReturn(rows, i + 1, dividends));
 }
 
 /** An account's line: 100 on the start day, then each day's return. */

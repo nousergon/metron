@@ -16,6 +16,8 @@ function portfolio() {
   const accounts: Record<string, Observation<number>[]> = { ZQ1: [], ZQ2: [] };
   const transactions: Transaction[] = [];
   const closes: Record<string, Close> = {};
+  const histories: Record<string, Close[]> = {};
+  const indexHistory: Close[] = [];
   const rates = { SEK: 0.1 };
   let seed = 42;
   let book = lots(transactions);
@@ -38,7 +40,10 @@ function portfolio() {
       seed = (seed * 16807) % 2147483647;
       const close = (closes[symbol]?.close ?? price) * (0.99 + (0.02 * seed) / 2147483647);
       closes[symbol] = { close, day };
+      histories[symbol] ??= [];
+      histories[symbol].push(closes[symbol]);
     }
+    indexHistory.push({ day, close: 90 + Math.sin(indexHistory.length) });
     if (day.endsWith('-01')) {
       for (const account of Object.keys(accounts)) {
         transactions.push({ kind: 'deposit', account, date: day, currency: 'USD', amount: 500 });
@@ -77,7 +82,12 @@ function portfolio() {
     tradingDays: ['2029-12-27', '2029-12-28', '2029-12-31'],
     sharesAsOf: { ZQ1: '2029-12-31', ZQ2: '2029-12-27' },
   };
-  return { holdings: all, history: { accounts, transactions, ratesByDay }, market: { closes, rates }, freshness };
+  return {
+    holdings: all,
+    history: { accounts, transactions, ratesByDay },
+    market: { closes, rates, histories, indexHistory },
+    freshness,
+  };
 }
 
 const data = portfolio();
@@ -88,7 +98,7 @@ export function sampleAt(moment: PricesNowResult['state']) {
   const at = `${day}T10:58:00-05:00`;
   const time = { open: '11:00', closed: '17:00', late: '12:00' }[moment];
   const quotes: Record<string, QuoteNow> = {};
-  const histories: Record<string, Close[]> = {};
+  const histories = { ...data.market.histories };
   for (const { symbol, currency } of securities) {
     const close = closes[symbol];
     if (!close) continue;
@@ -97,16 +107,17 @@ export function sampleAt(moment: PricesNowResult['state']) {
     const last = open * 0.995;
     quotes[symbol] = { day, at, previous, open, last, currency };
     if (moment === 'closed') {
-      histories[symbol] = [close, { day, close: last }];
+      histories[symbol] = [...(histories[symbol] ?? []), { day, close: last }];
     }
   }
   const prices: PricesNowInput = {
     now: `${day}T${time}:00-05:00`,
     indexQuote: { day, at, last: 100 },
+    indexHistory: data.market.indexHistory,
     quotes,
     histories,
   };
-  return { ...data, market: { ...data.market, ...prices } };
+  return { ...data, market: { closes, rates: data.market.rates, ...prices } };
 }
 
 export const sample = sampleAt('open');

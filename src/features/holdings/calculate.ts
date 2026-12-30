@@ -2,6 +2,7 @@ import { type Observation, together } from '../../core/account-return.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import { overPeriod, type ResultsInput } from '../../core/results.ts';
+import { trading } from '../../core/trading.ts';
 import { type Holding, rateOf, type ValuesInput, values } from '../../core/values.ts';
 import type { Figure } from '../../parts/table.tsx';
 import { figure, ratio, sumFigure, zeroCost } from './figures.ts';
@@ -22,6 +23,8 @@ export type Row = {
   note?: string;
   description?: string | undefined;
   kind?: string | undefined;
+  trading?: ReturnType<typeof trading> | undefined;
+  closeDay?: string | undefined;
   price?: Figure;
   weight?: Figure;
   dayChange?: Figure;
@@ -111,6 +114,8 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
 
   // The prices and the evenings can both lag the actual market date.
   const today = marketDate.format(new Date(market.now));
+  const bySecurity = new Map<string, ReturnType<typeof trading>>();
+  const benchmark = market.indexHistory ?? market.histories?.SPY ?? [];
   const byAccount = Map.groupBy(holdings, (one) => one.account);
   const accounts = new Set([...Object.keys(history.accounts), ...byAccount.keys()]);
   let previousTotal: number | null = 0;
@@ -124,6 +129,8 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
       const rate = rateOf(holding.currency, rates);
       const broker = one.priceFrom === 'broker';
       const price = !broker && status.day && one.priceDay === status.day ? prices[one.symbol] : undefined;
+      const rows = market.histories?.[one.symbol] ?? [];
+      if (!bySecurity.has(one.symbol)) bySecurity.set(one.symbol, trading({ history: rows, index: benchmark }));
       const notes = [];
       if (broker) notes.push('Broker price');
       if (status.day && one.priceFrom && one.priceDay !== status.day) notes.push(one.priceDay ?? 'Unknown price date');
@@ -132,6 +139,8 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
       const gainReason = Number.isFinite(one.value) ? 'Cost unavailable.' : priceReason;
       return {
         name: one.symbol,
+        trading: bySecurity.get(one.symbol),
+        closeDay: rows.at(-1)?.day,
         description: holding.name,
         kind: holding.kind,
         price: figure(one.price !== null && rate !== null ? one.price * rate : null, priceReason),
@@ -173,6 +182,8 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
       if (rows.length === 1) return first;
       return {
         ...heading(name, rows, null, true),
+        trading: first.trading,
+        closeDay: first.closeDay,
         kind: rows.every((row) => row.kind === first.kind) ? first.kind : undefined,
         description: rows.find((row) => row.description)?.description,
         note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
