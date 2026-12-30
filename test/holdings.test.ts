@@ -696,3 +696,47 @@ test('All keeps repeated columns sortable under their own headings and report da
   assert.match(html, /<span class="gain">\+25\.0%<\/span>/);
   assert.match(html, /<span>—<\/span><\/summary>a fund/);
 });
+
+test('each view shows one combined move and counts a partial symbol once', () => {
+  const [first] = sample.holdings;
+  const quote = sample.market.quotes?.ZQA;
+  assert.ok(first && quote);
+  const second = { ...first, account: 'ZQ2', quantity: 3 };
+  const data = {
+    ...sample,
+    holdings: [{ ...first, quantity: 2 }, second],
+    market: { ...sample.market, quotes: { [first.symbol]: { ...quote, previous: 10, last: 11 } } },
+  };
+  for (const rows of ['account', 'symbol', 'kind']) {
+    const moves = render(data, { rows }).split('</table>')[1];
+    assert.ok(moves);
+    assert.deepEqual(moves.match(/<dt>.*?<\/dt>/g), [`<dt>${first.symbol}</dt>`]);
+    assert.match(moves, /\+\$5\.00<.*\+10\.0%/);
+    assert.match(moves, /no known change today: 0/);
+  }
+  const partial = render({
+    ...data,
+    holdings: [
+      { ...first, quantity: 2 },
+      { ...second, currency: 'EUR' },
+    ],
+  });
+  assert.match(partial, /<\/table>.*No known moves today\..*no known change today: 1/);
+});
+
+test('only the three largest dollar moves on each side appear and flat securities stay out', () => {
+  const [holding] = sample.holdings;
+  const quote = sample.market.quotes?.ZQA;
+  assert.ok(holding && quote);
+  const changes = [0, 1, -2, 4, -3, 2, -1, 3, -4];
+  const holdings = changes.map((change, i) => ({ ...holding, symbol: `ZQ${i}`, quantity: Math.abs(change) || 1 }));
+  const quotes = Object.fromEntries(
+    changes.map((change, i) => [`ZQ${i}`, { ...quote, previous: 10, last: 10 + Math.sign(change) }]),
+  );
+  const data = { ...sample, holdings, market: { ...sample.market, quotes } };
+  assert.deepEqual(
+    calculate(data).movers?.rows.map((row) => row.dayChange),
+    [4, 3, 2, -4, -3, -2],
+  );
+  assert.match(render({ ...data, holdings: holdings.slice(0, 1) }), /No known moves today\..*no known change today: 0/);
+});

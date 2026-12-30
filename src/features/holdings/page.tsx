@@ -40,7 +40,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, returns, ...table } = calculate(data, mode);
+  const { status, returns, movers, ...table } = calculate(data, mode);
   const { total } = table;
 
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
@@ -105,6 +105,26 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         groups={all ? groups : undefined}
         empty="No holdings."
       />
+      {movers && (
+        <section>
+          <h2>What moved today?</h2>
+          {movers.rows.length ? (
+            <dl className="metron-table">
+              {movers.rows.map((row) => (
+                <div key={row.name}>
+                  <dt>{row.name}</dt>
+                  <dd>
+                    {writeFigure(day.get(row), day.format)} {writeFigure(dayPercent.get(row), dayPercent.format)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p>No known moves today.</p>
+          )}
+          <p>Securities with no known change today: {movers.unknown}</p>
+        </section>
+      )}
     </>
   );
 }

@@ -110,13 +110,23 @@ const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_Yor
 
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
 
+function movers(symbols: readonly Row[]) {
+  const known = symbols.filter((row): row is Row & { dayChange: number } => typeof row.dayChange === 'number');
+  const top = (direction: number) =>
+    known
+      .filter((row) => direction * row.dayChange > 0)
+      .sort((a, b) => direction * (b.dayChange - a.dayChange))
+      .slice(0, 3);
+  return { rows: [...top(1), ...top(-1)], unknown: symbols.length - known.length };
+}
+
 export function calculate(
   { holdings, market, history, freshness, reports }: Input,
   mode: keyof typeof modes = 'account',
 ) {
   const { prices, ...status } = pricesNow(market);
   const { closes, rates } = market;
-  if (holdings.length === 0) return { status, sections: [], total: null, returns: [] };
+  if (holdings.length === 0) return { status, sections: [], total: null, returns: [], movers: null };
 
   // The prices and the evenings can both lag the actual market date.
   const today = marketDate.format(new Date(market.now));
@@ -177,24 +187,24 @@ export function calculate(
   );
   const subtotal = (cash: boolean) => sumFigure(all.filter((row) => row.cash === cash));
   const total = { ...heading('Total', all, previousTotal), holdings: subtotal(false), cash: subtotal(true) };
+  const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
+  const bySymbol = Map.groupBy(held, (row) => row.name);
+  const symbols = Array.from(bySymbol, ([name, rows]) => {
+    const [first] = rows;
+    if (!first) throw new Error('Empty symbol group');
+    if (rows.length === 1) return first;
+    return {
+      ...heading(name, rows, null, true),
+      trading: first.trading,
+      closeDay: first.closeDay,
+      kind: rows.every((row) => row.kind === first.kind) ? first.kind : undefined,
+      description: rows.find((row) => row.description)?.description,
+      note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
+    };
+  });
   if (mode !== 'account') {
     const cash = { name: 'Cash', value: total.cash };
-    const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
     total.note = sections.flatMap(({ heading: { name, note } }) => (note ? [`${name}: ${note}`] : [])).join(', ');
-    const bySymbol = Map.groupBy(held, (row) => row.name);
-    const symbols = Array.from(bySymbol, ([name, rows]) => {
-      const [first] = rows;
-      if (!first) throw new Error('Empty symbol group');
-      if (rows.length === 1) return first;
-      return {
-        ...heading(name, rows, null, true),
-        trading: first.trading,
-        closeDay: first.closeDay,
-        kind: rows.every((row) => row.kind === first.kind) ? first.kind : undefined,
-        description: rows.find((row) => row.description)?.description,
-        note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
-      };
-    });
     if (mode === 'symbol') sections = [{ heading: { ...total, name: modes.symbol }, rows: [...symbols, cash] }];
     else {
       const kinds = Map.groupBy(symbols, (row) => row.kind || 'Unknown');
@@ -221,5 +231,5 @@ export function calculate(
     }
     row.weight = figure(ratio(row.value, total.value), 'Value or total unavailable, or total is zero.');
   }
-  return { status, sections, total, returns: accountReturns(history, accounts, today) };
+  return { status, sections, total, movers: movers(symbols), returns: accountReturns(history, accounts, today) };
 }
