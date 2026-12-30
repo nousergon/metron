@@ -13,6 +13,14 @@ const securities = [
   { account: 'ZQ2', symbol: 'ZQE', name: 'ZQ Index Fund', kind: 'fund', currency: 'USD', price: 25 },
 ];
 
+export const indexFunds = [
+  { symbol: 'DIA', name: 'Dow' },
+  { symbol: 'SPY', name: 'S&P 500' },
+  { symbol: 'ONEQ', name: 'Nasdaq Composite' },
+  { symbol: 'QQQ', name: 'Nasdaq 100' },
+  { symbol: 'IWM', name: 'Russell 2000' },
+].map((fund) => ({ ...fund, currency: 'USD' }));
+
 function report(shares: number, earnings: number): Facts {
   const balance = { end: '2029-12-31', filed: '2030-01-02', form: '10-K', unit: 'USD' };
   const year = { ...balance, start: '2029-01-01' };
@@ -104,6 +112,9 @@ function portfolio() {
       });
     }
   }
+  for (const [i, { symbol }] of indexFunds.entries()) {
+    histories[symbol] = indexHistory.map(({ day, close }) => ({ day, close: close - 10 * i }));
+  }
   const ratesByDay = { SEK: { '2028-01-01': rates.SEK } };
   const freshness = {
     tradingDays: ['2029-12-27', '2029-12-28', '2029-12-31'],
@@ -128,8 +139,8 @@ export function sampleAt(moment: PricesNowResult['state']) {
   const time = { open: '11:00', closed: '17:00', late: '12:00' }[moment];
   const quotes: Record<string, QuoteNow> = {};
   const histories = { ...data.market.histories };
-  for (const { symbol, currency } of securities) {
-    const close = closes[symbol];
+  for (const { symbol, currency } of [...securities, ...indexFunds]) {
+    const close = histories[symbol]?.at(-1);
     if (!close) continue;
     const previous = close.close;
     const open = previous * 1.01;

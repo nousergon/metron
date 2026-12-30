@@ -6,8 +6,9 @@ import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { column } from './figures.ts';
 import { groups } from './groups/list.ts';
-import { gains } from './groups/position.ts';
+import { gains, price } from './groups/position.ts';
 import { day, dayPercent } from './groups/today.ts';
+import { atClose } from './groups/trading.ts';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
   return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
@@ -40,7 +41,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, returns, movers, ...table } = calculate(data, mode);
+  const { status, returns, movers, funds, ...table } = calculate(data, mode);
   const { total } = table;
 
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
@@ -105,6 +106,27 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         groups={all ? groups : undefined}
         empty="No holdings."
       />
+      <section>
+        <h2>The market today</h2>
+        <Table<Row>
+          query={query}
+          sections={[{ heading: { name: 'Index funds', value: { value: null, reason: 'No position.' } }, rows: funds }]}
+          total={null}
+          columns={[
+            {
+              key: 'fund',
+              title: 'Fund (index tracked)',
+              get: ({ name, description, note }) =>
+                name + (description ? ` (${description})` : '') + (note ? ` * (${note})` : ''),
+            },
+            { ...price, key: 'fund-price' },
+            { ...dayPercent, key: 'fund-day', title: 'Today' },
+            { ...atClose('returnYear', 'This year at last close', 'percent', true), key: 'fund-year' },
+            { ...atClose('returnTwelveMonths', 'Twelve months at last close'), key: 'fund-twelve' },
+          ]}
+          empty="No index funds."
+        />
+      </section>
       {movers && (
         <section>
           <h2>What moved today?</h2>

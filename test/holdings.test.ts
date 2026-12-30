@@ -68,7 +68,12 @@ function follow(href: string | undefined): Query {
   );
 }
 
-function columnLinks(html: string) {
+function firstTable(html: string) {
+  return html.split('</table>')[0] ?? '';
+}
+
+function columnLinks(page: string) {
+  const html = firstTable(page);
   return [...html.matchAll(/<th scope="col"([^>]*)><a href="([^"]+)">([^<]+)/g)].map(([, attributes, href, title]) => ({
     title,
     href,
@@ -212,6 +217,65 @@ test('broker prices, older prices and suspect quotes explain their marks', () =>
   const first = change('ZQA') + change('ZQC');
   same(sections[0]?.heading.dayChange, { value: first, reason: 'Omitted: ZQB.' });
   same(total?.dayChange, { value: first + change('ZQD'), reason: 'Omitted: ZQ1: ZQB, ZQ2: ZQE.' });
+});
+
+test('a held index fund uses the same live move in both tables and keeps returns at the last close', () => {
+  const [holding] = sample.holdings;
+  const quote = sample.market.quotes?.SPY;
+  assert.ok(holding && quote);
+  const data = {
+    ...sample,
+    holdings: [{ ...holding, symbol: 'SPY', quantity: 3, currency: 'USD' }],
+    market: {
+      ...sample.market,
+      quotes: { SPY: { ...quote, previous: 50, last: 55 } },
+      histories: {
+        SPY: [
+          { day: '2028-11-30', close: 20 },
+          { day: '2028-12-31', close: 40 },
+          { day: '2029-11-30', close: 50 },
+        ],
+      },
+    },
+  };
+  const { sections, funds } = calculate(data);
+  const held = sections[0]?.rows[0];
+  assert.ok(held);
+  same(held, { price: 55, dayShare: 0.1 });
+  same(
+    funds.find(({ name }) => name === 'SPY'),
+    { price: held.price, dayShare: held.dayShare },
+  );
+  const table = render(data).split('</table>')[1];
+  assert.ok(table);
+  assert.match(table, /Index funds.*DIA .*SPY \(S&amp;P 500\).*ONEQ .*QQQ .*IWM /);
+  assert.match(table, /This year at last close.*Twelve months at last close/);
+  assert.match(table, /SPY .*\$55\.00.*\+10\.0%.*\+25\.0%.*\+150\.0%/);
+  const rows = [...table.matchAll(/<tr><th scope="row">(.*?)<\/tr>/g)];
+  assert.deepEqual(
+    rows.map(([row]) => row.match(/<span>—<\/span>/g)?.length ?? 0),
+    [4, 0, 4, 4, 4],
+  );
+});
+
+test('a missing quote leaves an older close out of today’s moves and a missing history leaves returns unknown', () => {
+  const { quotes, histories } = sample.market;
+  assert.ok(quotes?.DIA && histories?.IWM);
+  const { funds } = calculate({
+    ...sample,
+    market: { ...sample.market, quotes: { ...quotes, IWM: undefined }, histories: { ...histories, DIA: undefined } },
+  });
+  same(
+    funds.find(({ name }) => name === 'IWM'),
+    { price: histories.IWM.at(-1)?.close, dayShare: { value: null } },
+  );
+  same(
+    funds.find(({ name }) => name === 'DIA'),
+    {
+      price: quotes.DIA.last,
+      trading: { returnYear: null, returnTwelveMonths: null },
+    },
+  );
 });
 
 test('sample quotes and closing histories never replace the broker value of the fund', () => {
@@ -570,7 +634,7 @@ test('value sorting keeps unknown values and cash last in each section without m
   const ascending = render(data, follow(value(original)?.href));
   const descending = render(data, follow(value(ascending)?.href));
   const sections = (html: string) =>
-    [...html.matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
+    [...firstTable(html).matchAll(/<tbody>(.*?)<\/tbody>/g)].map(([, body]) => [
       body?.match(/<th scope="rowgroup">.*?<\/span>([^<]+)/)?.[1],
       [...(body?.matchAll(/<th scope="row">(?:<details.*?<span class="wide-only">)?([^<]+)/g) ?? [])].map(
         (match) => match[1],
@@ -611,7 +675,7 @@ test('folding a section hides only its rows and leaves its heading and figures a
   assert.ok(closed?.[3]);
   assert.equal(closed[2], first[2]);
   assert.doesNotMatch(closed[3], /<th scope="row">/);
-  assert.equal((folded.match(/aria-expanded="true" class="wide-only"/g) ?? []).length, 1);
+  assert.equal((firstTable(folded).match(/aria-expanded="true" class="wide-only"/g) ?? []).length, 1);
   assert.ok(closed[3].includes(`<a href="${closed[1]}" aria-expanded="false">Show holdings in `));
   assert.equal(render(sample, follow(closed[1])), original);
 });
@@ -708,7 +772,7 @@ test('each view shows one combined move and counts a partial symbol once', () =>
     market: { ...sample.market, quotes: { [first.symbol]: { ...quote, previous: 10, last: 11 } } },
   };
   for (const rows of ['account', 'symbol', 'kind']) {
-    const moves = render(data, { rows }).split('</table>')[1];
+    const moves = render(data, { rows }).split('</table>').at(-1);
     assert.ok(moves);
     assert.deepEqual(moves.match(/<dt>.*?<\/dt>/g), [`<dt>${first.symbol}</dt>`]);
     assert.match(moves, /\+\$5\.00<.*\+10\.0%/);

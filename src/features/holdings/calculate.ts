@@ -5,12 +5,15 @@ import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import { overPeriod, type ResultsInput } from '../../core/results.ts';
 import { trading } from '../../core/trading.ts';
 import { type Holding, rateOf, type ValuesInput, values } from '../../core/values.ts';
+import { indexFunds } from '../../data/sample.ts';
 import type { Figure } from '../../parts/table.tsx';
 import { figure, ratio, sumFigure, zeroCost } from './figures.ts';
 import { groups } from './groups/list.ts';
 
+type Security = Holding & { kind?: string; name?: string | undefined };
+
 type Input = {
-  holdings: readonly (Holding & { account: string; kind?: string; name?: string | undefined })[];
+  holdings: readonly (Security & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: Partial<Omit<ResultsInput, 'observations'>> & {
     accounts: Record<string, readonly (Partial<Observation> & Pick<Observation, 'cash'>)[]>;
@@ -126,20 +129,12 @@ export function calculate(
 ) {
   const { prices, ...status } = pricesNow(market);
   const { closes, rates } = market;
-  if (holdings.length === 0) return { status, sections: [], total: null, returns: [], movers: null };
-
-  // The prices and the evenings can both lag the actual market date.
-  const today = marketDate.format(new Date(market.now));
   const bySecurity = new Map<string, ReturnType<typeof trading>>();
   const benchmark = market.indexHistory ?? market.histories?.SPY ?? [];
-  const byAccount = Map.groupBy(holdings, (one) => one.account);
-  const accounts = new Set([...Object.keys(history.accounts), ...byAccount.keys()]);
-  let previousTotal: number | null = 0;
-  const staleThrough = [...new Set(freshness?.tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
-  let sections = [...accounts].map((account) => {
-    const held = byAccount.get(account) ?? [];
+
+  function securityRows(held: readonly Security[]): Row[] {
     const { holdings: valued } = values({ holdings: held, closes, rates, quotes: prices });
-    const rows: Row[] = held.map((holding, index) => {
+    return held.map((holding, index) => {
       const one = valued[index];
       if (!one) throw new Error('Missing valuation');
       const rate = rateOf(holding.currency, rates);
@@ -172,6 +167,20 @@ export function calculate(
         cost: figure(one.cost, 'Cost unavailable in dollars.'),
       };
     });
+  }
+
+  const funds = securityRows(indexFunds.map((fund) => ({ ...fund, quantity: 1 })));
+  if (holdings.length === 0) return { status, funds, sections: [], total: null, returns: [], movers: null };
+
+  // The prices and the evenings can both lag the actual market date.
+  const today = marketDate.format(new Date(market.now));
+  const byAccount = Map.groupBy(holdings, (one) => one.account);
+  const accounts = new Set([...Object.keys(history.accounts), ...byAccount.keys()]);
+  let previousTotal: number | null = 0;
+  const staleThrough = [...new Set(freshness?.tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
+  let sections = [...accounts].map((account) => {
+    const held = byAccount.get(account) ?? [];
+    const rows = securityRows(held);
     const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
     rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
     const evening = evenings?.findLast(({ day }) => !!day && !!status.day && day < status.day);
@@ -231,5 +240,5 @@ export function calculate(
     }
     row.weight = figure(ratio(row.value, total.value), 'Value or total unavailable, or total is zero.');
   }
-  return { status, sections, total, movers: movers(symbols), returns: accountReturns(history, accounts, today) };
+  return { status, funds, sections, total, movers: movers(symbols), returns: accountReturns(history, accounts, today) };
 }
