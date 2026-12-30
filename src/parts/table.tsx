@@ -108,7 +108,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   const columnCount = columns.length;
   let phoneCount = 1;
   const fields = figures.map((column, index) => {
-    const shown = groups || columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
+    const shown = columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
     if (shown) phoneCount++;
     return { ...column, className: shown ? undefined : 'wide-only' };
   });
@@ -177,7 +177,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     <table className="metron-table">
       <thead>
         {groups && (
-          <tr>
+          <tr className="wide-only">
             <th colSpan={base.length} />
             {groups.map(({ name, columns }) => (
               <th key={name} scope="colgroup" colSpan={columns.length}>

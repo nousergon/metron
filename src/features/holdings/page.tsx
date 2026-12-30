@@ -5,7 +5,7 @@ import { queryParams } from '../../parts/table-address.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { column } from './figures.ts';
-import { groups } from './groups/list.ts';
+import { allGroups, groupKey, groups } from './groups/list.ts';
 import { gains } from './groups/position.ts';
 import { day, dayPercent } from './groups/today.ts';
 
@@ -36,8 +36,7 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
 const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
-  const groupKey = ({ name }: (typeof groups)[number]) => name.toLowerCase();
-  const all = query.group === 'all';
+  const all = query.group === allGroups;
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
   const { status, returns, ...table } = calculate(data, mode);
@@ -79,7 +78,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       )}
       <nav aria-label="Columns" className="choices">
         {groups.map((one) => link('group', groupKey(one), one.name, !all && one === group))}
-        {link('group', 'all', 'All', all, 'wide-only')}
+        {link('group', allGroups, 'All', all, 'wide-only')}
       </nav>
       <nav aria-label="Rows" className="choices">
         {Object.entries(modes).map(([key, name]) => link('rows', key, name, key === mode))}

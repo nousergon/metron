@@ -8,8 +8,10 @@ export const features: Feature[] = [
   (await import('./about/feature.ts')).default,
 ];
 
+export const phoneMenuSize = 3;
+
 export function menu(list: readonly Feature[]) {
-  return list.map(({ name, title }) => ({ href: `/${name}`, title }));
+  return list.filter((one) => one.menu !== false).map(({ name, title }) => ({ href: `/${name}`, title }));
 }
 
 export function findFeature(list: readonly Feature[], name?: string) {

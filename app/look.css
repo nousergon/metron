@@ -49,3 +49,60 @@ header nav [aria-current="page"] {
   font-weight: bold;
   text-decoration-thickness: 0.15em;
 }
+
+header nav .more {
+  display: none;
+}
+
+@media (max-width: 40rem) {
+  body {
+    --bar: calc(3rem + env(safe-area-inset-bottom));
+    padding: 1rem 0.5rem calc(1rem + var(--bar));
+  }
+
+  header nav {
+    position: fixed;
+    z-index: 1;
+    inset: auto 0 0;
+    height: var(--bar);
+    background: Canvas;
+    border-top: 1px solid GrayText;
+  }
+
+  header nav ul {
+    margin: 0;
+    gap: 0;
+  }
+
+  header nav li {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+  }
+
+  header nav :is(a, summary) {
+    display: block;
+    line-height: 3rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  header nav > ul > li.extra {
+    display: none;
+  }
+
+  header nav > ul > li.more {
+    display: block;
+  }
+
+  header nav details ul {
+    position: absolute;
+    inset: auto 0 100%;
+    background: Canvas;
+    display: block;
+    max-height: 60dvh;
+    overflow: auto;
+  }
+}
