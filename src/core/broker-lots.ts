@@ -1,6 +1,5 @@
 import type { Statement } from '../data/statement.ts';
 import { type ClosedLot, lots, type OpenLot, term } from './lots.ts';
-import type { Transaction } from './transactions.ts';
 
 type Open = OpenLot & { currency: string };
 export type Closed = Omit<ClosedLot, 'closed' | 'proceeds'> & { closed: string | null; proceeds: number | null };
@@ -9,53 +8,8 @@ type Result = {
   from: 'broker' | 'transactions';
   open: Open[];
   closed: Closed[];
-  trades: Transaction[];
   unexplained: Shares[];
 };
-
-const order = { buy: 0, 'transfer-in': 1, sell: 2 };
-type Daily = Shares & { date: string; currency: string; kind: keyof typeof order; amount: number };
-
-function tradesOf({ account, transactions }: Statement, open: Open[], closed: Closed[]): Transaction[] {
-  const reported = new Set<string>();
-  for (const one of transactions) {
-    if (one.kind === 'buy' || one.kind === 'reinvest' || one.kind === 'sell') reported.add(one.symbol);
-  }
-
-  const daily = new Map<string, Daily>();
-  function add(one: Daily): void {
-    const key = JSON.stringify([one.date, one.kind, one.symbol, one.currency]);
-    const previous = daily.get(key);
-    if (previous) {
-      previous.quantity += one.quantity;
-      previous.amount += one.amount;
-    } else daily.set(key, one);
-  }
-
-  for (const lot of [...open, ...closed]) {
-    const { symbol, acquired, quantity, currency, cost } = lot;
-    if (reported.has(symbol) || acquired === null || quantity <= 0) continue;
-    const shares = { symbol, quantity, currency };
-    add({ ...shares, date: acquired, kind: cost === null ? 'transfer-in' : 'buy', amount: cost ?? 0 });
-    if ('closed' in lot && lot.closed !== null && lot.proceeds !== null) {
-      add({ ...shares, date: lot.closed, kind: 'sell', amount: lot.proceeds });
-    }
-  }
-
-  const trades: Transaction[] = [];
-  const sorted = [...daily.values()].sort(
-    (a, b) => a.date.localeCompare(b.date) || order[a.kind] - order[b.kind] || a.symbol.localeCompare(b.symbol),
-  );
-  for (const { kind, amount, ...shares } of sorted) {
-    const base = { account: account.id, ...shares };
-    if (kind === 'transfer-in') trades.push({ ...base, kind, costPerShare: null });
-    else if (amount > 0) {
-      if (kind === 'buy') trades.push({ ...base, kind, amount });
-      else trades.push({ ...base, kind, amount, price: amount / shares.quantity });
-    }
-  }
-  return trades;
-}
 
 function brokerLots({ account: { id: account }, openLots, closedLots }: Statement) {
   const open = openLots.rows
@@ -133,13 +87,11 @@ function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed
 export function fromStatement(statement: Statement): Result {
   const broker = statement.openLots.complete;
   const { open, closed } = broker ? brokerLots(statement) : transactionLots(statement);
-  const trades = broker ? tradesOf(statement, open, closed) : [];
   const unexplained = reconcile(statement.holdings, open, closed);
   return {
     from: broker ? 'broker' : 'transactions',
     open: open.filter((lot) => lot.quantity !== 0),
     closed,
-    trades,
     unexplained,
   };
 }
