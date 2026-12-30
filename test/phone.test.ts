@@ -14,9 +14,12 @@ const pages = [
   ['small input text', '<input style="height:24px;font-size:15px">', 'font: input'],
   ['error during load', '<p>Page</p><script>console.error("ZQ")</script>', 'console error: Page'],
   [
-    'a narrow table keeps its hyphenated date on one line',
+    'a narrow table keeps hyphenated dates and expanded labels intact',
     `<style>${tableCss}</style><div style="width:6ch">
       <table class="metron-table"><tbody><tr><th>As of <time>2029-12-31</time></th></tr></tbody></table>
+      <table class="metron-table"><tbody><tr class="row-more"><td>
+        <dl><div><dt><a href="/">20-day mean</a></dt><dd>5</dd></div></dl>
+      </td></tr></tbody></table>
     </div><p><a href="/">Link</a></p><select style="height:24px;font-size:16px"></select>`,
     null,
   ],

@@ -85,7 +85,12 @@ async function check(browser: Browser) {
   const app = next({ dev: false, hostname, port });
   try {
     await app.prepare();
-    server.on('request', app.getRequestHandler());
+    const handle = app.getRequestHandler();
+    server.on('request', (request, response) => {
+      // Chrome asks the origin for an icon even when the app is mounted below it.
+      if (request.url === '/favicon.ico') response.writeHead(204).end();
+      else void handle(request, response);
+    });
     await using page = await phone(browser);
     const origin = `http://${hostname}:${port}`;
     const home = `${origin}${process.env.METRON_BASE_PATH || '/'}`;

@@ -131,6 +131,10 @@ dl.metron-table dd {
     gap: 0.5rem;
   }
 
+  .metron-table .row-more dt {
+    white-space: nowrap;
+  }
+
   .metron-table .row-more dd {
     margin: 0;
     text-align: end;
