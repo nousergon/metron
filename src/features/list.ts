@@ -5,6 +5,7 @@ import type { Feature, Props } from './types.ts';
 export const features: Feature[] = [
   // Menu order. The first feature also answers at /.
   (await import('./holdings/feature.ts')).default,
+  (await import('./performance/feature.ts')).default,
   (await import('./about/feature.ts')).default,
 ];
 
