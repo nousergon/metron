@@ -6,6 +6,14 @@ import type { PricesNowInput, PricesNowResult, QuoteNow } from '../core/prices-n
 import type { Transaction } from '../core/transactions.ts';
 import { type Close, values } from '../core/values.ts';
 
+export const indexFunds = [
+  { symbol: 'DIA', name: 'Dow' },
+  { symbol: 'SPY', name: 'S&P 500' },
+  { symbol: 'ONEQ', name: 'Nasdaq Composite' },
+  { symbol: 'QQQ', name: 'Nasdaq 100' },
+  { symbol: 'IWM', name: 'Russell 2000' },
+].map((fund) => ({ ...fund, currency: 'USD' }));
+
 const securities = [
   { account: 'ZQ1', symbol: 'ZQA', kind: 'stock', currency: 'USD', price: 50 },
   { account: 'ZQ1', symbol: 'ZQB', kind: 'bond', currency: 'USD', price: 100 },
@@ -209,8 +217,11 @@ export function sampleAt(moment: PricesNowResult['state'], seed = 42) {
   const time = { open: '11:00', closed: '17:00', late: '12:00' }[moment];
   const quotes: Record<string, QuoteNow> = {};
   const histories = { ...data.market.histories };
-  for (const { symbol, currency } of securities) {
-    const close = closes[symbol];
+  for (const [i, { symbol }] of indexFunds.entries()) {
+    histories[symbol] = data.market.indexHistory.map(({ day }, n) => ({ day, close: 50 + i + Math.sin(n + i) }));
+  }
+  for (const { symbol, currency } of [...securities, ...indexFunds]) {
+    const close = histories[symbol]?.at(-1);
     if (!close) continue;
     const previous = close.close;
     const open = previous * 1.01;

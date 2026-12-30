@@ -4,10 +4,11 @@ import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
-import { column } from './figures.ts';
+import { column, figure } from './figures.ts';
 import { groups } from './groups/list.ts';
-import { gains } from './groups/position.ts';
+import { gains, price } from './groups/position.ts';
 import { day, dayPercent } from './groups/today.ts';
+import { atClose } from './groups/trading.ts';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
   return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
@@ -40,7 +41,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, returns, movers, ...table } = calculate(data, mode);
+  const { status, returns, movers, funds, ...table } = calculate(data, mode);
   const { total } = table;
 
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
@@ -125,6 +126,27 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           <p>Securities with no known change today: {movers.unknown}</p>
         </section>
       )}
+      <section>
+        <h2>The market today</h2>
+        <Table<Row>
+          query={query}
+          sections={[{ heading: { name: 'Index funds', value: figure(null, 'No total.') }, rows: funds }]}
+          total={null}
+          empty="No funds."
+          columns={[
+            {
+              key: 'fund',
+              title: 'Fund (index tracked)',
+              get: ({ name, description, note }) =>
+                name + (description ? ` (${description})` : '') + (note ? ` * (${note})` : ''),
+            },
+            price,
+            { ...dayPercent, title: 'Today' },
+            atClose('returnYear', 'This year at last close', 'percent', true),
+            atClose('returnTwelveMonths', 'Twelve months at last close'),
+          ]}
+        />
+      </section>
     </>
   );
 }
