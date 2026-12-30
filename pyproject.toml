@@ -8,7 +8,11 @@ backend-path = ["packaging"]
 name = "metron"
 dynamic = ["version"]
 requires-python = ">=3.12"
-dependencies = ["krepis>=0.59.410"]
+dependencies = [
+    "krepis>=0.59.410",
+    # Each release brings its own installer.
+    "nousergon-lib[github-app]==0.124.533",
+]
 
 [project.scripts]
 metron = "metron.__main__:main"
