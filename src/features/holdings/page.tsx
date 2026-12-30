@@ -39,8 +39,10 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const groupKey = ({ name }: (typeof groups)[number]) => name.toLowerCase();
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, returns, ...table } = calculate(data, mode);
+  const { status, returns, marketFunds, moved, ...table } = calculate(data, mode);
   const { total } = table;
+  const leaders = [...moved.gains, ...moved.losses];
+  const percent = (change: number | null) => (change === null ? '—' : writeFigure(change, 'percent'));
 
   function link(field: string, key: string, name: string, active: boolean) {
     const params = queryParams(query);
@@ -76,6 +78,15 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           ))}
         </dl>
       )}
+      <section className="metron-table" aria-label="Funds today">
+        <div className="wide-only choices">
+          {marketFunds.map(({ symbol, today }) => (
+            <span key={symbol}>
+              {symbol} {percent(today)}
+            </span>
+          ))}
+        </div>
+      </section>
       <nav aria-label="Columns" className="choices">
         {groups.map((one) => link('group', groupKey(one), one.name, one === group))}
       </nav>
@@ -102,6 +113,38 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         ]}
         empty="No holdings."
       />
+      <h2>The market</h2>
+      <p>These prices and returns belong to funds that track the indexes shown.</p>
+      <dl className="metron-table">
+        {marketFunds.map(({ symbol, index, price, today, month, year, twelveMonths }) => (
+          <div key={symbol}>
+            <dt>
+              {symbol} ({index})
+            </dt>
+            <dd>{price === null ? '—' : writeFigure(price, 'dollars')}</dd>
+            <dd>Today {percent(today)}</dd>
+            <dd>This month {percent(month)}</dd>
+            <dd>This year {percent(year)}</dd>
+            <dd>Twelve months {percent(twelveMonths)}</dd>
+          </div>
+        ))}
+      </dl>
+      <h2>What moved</h2>
+      {leaders.length ? (
+        <dl className="metron-table">
+          {leaders.map(({ name, dayChange, dayShare }) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>
+                {writeFigure(dayChange, 'signed dollars')} ({percent(dayShare)})
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p>{moved.missing ? 'No known moves today.' : 'Nothing moved today.'}</p>
+      )}
+      <p>Holdings without a price or change today: {moved.missing}</p>
     </>
   );
 }

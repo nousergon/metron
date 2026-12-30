@@ -18,6 +18,7 @@ function portfolio() {
   const closes: Record<string, Close> = {};
   const histories: Record<string, Close[]> = {};
   const indexHistory: Close[] = [];
+  const indexBase = 90;
   const rates = { SEK: 0.1 };
   let seed = 42;
   let book = lots(transactions);
@@ -43,7 +44,7 @@ function portfolio() {
       histories[symbol] ??= [];
       histories[symbol].push(closes[symbol]);
     }
-    indexHistory.push({ day, close: 90 + Math.sin(indexHistory.length) });
+    indexHistory.push({ day, close: indexBase + Math.sin(indexHistory.length) });
     if (day.endsWith('-01')) {
       for (const account of Object.keys(accounts)) {
         transactions.push({ kind: 'deposit', account, date: day, currency: 'USD', amount: 500 });
@@ -77,6 +78,11 @@ function portfolio() {
       });
     }
   }
+  for (const [symbol, base] of Object.entries({ DIA: 20, SPY: 30, ONEQ: 40, QQQ: 50, IWM: 60 })) {
+    histories[symbol] = indexHistory.map(({ day, close }) => ({ day, close: close - indexBase + base }));
+    const last = histories[symbol].at(-1);
+    if (last) closes[symbol] = last;
+  }
   const ratesByDay = { SEK: { '2028-01-01': rates.SEK } };
   const freshness = {
     tradingDays: ['2029-12-27', '2029-12-28', '2029-12-31'],
@@ -99,9 +105,8 @@ export function sampleAt(moment: PricesNowResult['state']) {
   const time = { open: '11:00', closed: '17:00', late: '12:00' }[moment];
   const quotes: Record<string, QuoteNow> = {};
   const histories = { ...data.market.histories };
-  for (const { symbol, currency } of securities) {
-    const close = closes[symbol];
-    if (!close) continue;
+  for (const [symbol, close] of Object.entries(closes)) {
+    const currency = securities.find((one) => one.symbol === symbol)?.currency ?? 'USD';
     const previous = close.close;
     const open = previous * 1.01;
     const last = open * 0.995;

@@ -680,3 +680,78 @@ test('a registered group renders its total and switching links retain grouping a
     groups.pop();
   }
 });
+
+test('fund returns include dividends and count today once whether live or closed', () => {
+  const day = '2030-03-05';
+  const rows = [
+    { day: '2029-03-05', close: 10 },
+    { day: '2029-12-31', close: 20 },
+    { day: '2030-02-28', close: 30 },
+    { day: '2030-03-04', close: 32, dividend: 1 },
+  ];
+  for (const closed of [false, true]) {
+    const data = {
+      ...sample,
+      market: {
+        ...market,
+        now: `${day}T15:00:00Z`,
+        closes: {},
+        indexQuote: { day, last: 50 },
+        quotes: {
+          DIA: { day, last: closed ? 31 : 40, previous: 32 },
+          QQQ: { day, last: 40, previous: 32, previous_day: '2030-03-04' },
+        },
+        histories: {
+          DIA: closed ? [...rows, { day, close: 40 }] : rows,
+          SPY: [...rows.slice(-2), { day, close: 40 }],
+          QQQ: rows.slice(0, -1),
+          IWM: rows,
+        },
+      },
+    };
+    const { marketFunds } = calculate(data);
+    // March grows by (32 + 1) / 30 then 40 / 32. Earlier factors are 30 / 20 and 20 / 10.
+    same(marketFunds[0], { price: 40, today: 0.25, month: 0.375, year: 1.0625, twelveMonths: 3.125 });
+    same(marketFunds[1], { price: 40, today: 0.25, month: 0.375, year: null, twelveMonths: null });
+    same(marketFunds[3], { today: 0.25, month: null });
+    same(marketFunds[4], { price: null, today: null, month: null });
+    const html = render(data);
+    const [above, below] = html.split('</table>');
+    assert.match(above ?? '', /wide-only choices.*DIA .*\+25.0%.*SPY .*ONEQ —.*QQQ .*IWM —.*<table/);
+    assert.match(below ?? '', /The market.*DIA \(Dow\).*\$40.00.*\+37.5%.*SPY .*This year —/);
+  }
+});
+
+test('conflicting closes for the same day cannot supply a fund price or return', () => {
+  const day = '2030-01-02';
+  const histories = { DIA: [close(10), { day, close: 11 }, { day, close: 12 }] };
+  const { marketFunds } = calculate({ ...sample, market: { ...sample.market, histories } });
+  same(marketFunds[0], { price: null, today: null, month: null });
+});
+
+test('dollar leaders omit flat and unknown holdings without dropping smaller moves from Total', () => {
+  const first = sample.holdings[0];
+  assert.ok(first);
+  const day = '2030-01-02';
+  const changes = [1, -2, 0, 4, 3, -1, 2, null];
+  const holdings = changes.map((_, i) => ({ ...first, symbol: `ZQ${i}`, quantity: i === 0 ? 5 : 1 }));
+  const quotes = Object.fromEntries(
+    holdings.map(({ symbol }, i) => [
+      symbol,
+      { day, last: 10 + (changes[i] ?? 0), previous: changes[i] === null ? null : 10 },
+    ]),
+  );
+  const data = { ...sample, holdings, market: { ...market, closes: {}, quotes, indexQuote: { day, last: 10 } } };
+  const { moved, sections, total } = calculate(data);
+  same(moved, {
+    gains: [{ name: 'ZQ0', dayChange: 5, dayShare: 0.1 }, { name: 'ZQ3' }, { name: 'ZQ4' }],
+    losses: [{ name: 'ZQ1', dayChange: -2, dayShare: -0.2 }, { name: 'ZQ5' }],
+    missing: 1,
+  });
+  const all = sections.flatMap(({ rows }) => rows.slice(0, -1));
+  const sum = all.reduce((sum, row) => sum + (typeof row.dayChange === 'number' ? row.dayChange : 0), 0);
+  assert.equal(sum, 11);
+  same(total?.dayChange, { value: sum });
+  assert.match(render(data), /What moved.*ZQ0.*\+\$5.00.*\+10.0%.*ZQ1.*-\$2.00.*-20.0%.*today: 1/);
+  assert.match(render({ ...data, holdings: holdings.slice(2, 3) }), /Nothing moved today.*today: 0/);
+});

@@ -1,6 +1,7 @@
 import { type Observation, together } from '../../core/account-return.ts';
+import { dayReturns } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
-import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
+import { type PricesNowInput, type PricesNowResult, pricesNow } from '../../core/prices-now.ts';
 import { overPeriod, type ResultsInput } from '../../core/results.ts';
 import { trading } from '../../core/trading.ts';
 import { type Holding, rateOf, type ValuesInput, values } from '../../core/values.ts';
@@ -103,17 +104,89 @@ function accountReturns(history: Input['history'], accounts: ReadonlySet<string>
   return [result('This month', month), result('This year', year), result('Twelve months', twelveMonths)];
 }
 
+const funds = {
+  DIA: 'Dow',
+  SPY: 'S&P 500',
+  ONEQ: 'Nasdaq Composite',
+  QQQ: 'Nasdaq 100',
+  IWM: 'Russell 2000',
+};
+
+function marketReturns(market: Input['market'], { prices, day }: PricesNowResult, today: string) {
+  return Object.entries(funds).map(([symbol, index]) => {
+    const history = market.histories?.[symbol] ?? [];
+    const quote = prices[symbol];
+    const price =
+      quote &&
+      quote.day === day &&
+      isDay(quote.day) &&
+      quote.last > 0 &&
+      Number.isFinite(quote.last) &&
+      history.at(-2)?.day !== day
+        ? quote.last
+        : null;
+    const previous = quote?.previous;
+    const change = price !== null && previous != null && previous > 0 ? price / previous - 1 : null;
+    const fund = { symbol, index, price, today: change };
+    const unavailable = { ...fund, month: null, year: null, twelveMonths: null };
+    if (!day || change === null) return unavailable;
+
+    if (history.some((row, i) => !isDay(row.day) || row.day <= (history[i - 1]?.day ?? ''))) return unavailable;
+    // Today's return replaces the last step even when the close is already stored.
+    const rows = history.filter((row) => row.day < day);
+    const previousDay = quote?.from === 'quote' ? market.quotes?.[symbol]?.previous_day : undefined;
+    if (previousDay && previousDay !== rows.at(-1)?.day) return unavailable;
+    const days = rows.map((row) => row.day);
+    // Give periods an unavailable fallback instead of a partial period starting at the first close.
+    const { month, year, twelveMonths } = periods({ days: ['', ...days, day], today });
+    const changes = dayReturns({ rows }, { dividends: true });
+
+    function compound(period: Period | null) {
+      if (!period?.from || change === null) return null;
+      let growth = 1;
+      for (const step of changes.slice(days.indexOf(period.from))) {
+        if (step === null) return null;
+        growth *= 1 + step;
+      }
+      return growth * (1 + change) - 1;
+    }
+    return {
+      ...fund,
+      month: compound(month),
+      year: compound(year),
+      twelveMonths: compound(twelveMonths),
+    };
+  });
+}
+
+function movers(rows: readonly Row[]) {
+  const known = rows.flatMap(({ name, dayChange, dayShare }) =>
+    typeof dayChange === 'number' && typeof dayShare === 'number' ? [{ name, dayChange, dayShare }] : [],
+  );
+  known.sort((a, b) => b.dayChange - a.dayChange);
+  return {
+    gains: known.filter((row) => row.dayChange > 0).slice(0, 3),
+    losses: known
+      .filter((row) => row.dayChange < 0)
+      .slice(-3)
+      .reverse(),
+    missing: rows.length - known.length,
+  };
+}
+
 const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
 
 export function calculate({ holdings, market, history, freshness }: Input, mode: keyof typeof modes = 'account') {
-  const { prices, ...status } = pricesNow(market);
+  const now = pricesNow(market);
+  const { prices, ...status } = now;
   const { closes, rates } = market;
-  if (holdings.length === 0) return { status, sections: [], total: null, returns: [] };
 
   // The prices and the evenings can both lag the actual market date.
   const today = marketDate.format(new Date(market.now));
+  const marketFunds = marketReturns(market, now, today);
+  if (holdings.length === 0) return { status, marketFunds, moved: movers([]), sections: [], total: null, returns: [] };
   const bySecurity = new Map<string, ReturnType<typeof trading>>();
   const benchmark = market.indexHistory ?? market.histories?.SPY ?? [];
   const byAccount = Map.groupBy(holdings, (one) => one.account);
@@ -171,24 +244,24 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
   );
   const subtotal = (cash: boolean) => sumFigure(all.filter((row) => row.cash === cash));
   const total = { ...heading('Total', all, previousTotal), holdings: subtotal(false), cash: subtotal(true) };
+  const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
+  const bySymbol = Map.groupBy(held, (row) => row.name);
+  const symbols = Array.from(bySymbol, ([name, rows]) => {
+    const [first] = rows;
+    if (!first) throw new Error('Empty symbol group');
+    if (rows.length === 1) return first;
+    return {
+      ...heading(name, rows, null, true),
+      trading: first.trading,
+      closeDay: first.closeDay,
+      kind: rows.every((row) => row.kind === first.kind) ? first.kind : undefined,
+      description: rows.find((row) => row.description)?.description,
+      note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
+    };
+  });
   if (mode !== 'account') {
     const cash = { name: 'Cash', value: total.cash };
-    const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
     total.note = sections.flatMap(({ heading: { name, note } }) => (note ? [`${name}: ${note}`] : [])).join(', ');
-    const bySymbol = Map.groupBy(held, (row) => row.name);
-    const symbols = Array.from(bySymbol, ([name, rows]) => {
-      const [first] = rows;
-      if (!first) throw new Error('Empty symbol group');
-      if (rows.length === 1) return first;
-      return {
-        ...heading(name, rows, null, true),
-        trading: first.trading,
-        closeDay: first.closeDay,
-        kind: rows.every((row) => row.kind === first.kind) ? first.kind : undefined,
-        description: rows.find((row) => row.description)?.description,
-        note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
-      };
-    });
     if (mode === 'symbol') sections = [{ heading: { ...total, name: modes.symbol }, rows: [...symbols, cash] }];
     else {
       const kinds = Map.groupBy(symbols, (row) => row.kind || 'Unknown');
@@ -202,5 +275,12 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
   for (const row of [total, ...sections.flatMap(({ heading, rows }) => [heading, ...rows])]) {
     row.weight = figure(ratio(row.value, total.value), 'Value or total unavailable, or total is zero.');
   }
-  return { status, sections, total, returns: accountReturns(history, accounts, today) };
+  return {
+    status,
+    marketFunds,
+    moved: movers(symbols),
+    sections,
+    total,
+    returns: accountReturns(history, accounts, today),
+  };
 }
