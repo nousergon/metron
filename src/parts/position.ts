@@ -1,4 +1,4 @@
-import { column, common, figure, ratio, sum, sumFigure, zeroCost } from '../figures.ts';
+import { column, common, figure, ratio, sum, sumFigure, zeroCost } from './figures.ts';
 
 export const price = column('price', 'Price', 'dollars', (row) => row.price, {
   aggregate: (rows, _, sameSymbol) => (sameSymbol ? { price: common(rows, (row) => row.price) } : {}),

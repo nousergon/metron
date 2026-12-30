@@ -1,4 +1,4 @@
-import { column, common, figure, ratio, sum, sumFigure } from '../figures.ts';
+import { column, common, figure, ratio, sum, sumFigure } from './figures.ts';
 import { gains, price } from './position.ts';
 
 export const day = column('day', 'Day ($)', 'signed dollars', (row) => row.dayChange, {

@@ -12,7 +12,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <body>
         <header>
           <strong>Metron</strong> · Sample data
-          <Menu links={menu(features)} homeHref={home && menu([home])[0]?.href} />
+          <Menu links={menu(features)} homeHref={home && `/${home.name}`} />
         </header>
         <main>{children}</main>
       </body>

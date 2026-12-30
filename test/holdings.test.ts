@@ -8,8 +8,8 @@ import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import type { Observation } from '../src/core/account-return.ts';
 import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
-import { column } from '../src/features/holdings/figures.ts';
 import * as list from '../src/features/list.ts';
+import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
 
