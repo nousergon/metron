@@ -680,3 +680,19 @@ test('a registered group renders its total and switching links retain grouping a
     groups.pop();
   }
 });
+
+test('All keeps repeated columns sortable under their own headings and report dates available on tap', () => {
+  const html = render(sample, { group: 'all' });
+  assert.match(html, /class="wide-only" href="\?group=all" aria-current="true"><strong>All/);
+  assert.match(html, /<div class="table-scroll"><table/);
+  for (const group of groups) {
+    assert.ok(html.includes(`<th scope="colgroup" colSpan="${group.columns.length}">${group.name}</th>`));
+  }
+  const links = columnLinks(html);
+  assert.equal(new Set(links.map(({ href }) => href)).size, 2 + groups.flatMap(({ columns }) => columns).length);
+  assert.match(html, /title="Report of 2029-12-31"[^>]*><span>300 M<\/span><\/summary>Report of 2029-12-31/);
+  assert.match(html, /<span>1 B<\/span>/);
+  assert.match(html, /<span>2\.5<\/span>/);
+  assert.match(html, /<span class="gain">\+25\.0%<\/span>/);
+  assert.match(html, /<span>—<\/span><\/summary>a fund/);
+});

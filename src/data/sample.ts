@@ -1,4 +1,5 @@
 import type { Observation } from '../core/account-return.ts';
+import type { Facts } from '../core/company.ts';
 import { lots, positions } from '../core/lots.ts';
 import type { PricesNowInput, PricesNowResult, QuoteNow } from '../core/prices-now.ts';
 import type { Transaction } from '../core/transactions.ts';
@@ -11,6 +12,32 @@ const securities = [
   { account: 'ZQ2', symbol: 'ZQD', kind: 'stock', currency: 'USD', price: 80 },
   { account: 'ZQ2', symbol: 'ZQE', name: 'ZQ Index Fund', kind: 'fund', currency: 'USD', price: 25 },
 ];
+
+function report(shares: number, earnings: number): Facts {
+  const balance = { end: '2029-12-31', filed: '2030-01-02', form: '10-K', unit: 'USD' };
+  const year = { ...balance, start: '2029-01-01' };
+  const previous = { ...year, start: '2028-01-01', end: '2028-12-31' };
+  return [
+    { ...balance, concept: 'dei:EntityCommonStockSharesOutstanding', unit: 'shares', value: shares },
+    { ...balance, concept: 'us-gaap:StockholdersEquity', value: 900_000_000 },
+    { ...balance, concept: 'us-gaap:Assets', value: 2_000_000_000 },
+    { ...balance, concept: 'us-gaap:AssetsCurrent', value: 500_000_000 },
+    { ...balance, concept: 'us-gaap:LiabilitiesCurrent', value: 200_000_000 },
+    { ...balance, concept: 'us-gaap:InventoryNet', value: 100_000_000 },
+    { ...balance, concept: 'us-gaap:CashAndCashEquivalentsAtCarryingValue', value: 300_000_000 },
+    { ...balance, concept: 'us-gaap:LongTermDebtNoncurrent', value: 500_000_000 },
+    { ...year, concept: 'us-gaap:EarningsPerShareDiluted', unit: 'USD/shares', value: earnings },
+    { ...previous, concept: 'us-gaap:EarningsPerShareDiluted', unit: 'USD/shares', value: 2 },
+    { ...year, concept: 'us-gaap:Revenues', value: 1_000_000_000 },
+    { ...previous, concept: 'us-gaap:Revenues', value: 800_000_000 },
+    { ...year, concept: 'us-gaap:GrossProfit', value: 600_000_000 },
+    { ...year, concept: 'us-gaap:OperatingIncomeLoss', value: 400_000_000 },
+    { ...year, concept: 'us-gaap:DepreciationAndAmortization', value: 100_000_000 },
+    { ...year, concept: 'us-gaap:NetIncomeLoss', value: shares * earnings },
+    { ...year, concept: 'us-gaap:NetCashProvidedByUsedInOperatingActivities', value: 300_000_000 },
+    { ...year, concept: 'us-gaap:PaymentsToAcquirePropertyPlantAndEquipment', value: 100_000_000 },
+  ];
+}
 
 function portfolio() {
   const accounts: Record<string, Observation<number>[]> = { ZQ1: [], ZQ2: [] };
@@ -82,7 +109,9 @@ function portfolio() {
     tradingDays: ['2029-12-27', '2029-12-28', '2029-12-31'],
     sharesAsOf: { ZQ1: '2029-12-31', ZQ2: '2029-12-27' },
   };
+  const reports: Record<string, Facts | null> = { ZQA: report(50_000_000, 4), ZQD: report(60_000_000, 5) };
   return {
+    reports,
     holdings: all,
     history: { accounts, transactions, ratesByDay },
     market: { closes, rates, histories, indexHistory },

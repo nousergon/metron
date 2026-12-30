@@ -75,6 +75,7 @@ dl.metron-table dd {
 }
 
 @media (max-width: 40rem) {
+  .choices .wide-only,
   .metron-table .wide-only {
     display: none;
   }
@@ -84,6 +85,7 @@ dl.metron-table dd {
   }
 
   .metron-table .row-toggle summary {
+    min-block-size: 24px;
     list-style-position: inside;
   }
 
@@ -113,26 +115,25 @@ dl.metron-table dd {
     margin: 0;
     text-align: end;
   }
+}
 
-  table.metron-table {
-    font-size: 0.875rem;
-    line-height: 24px;
-  }
+.table-scroll {
+  overflow-x: auto;
+}
 
-  .metron-table :is(th, td) {
-    padding-inline: 0.125rem;
-  }
+.table-scroll .metron-table {
+  width: max-content;
+}
 
-  .metron-table :is(th, dt) {
-    overflow-wrap: normal;
-  }
+.table-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  background: Canvas;
+  width: 12rem;
+  max-width: 12rem;
+}
 
-  .metron-table :is(a, summary) {
-    min-width: 24px;
-    min-height: 24px;
-  }
-
-  .metron-table a:not(.wide-only) {
-    display: inline-block;
-  }
+.table-scroll th[scope="colgroup"] {
+  text-align: center;
+  border-inline-start: 1px solid GrayText;
 }

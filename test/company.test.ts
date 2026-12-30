@@ -140,8 +140,10 @@ test('only the latest ticker and company count, and an explicit mapping takes pr
   }
   writeReport('us-gaap:Other', '10-Q');
   assert.equal(await facts(folder, 'ZQOLD'), null);
-  const rows = await facts(folder, 'ZQNEW');
+  const [rows, concurrent] = await Promise.all([facts(folder, 'ZQNEW'), facts(folder, 'ZQNEW')]);
+  assert.equal(concurrent, rows);
   same(rows, [balance]);
+  assert.equal(await facts(folder, 'ZQNEW'), rows);
   same(company({ facts: rows }), { reportDay: '2031-03-31', leverage: { debt: null } });
   writeFileSync(join(folder, 'filings.json'), JSON.stringify({ others: { ZQNEW: 'ZQ3', ZQOLD: 'ZQ2' } }));
   assert.equal(await facts(folder, 'ZQNEW'), null);
@@ -152,6 +154,8 @@ test('only the latest ticker and company count, and an explicit mapping takes pr
   same(company({ facts: foreign }), { leverage: { debt: null }, reasons: { debt: 'reports abroad' } });
   writeFileSync(path, 'ZQCORRUPT');
   await assert.rejects(facts(folder, 'ZQOLD'), { message: 'Cannot read filings parquet' });
+  writeReport('us-gaap:Other', '10-Q');
+  same(await facts(folder, 'ZQOLD'), [balance]);
   writeFileSync(join(folder, 'filings.json'), JSON.stringify({ others: [] }));
   await assert.rejects(facts(folder, 'ZQOLD'), { message: 'Invalid filings index' });
 });

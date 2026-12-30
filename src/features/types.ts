@@ -11,10 +11,6 @@ type Page<P> = ((props: P) => ReactNode) | (new (props: P) => { render(): ReactN
 export type Feature<K extends keyof Data = keyof Data> = {
   name: string;
   title: string;
-  menu?: boolean;
-  // Additional phone checks, e.g. /holdings?group=today, without the deployment prefix.
-  // Provide at least one when menu is false.
-  examples?: readonly string[];
   uses: readonly K[];
   page: () => Promise<{ default: Page<Props<K>> }>;
 };

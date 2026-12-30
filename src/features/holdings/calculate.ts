@@ -1,4 +1,5 @@
 import { type Observation, together } from '../../core/account-return.ts';
+import { company, type Facts } from '../../core/company.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import { overPeriod, type ResultsInput } from '../../core/results.ts';
@@ -14,6 +15,7 @@ type Input = {
   history: Partial<Omit<ResultsInput, 'observations'>> & {
     accounts: Record<string, readonly (Partial<Observation> & Pick<Observation, 'cash'>)[]>;
   };
+  reports?: Readonly<Record<string, Facts | null>>;
   freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
@@ -23,6 +25,7 @@ export type Row = {
   note?: string;
   description?: string | undefined;
   kind?: string | undefined;
+  company?: ReturnType<typeof company>;
   trading?: ReturnType<typeof trading> | undefined;
   closeDay?: string | undefined;
   price?: Figure;
@@ -107,7 +110,10 @@ const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_Yor
 
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
 
-export function calculate({ holdings, market, history, freshness }: Input, mode: keyof typeof modes = 'account') {
+export function calculate(
+  { holdings, market, history, freshness, reports }: Input,
+  mode: keyof typeof modes = 'account',
+) {
   const { prices, ...status } = pricesNow(market);
   const { closes, rates } = market;
   if (holdings.length === 0) return { status, sections: [], total: null, returns: [] };
@@ -200,6 +206,19 @@ export function calculate({ holdings, market, history, freshness }: Input, mode:
     }
   }
   for (const row of [total, ...sections.flatMap(({ heading, rows }) => [heading, ...rows])]) {
+    // Use the displayed dollar price, including when accounts have no common price.
+    if (row.price !== undefined) {
+      const facts = reports && Object.hasOwn(reports, row.name) ? reports[row.name] : undefined;
+      const splits = market.histories?.[row.name]?.flatMap(({ day, split }) =>
+        split != null && split !== 1 && day <= today ? [{ day, ratio: split }] : [],
+      );
+      row.company = company({
+        facts: facts ?? (row.kind === 'fund' ? null : []),
+        price: typeof row.price === 'number' ? row.price : null,
+        splits: splits ?? [],
+        today,
+      });
+    }
     row.weight = figure(ratio(row.value, total.value), 'Value or total unavailable, or total is zero.');
   }
   return { status, sections, total, returns: accountReturns(history, accounts, today) };
