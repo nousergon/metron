@@ -1,6 +1,5 @@
 import { type ComponentType, createElement } from 'react';
-import type { sample } from '../data/sample.ts';
-import type { Feature, Props } from './types.ts';
+import type { Data, Feature, Props } from './types.ts';
 
 export const features: Feature[] = [
   // Menu order. The first feature also answers at /.
@@ -16,13 +15,9 @@ export function findFeature(list: readonly Feature[], name?: string) {
   return name === undefined ? list[0] : list.find((one) => one.name === name);
 }
 
-export async function show<K extends keyof typeof sample>(
-  feature: Feature<K>,
-  data: typeof sample,
-  query: Props<K>['query'],
-) {
+export async function show<K extends keyof Data>(feature: Feature<K>, data: Data, query: Props<K>['query']) {
   const { default: page } = await feature.page();
-  const props = Object.fromEntries(feature.uses.map((key) => [key, data[key]])) as Pick<typeof sample, K>;
+  const props = Object.fromEntries(feature.uses.map((key) => [key, data[key]])) as Pick<Data, K>;
   // Rendered by React, not called: the page may be a client component.
   return createElement(page as ComponentType<Props<K>>, { ...props, query });
 }
