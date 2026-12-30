@@ -90,8 +90,11 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           {
             key: 'symbol',
             title: 'Symbol',
-            get: ({ name, description, note }) =>
-              name + (description ? ` ${description}` : '') + (note ? ` * (${note})` : ''),
+            get: ({ name, description, note, closeDay }) =>
+              name +
+              (description ? ` ${description}` : '') +
+              (note ? ` * (${note})` : '') +
+              (group.atClose && closeDay ? ` at the close of ${closeDay}` : ''),
             sectionKey: (row) => row.name,
           },
           value,
