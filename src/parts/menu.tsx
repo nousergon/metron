@@ -12,16 +12,30 @@ export function Menu({
 }) {
   const pathname = usePathname();
   const current = pathname === '/' ? homeHref : pathname;
+  const primary = 3;
+  const more = links.slice(primary);
+  function items(pages: typeof links, className?: string) {
+    return pages.map(({ href, title }) => (
+      <li key={href} className={className}>
+        <Link href={href} aria-current={href === current ? 'page' : undefined}>
+          {title}
+        </Link>
+      </li>
+    ));
+  }
   return (
     <nav>
       <ul>
-        {links.map(({ href, title }) => (
-          <li key={href}>
-            <Link href={href} aria-current={href === current ? 'page' : undefined}>
-              {title}
-            </Link>
+        {items(links.slice(0, primary))}
+        {items(more, 'desktop')}
+        {more.length > 0 && (
+          <li className="more">
+            <details key={pathname}>
+              <summary>More</summary>
+              <ul>{items(more)}</ul>
+            </details>
           </li>
-        ))}
+        )}
       </ul>
     </nav>
   );

@@ -12,6 +12,7 @@ Everything in tests and samples is invented. Invented symbols start with `ZQ` an
 - Use a branch and a pull request. Run `npm run check` before pushing.
 - `ARCHITECTURE.md` says what each module owns. Prefer deleting code to adding it.
 - Add a feature in one folder under `src/features/` and one line in `src/features/list.ts`. Keep the description in `feature.ts` and load `page.tsx` lazily.
+- Every page fits a phone 390 pixels wide. `scripts/phone.ts` checks it.
 - A feature never uses another feature's folder. What two need moves to a shared folder.
 - Calculations read no database, no file and no clock. They get everything from their caller.
 - Database steps only add so an older release can still run after a rollback.
