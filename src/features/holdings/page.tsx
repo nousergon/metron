@@ -1,7 +1,12 @@
 import type { PricesNowResult } from '../../core/prices-now.ts';
-import { Table, writeFigure } from '../../parts/table.tsx';
+import { Refresh } from '../../parts/refresh.tsx';
+import { Table } from '../../parts/table.tsx';
 import { calculate, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
+
+export function refreshPauseMs(state: PricesNowResult['state']) {
+  return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
+}
 
 function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
   if (at) {
@@ -24,36 +29,12 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
 }
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
-  const { status, returns, ...table } = calculate(data);
-  const { total } = table;
+  const { status, ...table } = calculate(data);
   return (
     <>
+      <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
-      {total && (
-        <dl
-          className="metron-table"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(10rem, 1fr))', gap: '1rem' }}
-        >
-          {(
-            [
-              ['Holdings', writeFigure(total.holdings, 'dollars')],
-              ['Cash', writeFigure(total.cash, 'dollars')],
-              ['Total', writeFigure(total.value, 'dollars')],
-              ['Gain', writeFigure(total.gain, 'signed dollars')],
-              ['Gain (%)', writeFigure(total.share, 'percent')],
-              ['Day', writeFigure(total.dayChange, 'signed dollars')],
-              ['Day (%)', writeFigure(total.dayShare, 'percent')],
-              ...returns.map(({ label, value }) => [label, writeFigure(value, 'percent')] as const),
-            ] as const
-          ).map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd style={{ margin: 0, fontWeight: 'bold' }}>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
       <Table<Row>
         {...table}
         query={query}

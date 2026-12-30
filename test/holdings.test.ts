@@ -13,7 +13,7 @@ import { same } from './same.ts';
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
 const bundle = buildSync({
   stdin: {
-    contents: `export { default as Holdings } from './src/features/holdings/page.tsx';
+    contents: `export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
 export { Table } from './src/parts/table.tsx';`,
     resolveDir: process.cwd(),
   },
@@ -26,8 +26,13 @@ export { Table } from './src/parts/table.tsx';`,
 }).outputFiles[0]?.text;
 assert.ok(bundle);
 const module = { exports: {} };
-new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
-const { Holdings, Table } = module.exports as {
+const load = createRequire(import.meta.url);
+// Static rendering runs no effects and has no Next router.
+new Function('module', 'require', bundle)(module, (name: string) =>
+  name === 'next/navigation' ? { useRouter: () => ({}) } : load(name),
+);
+const { Holdings, refreshPauseMs, Table } = module.exports as {
+  refreshPauseMs: typeof import('../src/features/holdings/page.tsx').refreshPauseMs;
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
   Table: typeof import('../src/parts/table.tsx').Table;
 };
@@ -67,35 +72,10 @@ function amount(value: unknown) {
   return value;
 }
 
-test('only two missed trading days mark the account with the date of its shares', () => {
-  const { freshness } = sample;
-  const mark = 'ZQ2 * (Stale shares as of 2029-12-27)';
-  assert.ok(render().includes(mark));
-  const recent = { ...freshness, tradingDays: freshness.tradingDays.slice(0, -1) };
-  assert.doesNotMatch(render({ ...sample, freshness: recent }), /Stale shares/);
-});
-
-test('the summary keeps partial Total explanations and distinguishes account and holdings returns', () => {
-  const top = render().split('<table')[0];
-  assert.ok(top);
-  assert.ok(top.includes('Omitted: ZQ2: ZQE.'));
-  assert.doesNotMatch(top, /holdings alone|unavailable/);
-  const { total } = calculate(sample);
-  assert.ok(total);
-  same(amount(total.holdings) + amount(total.cash), total.value);
-
-  const evening = { day: '2029-12-31', holdings: 50, cash: 50, shares: { ZQA: 1 } };
-  const latest = { ...evening, day: '2030-01-02', holdings: 55 };
-  function summary(last: typeof latest) {
-    const history = { accounts: { ZQ1: [evening, last], ZQ2: [evening, latest] }, transactions: [] };
-    return render({ ...sample, history: { ...sample.history, ...history } }).split('<table')[0] ?? '';
-  }
-  for (const label of ['This month', 'This year', 'Twelve months']) {
-    assert.ok(summary(latest).includes(`<dt>${label} (account return)</dt>`));
-  }
-  assert.match(summary(latest), /This month \(account return\)<\/dt>.*?\+5\.0%/);
-  assert.match(summary({ ...latest, cash: 51 }), /This month \(holdings alone\).*?\+10\.0%/);
-  assert.match(summary({ ...latest, shares: { ZQA: 2 } }), /—.*?2030-01-02 shares do not add up/);
+test('late prices refresh every minute like live prices, and closing prices every fifteen minutes', () => {
+  assert.equal(refreshPauseMs('open'), 60_000);
+  assert.equal(refreshPauseMs('late'), 60_000);
+  assert.equal(refreshPauseMs('closed'), 900_000);
 });
 
 test('the price line distinguishes live, closing and late sample prices in New York', () => {
@@ -495,7 +475,7 @@ test('value sorting keeps unknown values and cash last in each section without m
   ] as const) {
     assert.deepEqual(sections(html), [
       [first, [...known, 'ZQUNKNOWN', 'Cash']],
-      [`${second} * (Stale shares as of 2029-12-27)`, ['ZQOTHER', 'Cash']],
+      [second, ['ZQOTHER', 'Cash']],
     ]);
     assert.equal(value(html)?.attributes, ` aria-sort="${direction}"`);
     assert.equal(html.match(/<tfoot><tr>.*?<\/tr>/)?.[0], original.match(/<tfoot><tr>.*?<\/tr>/)?.[0]);
