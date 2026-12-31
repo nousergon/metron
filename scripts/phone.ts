@@ -105,9 +105,14 @@ async function check(browser: Browser) {
         console.error(url.slice(origin.length), failure);
         process.exitCode = 1;
       }
+      // Every mix of the other choices is opened for every account, but no mix of accounts: those alone are hundreds.
+      if (new URL(url).searchParams.has('accounts')) continue;
       for (const link of links) {
-        if (new URL(link).origin !== origin) throw new Error('Unexpected navigation');
-        addresses.add(link);
+        const address = new URL(link);
+        if (address.origin !== origin) throw new Error('Unexpected navigation');
+        // The same choices in another order are the same page.
+        address.searchParams.sort();
+        addresses.add(address.href);
       }
     }
   } finally {

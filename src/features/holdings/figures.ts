@@ -1,28 +1,5 @@
-import type { company } from '../core/company.ts';
-import type { trading } from '../core/trading.ts';
-import type { Figure, Table } from './table.tsx';
-
-export type Row = {
-  name: string;
-  value: Figure;
-  note?: string;
-  description?: string | undefined;
-  kind?: string | undefined;
-  company?: ReturnType<typeof company>;
-  trading?: ReturnType<typeof trading> | undefined;
-  closeDay?: string | undefined;
-  price?: Figure;
-  localPrice?: number | null;
-  weight?: Figure;
-  dayChange?: Figure;
-  dayShare?: Figure;
-  overnight?: Figure;
-  sinceOpen?: Figure;
-  gain?: Figure;
-  share?: Figure;
-  shares?: Figure;
-  cost?: Figure;
-};
+import type { Figure, Table } from '../../parts/table.tsx';
+import type { Row } from './calculate.ts';
 
 export type Column = Parameters<typeof Table<Row>>[0]['columns'][1] & {
   aggregate?: (rows: readonly Row[], previous: number | null, sameSymbol: boolean) => Partial<Row>;

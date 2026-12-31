@@ -8,8 +8,8 @@ import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import type { Observation } from '../src/core/account-return.ts';
 import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
+import { column } from '../src/features/holdings/figures.ts';
 import * as list from '../src/features/list.ts';
-import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
 
@@ -421,6 +421,24 @@ test('a small gain or loss gets a sign and colour only if it survives display ro
       `<td${hidden ? ' class="wide-only"' : ''}><span${colour ? ` class="${colour}"` : ''}>${sign}${text}</span></td>`;
     assert.ok(row?.includes(cell(`$${dollars}`, true) + cell(`${percent}%`)), row);
   }
+});
+
+test('repeated account parameters filter holdings and carry only known names in menu links', async (t) => {
+  const feature = list.findFeature(list.features, 'holdings');
+  assert.ok(feature);
+  t.mock.method(feature, 'page', async () => ({ default: Holdings }));
+  const page = await Page({
+    params: Promise.resolve({ feature: 'holdings' }),
+    searchParams: Promise.resolve(follow('?accounts=ZQ1,ZQUNKNOWN&accounts=ZQ3')),
+  });
+  const stream = await renderToReadableStream(page);
+  await stream.allReady;
+  const html = await text(stream);
+  assert.match(html, /href="\/about\?accounts=ZQ1%2CZQ3"/);
+  assert.match(firstTable(html), /<span class="wide-only">ZQA<\/span>/);
+  assert.match(firstTable(html), /<span class="wide-only">ZQF<\/span>/);
+  assert.doesNotMatch(firstTable(html), /<span class="wide-only">ZQD<\/span>/);
+  assert.doesNotMatch(html, /ZQUNKNOWN/);
 });
 
 test('a slow feature shows loading until its import fails', async (t) => {

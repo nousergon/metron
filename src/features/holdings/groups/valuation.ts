@@ -1,5 +1,5 @@
 import type { company } from '../../../core/company.ts';
-import { type Column, column } from '../../../parts/figures.ts';
+import { type Column, column } from '../figures.ts';
 
 type Company = ReturnType<typeof company>;
 

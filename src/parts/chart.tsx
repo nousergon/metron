@@ -9,14 +9,13 @@ type Format = keyof typeof formats;
 type Props = {
   title: string;
   lines: readonly { name: string; points: readonly Point[] }[];
-  events?: readonly { day: string; label: string; above: boolean }[];
   format: Format;
 };
 
 const WIDTH = 1000;
 const HEIGHT = 240;
 
-export function Chart({ title, lines, format, events = [] }: Props) {
+export function Chart({ title, lines, format }: Props) {
   const id = useId();
   if (lines.length > dashes.length) throw new RangeError('Too many chart lines');
   const series = lines.map(({ name, points }, index) => ({ name, points: datedPoints(points), index }));
@@ -109,16 +108,6 @@ export function Chart({ title, lines, format, events = [] }: Props) {
                     {dots && <path d={dots} strokeLinecap="round" />}
                   </g>
                 ))}
-                {events.map(({ day, label, above }) => (
-                  <polygon
-                    key={day + label}
-                    fill="currentColor"
-                    transform={`translate(${x(Date.parse(day))} ${above ? 0 : HEIGHT})`}
-                    points={above ? '-10,0 10,0 0,10' : '-10,0 10,0 0,-10'}
-                  >
-                    <title>{`${label} ${day}`}</title>
-                  </polygon>
-                ))}
               </svg>
             </div>
             <ul className="chart-ends" aria-label="Chart lines">
@@ -137,15 +126,6 @@ export function Chart({ title, lines, format, events = [] }: Props) {
       {series.length > 0 && (
         <details>
           <summary>Data table</summary>
-          {events.length > 0 && (
-            <ul>
-              {events.map(({ day, label }) => (
-                <li key={day + label}>
-                  {label} {day}
-                </li>
-              ))}
-            </ul>
-          )}
           <table>
             <caption>{title}</caption>
             <thead>

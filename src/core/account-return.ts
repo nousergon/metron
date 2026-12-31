@@ -30,7 +30,7 @@ function add(cash: Map<string, number>, currency: string, amount: number) {
   cash.set(currency, (cash.get(currency) ?? 0) + amount);
 }
 
-function rateOn(ratesByDay: RatesByDay, currency: string, day: string): number | null {
+export function rateOn(ratesByDay: RatesByDay, currency: string, day: string): number | null {
   if (currency === 'USD') return 1;
   const rates = ratesByDay[currency];
   if (!rates) return null;

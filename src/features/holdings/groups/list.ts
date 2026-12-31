@@ -1,9 +1,9 @@
-import type { Column } from '../../../parts/figures.ts';
-import position from '../../../parts/position.ts';
-import today from '../../../parts/today.ts';
+import type { Column } from '../figures.ts';
 import accounting from './accounting.ts';
 import leverage from './leverage.ts';
+import position from './position.ts';
 import returns from './returns.ts';
+import today from './today.ts';
 import trading from './trading.ts';
 import valuation from './valuation.ts';
 

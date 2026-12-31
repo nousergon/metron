@@ -1,23 +1,20 @@
-'use client';
-
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 
 export function Menu({
   links,
-  homeHref,
+  current,
+  search,
 }: {
   links: readonly { href: string; title: string }[];
-  homeHref: string | undefined;
+  current: string;
+  search: string;
 }) {
-  const pathname = usePathname();
-  const current = pathname === '/' ? homeHref : pathname;
   return (
     <nav>
       <ul>
         {links.map(({ href, title }) => (
           <li key={href}>
-            <Link href={href} aria-current={href === current ? 'page' : undefined}>
+            <Link href={href + search} aria-current={href === current ? 'page' : undefined}>
               {title}
             </Link>
           </li>

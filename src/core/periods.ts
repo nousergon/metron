@@ -78,12 +78,3 @@ export function periods({ days, today, tradingDays, lastClosedDay }: PeriodsInpu
 
   return result;
 }
-
-/** Keep the day of the month when possible, otherwise use the last day. */
-export function monthsBefore(day: string, count: number) {
-  const date = new Date(day);
-  const target = date.getUTCMonth() - count;
-  const last = new Date(Date.UTC(date.getUTCFullYear(), target + 1, 0));
-  date.setUTCMonth(target, Math.min(date.getUTCDate(), last.getUTCDate()));
-  return date.toISOString().slice(0, 10);
-}

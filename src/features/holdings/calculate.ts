@@ -3,13 +3,14 @@ import { company, type Facts } from '../../core/company.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import { overPeriod, type ResultsInput } from '../../core/results.ts';
-import type { ValuesInput } from '../../core/values.ts';
+import { trading } from '../../core/trading.ts';
+import { type Holding, rateOf, type ValuesInput, values } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
-import { figure, type Row, sumFigure } from '../../parts/figures.ts';
-import { heading as aggregate, isDay, type Security, valuation, weight } from '../../parts/positions.ts';
+import type { Figure } from '../../parts/table.tsx';
+import { figure, ratio, sumFigure, zeroCost } from './figures.ts';
 import { groups } from './groups/list.ts';
 
-export type { Row };
+type Security = Holding & { kind?: string; name?: string | undefined };
 
 type Input = {
   holdings: readonly (Security & { account: string })[];
@@ -21,7 +22,40 @@ type Input = {
   freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
-const heading = aggregate.bind(null, groups);
+export type Row = {
+  name: string;
+  value: Figure;
+  note?: string;
+  description?: string | undefined;
+  kind?: string | undefined;
+  company?: ReturnType<typeof company>;
+  trading?: ReturnType<typeof trading> | undefined;
+  closeDay?: string | undefined;
+  price?: Figure;
+  weight?: Figure;
+  dayChange?: Figure;
+  dayShare?: Figure;
+  overnight?: Figure;
+  sinceOpen?: Figure;
+  gain?: Figure;
+  share?: Figure;
+  shares?: Figure;
+  cost?: Figure;
+};
+
+function heading(name: string, rows: readonly Row[], previous: number | null, sameSymbol = false): Row {
+  const result = { name, value: sumFigure(rows) };
+  for (const column of new Set(groups.flatMap((group) => group.columns))) {
+    Object.assign(result, column.aggregate?.(rows, previous, sameSymbol));
+  }
+  return result;
+}
+
+function isDay(day: string | undefined): day is string {
+  if (!day) return false;
+  const time = Date.parse(day);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
+}
 
 function combined(history: Input['history'], accounts: ReadonlySet<string>, today: string) {
   const grouped = new Map<string, Observation[]>();
@@ -75,6 +109,8 @@ function accountReturns(history: Input['history'], accounts: ReadonlySet<string>
   return [result('This month', month), result('This year', year), result('Twelve months', twelveMonths)];
 }
 
+const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
+
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
 
 function movers(symbols: readonly Row[]) {
@@ -91,9 +127,49 @@ export function calculate(
   { holdings, market, history, freshness, reports }: Input,
   mode: keyof typeof modes = 'account',
 ) {
-  const current = pricesNow(market);
-  const { prices, ...status } = current;
-  const { today, securityRows, byAccountRows } = valuation(market, current);
+  const { prices, ...status } = pricesNow(market);
+  const { closes, rates } = market;
+
+  const bySecurity = new Map<string, ReturnType<typeof trading>>();
+  const benchmark = market.indexHistory ?? market.histories?.SPY ?? [];
+
+  function securityRows(held: readonly Security[], fallback = closes): Row[] {
+    const { holdings: valued } = values({ holdings: held, closes: fallback, rates, quotes: prices });
+    return held.map((holding, index) => {
+      const one = valued[index];
+      if (!one) throw new Error('Missing valuation');
+      const rate = rateOf(holding.currency, rates);
+      const broker = one.priceFrom === 'broker';
+      const price = !broker && status.day && one.priceDay === status.day ? prices[one.symbol] : undefined;
+      const rows = market.histories?.[one.symbol] ?? [];
+      if (!bySecurity.has(one.symbol)) bySecurity.set(one.symbol, trading({ history: rows, index: benchmark }));
+      const notes = [];
+      if (broker) notes.push('Broker price');
+      if (status.day && one.priceFrom && one.priceDay !== status.day) notes.push(one.priceDay ?? 'Unknown price date');
+      if (one.priceFrom === 'quote' && market.quotes?.[one.symbol]?.suspect) notes.push('Suspect quote');
+      const priceReason = Number.isFinite(one.price) ? 'Exchange rate unavailable.' : 'Price unavailable.';
+      const gainReason = Number.isFinite(one.value) ? 'Cost unavailable.' : priceReason;
+      return {
+        name: one.symbol,
+        trading: bySecurity.get(one.symbol),
+        closeDay: rows.at(-1)?.day,
+        description: holding.name,
+        kind: holding.kind,
+        price: figure(one.price !== null && rate !== null ? one.price * rate : null, priceReason),
+        note: notes.join(', '),
+        dayChange: figure(price ? one.dayChange : null, 'Day change unavailable.'),
+        dayShare: figure(price ? one.dayShare : null, 'Day change unavailable.'),
+        overnight: figure(price?.overnight, 'Change before opening unavailable.'),
+        sinceOpen: figure(price?.sinceOpen, 'Change since opening unavailable.'),
+        value: figure(one.value, priceReason),
+        gain: figure(one.gain, gainReason),
+        share: figure(one.gainShare, one.cost === 0 ? zeroCost : gainReason),
+        shares: figure(one.quantity, 'Shares unavailable.'),
+        cost: figure(one.cost, 'Cost unavailable in dollars.'),
+      };
+    });
+  }
+
   function marketFunds(symbols: readonly Row[]) {
     return indexFunds.map(({ symbol, name, currency }) => {
       const held = symbols.find((row) => row.name === symbol);
@@ -108,16 +184,22 @@ export function calculate(
   }
 
   // The prices and the evenings can both lag the actual market date.
-  const valued = byAccountRows(holdings, history, freshness);
-  const accounts = new Set(valued.map((one) => one.account));
+  const today = marketDate.format(new Date(market.now));
+  const byAccount = Map.groupBy(holdings, (one) => one.account);
+  const accounts = new Set([...Object.keys(history.accounts), ...byAccount.keys()]);
   let previousTotal: number | null = 0;
-  let sections = valued.map(({ account, rows, stale }) => {
+  const staleThrough = [...new Set(freshness?.tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
+  let sections = [...accounts].map((account) => {
+    const held = byAccount.get(account) ?? [];
+    const rows = securityRows(held);
     const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
+    rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
     const evening = evenings?.findLast(({ day }) => !!day && !!status.day && day < status.day);
     const previous = evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
     const title = heading(account, rows, previous);
-    if (stale) title.note = stale;
+    const sharesDay = freshness?.sharesAsOf[account];
+    if (isDay(sharesDay) && staleThrough && sharesDay < staleThrough) title.note = `Stale shares as of ${sharesDay}`;
     return { heading: title, rows };
   });
   const all = sections.flatMap(({ heading, rows }) =>
@@ -167,7 +249,7 @@ export function calculate(
         today,
       });
     }
-    row.weight = weight(row, total);
+    row.weight = figure(ratio(row.value, total.value), 'Value or total unavailable, or total is zero.');
   }
   return {
     status,

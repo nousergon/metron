@@ -1,15 +1,13 @@
-import Link from 'next/link';
 import type { PricesNowResult } from '../../core/prices-now.ts';
-import { column, figure } from '../../parts/figures.ts';
-import { gains, price } from '../../parts/position.ts';
-import { selected } from '../../parts/positions.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
-import { day, dayPercent } from '../../parts/today.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
+import { column, figure } from './figures.ts';
 import { groups } from './groups/list.ts';
+import { gains, price } from './groups/position.ts';
+import { day, dayPercent } from './groups/today.ts';
 import { atClose } from './groups/trading.ts';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
@@ -43,7 +41,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, returns, movers, funds, ...table } = calculate({ ...data, ...selected(data, query) }, mode);
+  const { status, returns, movers, funds, ...table } = calculate(data, mode);
   const { total } = table;
 
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
@@ -100,15 +98,6 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               (description ? ` ${description}` : '') +
               (note ? ` * (${note})` : '') +
               ((all || group.atClose) && closeDay ? ` at the close of ${closeDay}` : ''),
-            detail: (row) =>
-              row.price !== undefined && (
-                <Link
-                  href={`/holding?${queryParams({ symbol: row.name, account: query.account })}`}
-                  aria-label={`View ${row.name}`}
-                >
-                  View{' '}
-                </Link>
-              ),
             sectionKey: (row) => row.name,
           },
           value,

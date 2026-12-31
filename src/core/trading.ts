@@ -119,38 +119,30 @@ function beta({ history, index }: Input) {
   return variance > 0 ? covariance / variance : null;
 }
 
-export function compounded(history: readonly PriceRow[], base: number) {
-  if (base < 0 || base >= history.length - 1) return null;
-  let growth = 1;
-  for (let i = base + 1; i < history.length; i++) {
-    const daily = dayReturn(history, i, true);
-    if (daily === null) return null;
-    growth *= 1 + daily;
-  }
-  return growth - 1;
-}
-
-export function returnThisYear(history: readonly PriceRow[]) {
-  const last = history.at(-1);
-  if (!last) return null;
-  const previousYear = String(Number(last.day.slice(0, 4)) - 1);
-  return compounded(
-    history,
-    history.findLastIndex(({ day }) => day.startsWith(previousYear)),
-  );
-}
-
 /** Daily histories in date order, through the last close, independent of live quotes. */
 export function trading({ history, index }: Input) {
   const last = history.at(-1);
+  function compounded(base: number) {
+    if (base < 0) return null;
+    let growth = 1;
+    for (let i = base + 1; i < history.length; i++) {
+      const daily = dayReturn(history, i, true);
+      if (daily === null) return null;
+      growth *= 1 + daily;
+    }
+    return growth - 1;
+  }
+
+  const previousYear = last ? String(Number(last.day.slice(0, 4)) - 1) : '';
+  const yearEnd = history.findLastIndex(({ day }) => day.startsWith(previousYear));
   const cutoff = last ? new Date(Date.parse(last.day) - 365 * 86_400_000).toISOString().slice(0, 10) : '';
   const base = history.findLastIndex(({ day }) => day <= cutoff);
   const { closes, volumes, rangeHigh, rangeLow, dividends } = adjusted(history, base);
   const before = closes.at(-21);
   return {
     returnToday: dayReturn(history, history.length - 1, true),
-    returnYear: returnThisYear(history),
-    returnTwelveMonths: compounded(history, base),
+    returnYear: compounded(yearEnd),
+    returnTwelveMonths: compounded(base),
     dividendYield: last && base >= 0 ? dividends / last.close : null,
     against50: against(closes, 50),
     against200: against(closes, 200),
