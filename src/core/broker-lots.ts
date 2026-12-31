@@ -41,6 +41,10 @@ function transactionLots({ transactions, holdings }: Statement) {
   return { open, closed: result.closed };
 }
 
+export function sameShares(total: number, shares: number) {
+  return Math.max(total, shares) <= Math.min(total, shares) + 0.000001;
+}
+
 /** Close missing shares oldest first, without inventing a sale. */
 function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed[]): Shares[] {
   if (!holdings.complete) return [];
@@ -51,7 +55,7 @@ function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed
     const group = groups.get(symbol) ?? [];
     const total = group.reduce((sum, lot) => sum + lot.quantity, 0);
     const shares = held.get(symbol) ?? 0;
-    if (Math.max(total, shares) <= Math.min(total, shares) + 0.000001) continue;
+    if (sameShares(total, shares)) continue;
     unexplained.push({ symbol, quantity: shares - total });
     let missing = total - shares;
     if (missing <= 0) continue;

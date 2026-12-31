@@ -1,3 +1,4 @@
+import { sameShares } from '../../core/broker-lots.ts';
 import { dayReturns, indexLine, type PriceRow } from '../../core/growth.ts';
 import { lots, positions } from '../../core/lots.ts';
 import { monthsBefore } from '../../core/periods.ts';
@@ -16,7 +17,6 @@ import type { HoldingProps } from './feature.ts';
 export const ranges = { year: 'One year', five: 'Five years', all: 'All' };
 
 function performance(rows: readonly PriceRow[], end: string) {
-  if (rows.at(-1)?.day !== end) rows = [];
   function base(day: string) {
     return rows.findLastIndex((row) => row.day <= day);
   }
@@ -44,7 +44,7 @@ function performance(rows: readonly PriceRow[], end: string) {
 export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps['query']) {
   const { holdings, history } = selected(data, query);
   const { market } = data;
-  const { today, byAccountRows, benchmark } = valuation(market, pricesNow(market));
+  const { today, byAccountRows } = valuation(market, pricesNow(market));
   const held = holdings.filter((one) => one.symbol === query.symbol);
   const trades = history.transactions.filter(
     (one) => 'symbol' in one && one.symbol === query.symbol && one.date <= today,
@@ -81,7 +81,10 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const totals = positions(book, today);
   const incomplete =
     book.incomplete.length > 0 ||
-    held.some((one) => totals.find((row) => row.account === one.account)?.shares !== one.quantity);
+    held.some(({ account, quantity }) => {
+      const total = totals.find((row) => row.account === account);
+      return !total || !sameShares(total.shares, quantity);
+    });
   const dividends = trades.filter((one) => one.kind === 'dividend');
   const paid = (transactions: typeof dividends) => income({ transactions, ratesByDay, taxDeferredAccounts: [] });
   const annual = paid(dividends);
@@ -91,15 +94,16 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     incomplete || recent.leftOut ? null : ratio(amounts.length ? sumFigure(amounts) : 0, current?.value);
 
   const rows = market.histories?.[symbol] ?? [];
-  const end = rows.at(-1)?.day ?? benchmark.at(-1)?.day ?? today;
-  const spy = benchmark.filter((row) => row.day <= end);
+  const fund = market.histories?.SPY ?? [];
+  const end = rows.at(-1)?.day ?? fund.at(-1)?.day ?? today;
+  const spy = fund.filter((row) => row.day <= end);
+  const spyEnd = spy.at(-1)?.day;
   const range = query.range === 'all' || query.range === 'five' ? query.range : 'year';
   const from = range === 'all' ? '' : monthsBefore(end, range === 'five' ? 60 : 12);
   const first = rows.findLast((row) => row.day <= from)?.day ?? rows[0]?.day ?? end;
   const days = rows.filter((row) => row.day >= first).map((row) => row.day);
   function line(name: string, prices: readonly PriceRow[]) {
     const index = prices.map(({ dividend, ...price }) => price);
-    if (!index.some((row) => row.day === end)) return { name, points: [] };
     return { name, points: indexLine({ index, days }).line };
   }
   const events = new Map<string, { day: string; label: string; above: boolean }>();
@@ -123,6 +127,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     lines: days.length ? [line(symbol, rows), line('SPY', spy)] : [],
     end,
     performance: performance(rows, end),
-    spy: performance(spy, end),
+    spyEnd,
+    spy: performance(spy, spyEnd ?? end),
   };
 }

@@ -38,9 +38,9 @@ export default function Holding({ query, ...data }: HoldingProps) {
   function lots(title: string, rows: typeof open | typeof sold) {
     if (!rows.length) return null;
     return (
-      <section>
+      <section className="metron-table">
         <h3>{title}</h3>
-        <ul className="metron-table">
+        <ul>
           {rows.map((lot, i) => (
             <li key={`${lot.account}-${lot.acquired}-${i}`}>
               {lot.account} · {lot.acquired ?? '— date unknown'} ·{' '}
@@ -91,7 +91,10 @@ export default function Holding({ query, ...data }: HoldingProps) {
       )}
       <h2>How it did</h2>
       <table className="metron-table">
-        <caption>Returns with dividends through {result.end}</caption>
+        <caption>
+          Returns with dividends through {result.end}
+          {result.spyEnd && result.spyEnd !== result.end && ` · SPY through ${result.spyEnd}`}
+        </caption>
         <thead>
           <tr>
             <th>Period</th>

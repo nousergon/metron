@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sample } from '../src/data/sample.ts';
+import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate } from '../src/features/holding/calculate.ts';
 import { calculate as holdings } from '../src/features/holdings/calculate.ts';
 import { features, findFeature, menu } from '../src/features/list.ts';
@@ -76,4 +76,48 @@ test('dividends are measured against the selected position value', () => {
   assert.ok(typeof result?.position?.value === 'number');
   assert.equal(result.annual.years[0]?.dividends, 5);
   assert.equal(result.yieldShare, 5 / result.position.value);
+});
+
+test('SPY returns agree with the Holdings fund before and after the close', () => {
+  for (const data of [sample, sampleAt('closed')]) {
+    const fund = holdings(data).funds.find((one) => one.name === 'SPY');
+    const result = calculate(data, { symbol: 'ZQA' });
+    assert.ok(result && typeof fund?.trading?.returnYear === 'number');
+    assert.equal(result.spy['This year'], fund.trading.returnYear);
+    assert.equal(result.spyEnd, result.end);
+  }
+});
+
+test('a US holiday carries the last SPY close forward without using the next one', () => {
+  const { market } = sample;
+  const prices = market.histories?.SPY;
+  assert.ok(prices);
+  const SPY = [...prices.slice(0, -1), { day: '2030-01-02', close: 90 }];
+  const histories = { ...market.histories, SPY };
+  const result = calculate({ ...sample, market: { ...market, histories } }, { symbol: 'ZQC' });
+  const line = result?.lines[1]?.points;
+  assert.ok(result && line && typeof line.at(-1)?.value === 'number');
+  assert.equal(result.spyEnd, prices.at(-2)?.day);
+  assert.equal(typeof result.spy['One year'], 'number');
+  assert.equal(line.at(-1)?.day, result.end);
+  assert.equal(line.at(-1)?.value, line.at(-2)?.value);
+});
+
+test('fractional purchases keep the dividend yield when shares differ only by rounding', () => {
+  const held = sample.holdings.find((one) => one.symbol === 'ZQA');
+  assert.ok(held);
+  const { account, currency, symbol } = held;
+  const transactions = [0.1, 0.2].map((quantity) => ({
+    kind: 'buy' as const,
+    account,
+    currency,
+    symbol,
+    quantity,
+    date: '2029-01-02',
+    price: 50,
+  }));
+  const history = { ...sample.history, transactions };
+  const result = calculate({ ...sample, holdings: [{ ...held, quantity: 0.3 }], history }, { symbol });
+  assert.equal(result?.incomplete, false);
+  assert.equal(result.yieldShare, 0);
 });
