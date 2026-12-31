@@ -51,3 +51,27 @@ header nav [aria-current="page"] {
   font-weight: bold;
   text-decoration-thickness: 0.15em;
 }
+
+.accounts {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 0.25rem;
+}
+
+.accounts a {
+  border: 1px solid;
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.375rem;
+  text-decoration: none;
+}
+
+.accounts [aria-current] {
+  color: Canvas;
+  background: CanvasText;
+}
+
+.accounts a:focus-visible {
+  outline-color: CanvasText;
+  outline-offset: 2px;
+}

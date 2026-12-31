@@ -12,7 +12,7 @@ type EveningInput = Pick<ValuesInput, 'holdings'> &
     transactions: readonly EveningTransaction[];
   };
 
-function cashInDollars(cash: Cash | undefined, rates: ValuesInput['rates']): number | null {
+export function cashInDollars(cash: Cash | undefined, rates: ValuesInput['rates']): number | null {
   if (cash == null) return null;
   if (typeof cash === 'number') return Number.isFinite(cash) ? cash : null;
   const entries: readonly (readonly [string, number])[] = Array.isArray(cash)

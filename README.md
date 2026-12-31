@@ -13,7 +13,7 @@ Being built. Needs Node 24 or newer.
 ## Add a feature
 
 1. Copy `src/features/about/` to `src/features/{name}/`.
-2. In `feature.ts`, set the folder name, menu title and `uses` from `holdings`, `history` and `market`.
-3. Export the page component as default in `page.tsx`. Its props are the data named in `uses`.
+2. In `feature.ts`, set the folder name, menu title and `uses` from `holdings`, `history`, `portfolio` and `market`.
+3. Export the page component as default in `page.tsx`. The frame reads `?accounts=…` and filters holdings, transactions and evenings for you, with combined evenings in `portfolio.observations`. Set `accounts: "taxable"` in `feature.ts` to limit the choice on that page.
 4. Add `(await import('./{name}/feature.ts')).default,` to `src/features/list.ts`. List order sets the menu and the first page opens at `/`.
 5. Run `npm run check`, then `npm run start:web` and visit `http://localhost:3000/{name}`.

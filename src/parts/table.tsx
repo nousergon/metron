@@ -106,7 +106,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     const href = writeTableAddress(query, { sort: { column: key, direction: active === 'asc' ? 'desc' : 'asc' } });
     return (
       <a href={href}>
-        {title}
+        {title.replaceAll('-', '\u2011')}
         {active && <span aria-hidden="true"> {active === 'asc' ? '↑' : '↓'}</span>}
       </a>
     );
