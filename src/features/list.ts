@@ -6,10 +6,11 @@ export const features: Feature[] = [
   (await import('./holdings/feature.ts')).default,
   (await import('./performance/feature.ts')).default,
   (await import('./about/feature.ts')).default,
+  (await import('./holding/feature.ts')).default,
 ];
 
 export function menu(list: readonly Feature[]) {
-  return list.map(({ name, title }) => ({ href: `/${name}`, title }));
+  return list.filter((one) => one.menu !== false).map(({ name, title }) => ({ href: `/${name}`, title }));
 }
 
 export function findFeature(list: readonly Feature[], name?: string) {

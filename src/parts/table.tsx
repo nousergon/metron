@@ -1,4 +1,4 @@
-import { Fragment, useId } from 'react';
+import { Fragment, type ReactNode, useId } from 'react';
 import { type Query, readTableAddress, writeTableAddress } from './table-address.ts';
 import './table.css';
 
@@ -6,7 +6,11 @@ export type Figure = number | { value: number | null; reason: string; reported?:
 
 type Format = keyof typeof formats;
 type Column = { key: string; title: string };
-type LabelColumn<Row> = Column & { get: (row: Row) => string; sectionKey?: (row: Row) => string };
+type LabelColumn<Row> = Column & {
+  get: (row: Row) => string;
+  detail?: (row: Row) => ReactNode;
+  sectionKey?: (row: Row) => string;
+};
 type FigureColumn<Row> = Column & { format: Format; phone?: boolean; get: (row: Row) => Figure | undefined };
 
 type Props<Row> = {
@@ -143,6 +147,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
                 <summary aria-controls={panel}>{writtenName}</summary>
               </details>
             )}
+            {!fold && label.detail?.(row)}
             {fold ? (
               <a href={fold} aria-expanded={expanded} className={panel ? 'wide-only' : undefined}>
                 <span aria-hidden="true">{expanded ? '▾' : '▸'} </span>

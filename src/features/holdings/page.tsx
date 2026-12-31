@@ -1,13 +1,14 @@
+import Link from 'next/link';
 import type { PricesNowResult } from '../../core/prices-now.ts';
+import { column, figure } from '../../parts/figures.ts';
+import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
+import { day, dayPercent } from '../../parts/today.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
-import { column, figure } from './figures.ts';
 import { groups } from './groups/list.ts';
-import { gains, price } from './groups/position.ts';
-import { day, dayPercent } from './groups/today.ts';
 import { atClose } from './groups/trading.ts';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
@@ -98,6 +99,15 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               (description ? ` ${description}` : '') +
               (note ? ` * (${note})` : '') +
               ((all || group.atClose) && closeDay ? ` at the close of ${closeDay}` : ''),
+            detail: (row) =>
+              row.price !== undefined && (
+                <Link
+                  href={`/holding?${queryParams({ symbol: row.name, accounts: query.accounts })}`}
+                  aria-label={`View ${row.name}`}
+                >
+                  View{' '}
+                </Link>
+              ),
             sectionKey: (row) => row.name,
           },
           value,

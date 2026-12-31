@@ -1,5 +1,5 @@
 import type { trading } from '../../../core/trading.ts';
-import { type Column, column, figure } from '../figures.ts';
+import { type Column, column, figure } from '../../../parts/figures.ts';
 
 export function atClose(
   key: keyof ReturnType<typeof trading>,

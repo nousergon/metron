@@ -16,6 +16,7 @@ type Page<P> = ((props: P) => ReactNode) | (new (props: P) => { render(): ReactN
 export type Feature<K extends keyof Data = keyof Data> = {
   name: string;
   title: string;
+  menu?: boolean;
   accounts?: AccountRestriction;
   uses: readonly K[];
   page: () => Promise<{ default: Page<Props<K>> }>;

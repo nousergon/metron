@@ -8,8 +8,8 @@ import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import type { Observation } from '../src/core/account-return.ts';
 import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
-import { column } from '../src/features/holdings/figures.ts';
 import * as list from '../src/features/list.ts';
+import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
 
@@ -17,6 +17,7 @@ import { same } from './same.ts';
 const bundle = buildSync({
   stdin: {
     contents: `export { default as Page } from './app/[feature]/page.tsx';
+export { default as Holding } from './src/features/holding/page.tsx';
 export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
 export { Table } from './src/parts/table.tsx';
 export { groups } from './src/features/holdings/groups/list.ts';`,
@@ -38,10 +39,11 @@ new Function('module', 'require', bundle)(module, (name: string) => {
   if (name.endsWith('/features/list.ts')) return list;
   return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
 });
-const { Page, Holdings, refreshPauseMs, Table, groups } = module.exports as {
+const { Page, Holding, Holdings, refreshPauseMs, Table, groups } = module.exports as {
   Page: typeof import('../app/[feature]/page.tsx').default;
   groups: typeof import('../src/features/holdings/groups/list.ts').groups;
   refreshPauseMs: typeof import('../src/features/holdings/page.tsx').refreshPauseMs;
+  Holding: typeof import('../src/features/holding/page.tsx').default;
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
   Table: typeof import('../src/parts/table.tsx').Table;
 };
@@ -435,10 +437,34 @@ test('repeated account parameters filter holdings and carry only known names in 
   await stream.allReady;
   const html = await text(stream);
   assert.match(html, /href="\/about\?accounts=ZQ1%2CZQ3"/);
+  assert.match(firstTable(html), /href="\/holding\?symbol=ZQA&amp;accounts=ZQ1%2CZQ3"/);
   assert.match(firstTable(html), /<span class="wide-only">ZQA<\/span>/);
   assert.match(firstTable(html), /<span class="wide-only">ZQF<\/span>/);
   assert.doesNotMatch(firstTable(html), /<span class="wide-only">ZQD<\/span>/);
   assert.doesNotMatch(html, /ZQUNKNOWN/);
+});
+
+test('holding links preserve selected accounts without reflecting rejected symbols', async (t) => {
+  const feature = list.findFeature(list.features, 'holding');
+  assert.ok(feature);
+  t.mock.method(feature, 'page', async () => ({ default: Holding }));
+  async function visit(query: Query) {
+    const page = await Page({ params: Promise.resolve({ feature: 'holding' }), searchParams: Promise.resolve(query) });
+    const stream = await renderToReadableStream(page);
+    await stream.allReady;
+    return text(stream);
+  }
+  for (const query of [{}, { symbol: 'ZQUNKNOWN' }, { symbol: 'ZQA', accounts: 'ZQ2' }]) {
+    const html = await visit(query);
+    assert.match(html, /Not in this portfolio/);
+    assert.doesNotMatch(html, /ZQUNKNOWN/);
+  }
+  const html = await visit({ symbol: 'ZQD', accounts: 'ZQ2' });
+  assert.match(html, /symbol=ZQD&amp;accounts=ZQ2&amp;range=five/);
+  assert.match(html, /<h3>Open<\/h3><ul>/);
+  assert.match(html, /<h3>Sold<\/h3><ul>/);
+  assert.match(html, /<span>—<\/span><\/summary>Missing cost or exchange rate/);
+  assert.match(await visit({ symbol: 'ZQE' }), /No price history/);
 });
 
 test('a slow feature shows loading until its import fails', async (t) => {
@@ -855,4 +881,14 @@ test('the sample supplies prices and close returns for every index fund even wit
     amount(row.trading?.returnYear);
     amount(row.trading?.returnTwelveMonths);
   }
+});
+
+test('one missing account cost leaves the combined holding gain unknown', () => {
+  const held = sample.holdings.find((one) => one.symbol === 'ZQA');
+  assert.ok(held);
+  const holdings = [held, { ...held, account: 'ZQ2', cost: null }];
+  const html = renderToStaticMarkup(createElement(Holding, { ...sample, holdings, query: { symbol: held.symbol } }));
+  const position = html.split('<h2>By account')[0] ?? '';
+  assert.doesNotMatch(position, /partial sum/);
+  assert.match(position, /<span>—<\/span><\/summary>Omitted: ZQ2/);
 });
