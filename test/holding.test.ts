@@ -59,8 +59,24 @@ test('a broker price keeps the lots without inventing price history', () => {
   assert.equal(calculate(sample, { symbol: '<ZQ>' }), null);
 });
 
-test('an incomplete statement cannot establish a zero dividend yield', () => {
-  const result = calculate(sample, { symbol: 'ZQB' });
+test('a complete statement without dividends does not imply a zero yield', () => {
+  const result = calculate(sample, { symbol: 'ZQA' });
+  assert.equal(result?.incomplete, false);
+  assert.equal(result.yieldShare, null);
+  assert.match(result.yieldReason ?? '', /No dividends/);
+});
+
+test('a dividend cannot establish a yield on an incomplete statement', () => {
+  const dividend = {
+    kind: 'dividend',
+    symbol: 'ZQB',
+    account: 'ZQ1',
+    currency: 'USD',
+    date: '2029-06-15',
+    amount: 5,
+  } as const;
+  const history = { ...sample.history, transactions: [...sample.history.transactions, dividend] };
+  const result = calculate({ ...sample, history }, { symbol: dividend.symbol });
   assert.ok(result?.incomplete);
   assert.equal(result.yieldShare, null);
 });
@@ -116,8 +132,10 @@ test('fractional purchases keep the dividend yield when shares differ only by ro
     date: '2029-01-02',
     price: 50,
   }));
-  const history = { ...sample.history, transactions };
+  const dividend = { kind: 'dividend', account, currency, symbol, date: '2029-06-15', amount: 5 } as const;
+  const history = { ...sample.history, transactions: [...transactions, dividend] };
   const result = calculate({ ...sample, holdings: [{ ...held, quantity: 0.3 }], history }, { symbol });
   assert.equal(result?.incomplete, false);
-  assert.equal(result.yieldShare, 0);
+  assert.ok(typeof result.position?.value === 'number');
+  assert.equal(result.yieldShare, dividend.amount / result.position.value);
 });

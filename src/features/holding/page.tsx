@@ -126,10 +126,10 @@ export default function Holding({ query, ...data }: HoldingProps) {
           </p>
         ))
       ) : (
-        <p>No dividends recorded.</p>
+        <p>— No dividends recorded.</p>
       )}
       <p>Last twelve months as a share of value</p>
-      {writeFigure(figure(result.yieldShare, 'Incomplete history, missing rate or no nonzero value.'), 'percent')}
+      {writeFigure(figure(result.yieldShare, result.yieldReason ?? 'Position value unavailable or zero.'), 'percent')}
     </>
   );
 }

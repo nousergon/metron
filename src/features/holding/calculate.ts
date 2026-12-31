@@ -90,8 +90,14 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const annual = paid(dividends);
   const recent = paid(dividends.filter((one) => one.date > monthsBefore(today, 12)));
   const amounts = recent.years.map(({ year, dividends }) => ({ name: String(year), value: dividends }));
-  const yieldShare =
-    incomplete || recent.leftOut ? null : ratio(amounts.length ? sumFigure(amounts) : 0, current?.value);
+  const yieldReason = recent.leftOut
+    ? 'Missing exchange rate.'
+    : !amounts.length
+      ? 'No dividends recorded in the last twelve months.'
+      : incomplete
+        ? 'Incomplete lot history.'
+        : null;
+  const yieldShare = yieldReason ? null : ratio(sumFigure(amounts), current?.value);
 
   const rows = market.histories?.[symbol] ?? [];
   const fund = market.histories?.SPY ?? [];
@@ -122,6 +128,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     sold: closedInDollars(book.closed, ratesByDay),
     annual,
     yieldShare,
+    yieldReason,
     range,
     events: [...events.values()],
     lines: days.length ? [line(symbol, rows), line('SPY', spy)] : [],
