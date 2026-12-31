@@ -42,7 +42,7 @@ function performance(rows: readonly PriceRow[], end: string) {
       : null;
   return {
     'One month': compounded(rows, base(monthsBefore(end, 1))),
-    'This year': returnThisYear(rows),
+    'This year': rows.at(-1)?.day.startsWith(end.slice(0, 4)) ? returnThisYear(rows) : null,
     'One year': compounded(rows, year),
     'Three years': compounded(rows, base(monthsBefore(end, 36))),
     'Worst fall (one year)': risk?.worstFall,
@@ -146,6 +146,6 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     end,
     performance: performance(rows, end),
     spyEnd,
-    spy: performance(spy, spyEnd ?? end),
+    spy: performance(spy, end),
   };
 }

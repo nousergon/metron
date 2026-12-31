@@ -106,6 +106,28 @@ test('SPY returns agree with the Holdings fund before and after the close', () =
   }
 });
 
+test('a December SPY close cannot move January comparisons into the previous year', () => {
+  const SPY = [
+    { day: '2028-01-03', close: 5 },
+    { day: '2029-12-31', close: 40 },
+    { day: '2030-01-03', close: 10 },
+    { day: '2030-11-29', close: 20 },
+    { day: '2030-12-03', close: 40 },
+    { day: '2030-12-31', close: 80 },
+  ];
+  const ZQA = [...SPY, { day: '2031-01-03', close: 70 }];
+  const market = { ...sample.market, histories: { ...sample.market.histories, SPY, ZQA } };
+  const result = calculate({ ...sample, market }, { symbol: 'ZQA' });
+  assert.ok(result);
+  assert.equal(result.spyEnd, '2030-12-31');
+  assert.equal(result.spy['This year'], null);
+  assert.equal(result.spy['One month'], 1);
+  assert.equal(result.spy['One year'], 7);
+  assert.equal(result.spy['Three years'], 15);
+  assert.equal(result.spy['Worst fall (one year)'], 0);
+  assert.equal(result.spy['Volatility (one year)'], 0);
+});
+
 test('a US holiday carries the last SPY close forward without using the next one', () => {
   const { market } = sample;
   const prices = market.histories?.SPY;
