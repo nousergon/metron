@@ -107,7 +107,8 @@ async function check(browser: Browser) {
       }
       for (const link of links) {
         if (new URL(link).origin !== origin) throw new Error('Unexpected navigation');
-        addresses.add(link);
+        // One choice at a time: all mixes of choices would be hundreds of pages.
+        if (!new URL(url).search) addresses.add(link);
       }
     }
   } finally {
