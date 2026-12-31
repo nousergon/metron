@@ -1,0 +1,139 @@
+import { Chart } from '../../parts/chart.tsx';
+import { figure, type Row } from '../../parts/figures.ts';
+import position from '../../parts/position.ts';
+import { writeFigure } from '../../parts/table.tsx';
+import { queryParams } from '../../parts/table-address.ts';
+import { day, dayPercent } from '../../parts/today.ts';
+import { calculate, ranges } from './calculate.ts';
+import type { HoldingProps } from './feature.ts';
+
+function complete(value: Row['value'] | undefined) {
+  return typeof value === 'object' && !value.reported ? figure(null, value.reason) : value;
+}
+
+function summary(row: Row) {
+  return (
+    <>
+      {row.note && <p>{row.note}</p>}
+      <dl className="metron-table">
+        <div>
+          <dt>Value</dt>
+          <dd>{writeFigure(complete(row.value), 'dollars')}</dd>
+        </div>
+        {[...position.columns, day, dayPercent].map((column) => (
+          <div key={column.key}>
+            <dt>{column.title}</dt>
+            <dd>{writeFigure(complete(column.get(row)), column.format)}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
+}
+
+function percent(value: number | null | undefined) {
+  return writeFigure(figure(value, 'Insufficient price history.'), 'percent');
+}
+
+export default function Holding({ query, ...data }: HoldingProps) {
+  const result = calculate(data, query);
+  if (!result) return <p>Not in this portfolio.</p>;
+  const { symbol, position, accounts, lines, events, performance, spy, annual, open, sold } = result;
+  function lots(title: string, rows: typeof open | typeof sold) {
+    if (!rows.length) return null;
+    return (
+      <section className="metron-table">
+        <h3>{title}</h3>
+        <ul>
+          {rows.map((lot, i) => (
+            <li key={`${lot.account}-${lot.acquired}-${i}`}>
+              {lot.account} · {lot.acquired ?? '— date unknown'} ·{' '}
+              {lot.term === 'unknown' ? '— term unknown' : `${lot.term}-term`}
+              {'closed' in lot && ` · sold ${lot.closed}`} · {writeFigure(lot.quantity, 'number')} shares · Cost{' '}
+              {writeFigure(figure(lot.cost, 'Missing cost or exchange rate.'), 'dollars')} · Gain{' '}
+              {writeFigure(figure(lot.gain, 'Missing cost, price or exchange rate.'), 'signed dollars')}
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+  return (
+    <>
+      <h1>{symbol}</h1>
+      <h2>Position</h2>
+      {position ? summary(position) : <p>No current position.</p>}
+      {accounts.length > 0 && (
+        <section>
+          <h2>By account</h2>
+          {accounts.map((row) => (
+            <section key={row.name}>
+              <h3>{row.name}</h3>
+              {summary(row)}
+            </section>
+          ))}
+        </section>
+      )}
+      <h2>The price</h2>
+      {lines.length ? (
+        <>
+          <nav className="choices" aria-label="Price history">
+            {Object.entries(ranges).map(([range, title]) => (
+              <a
+                key={range}
+                href={`?${queryParams({ symbol, accounts: query.accounts, range })}`}
+                aria-current={range === result.range ? 'true' : undefined}
+              >
+                {title}
+              </a>
+            ))}
+          </nav>
+          <Chart title="Prices from 100 · ▲ Purchase · ▼ Sale" lines={lines} events={events} format="plain" />
+        </>
+      ) : (
+        <p>No price history.</p>
+      )}
+      <h2>How it did</h2>
+      <table className="metron-table">
+        <caption>
+          Returns with dividends through {result.end}
+          {result.spyEnd && result.spyEnd !== result.end && ` · SPY through ${result.spyEnd}`}
+        </caption>
+        <thead>
+          <tr>
+            <th>Period</th>
+            <th>{symbol}</th>
+            <th>SPY</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(Object.keys(performance) as (keyof typeof performance)[]).map((label) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              <td>{percent(performance[label])}</td>
+              <td>{percent(spy[label])}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <h2>Lots</h2>
+      {result.incomplete && <p>Incomplete lot history.</p>}
+      {lots('Open', open)}
+      {lots('Sold', sold)}
+      <h2>Dividends</h2>
+      {annual.leftOut ? (
+        <p>— Missing exchange rate.</p>
+      ) : annual.years.length ? (
+        annual.years.map((one) => (
+          <p key={one.year}>
+            {one.year} {writeFigure(one.dividends, 'dollars')}
+          </p>
+        ))
+      ) : (
+        <p>— No dividends recorded.</p>
+      )}
+      <p>Last twelve months as a share of value</p>
+      {writeFigure(figure(result.yieldShare, result.yieldReason ?? 'Position value unavailable or zero.'), 'percent')}
+    </>
+  );
+}

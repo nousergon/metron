@@ -1,0 +1,151 @@
+import { sameShares } from '../../core/broker-lots.ts';
+import { dayReturns, indexLine, type PriceRow } from '../../core/growth.ts';
+import { lots, positions } from '../../core/lots.ts';
+import { monthsBefore } from '../../core/periods.ts';
+import { pricesNow } from '../../core/prices-now.ts';
+import { ratios } from '../../core/ratios.ts';
+import { compounded, returnThisYear } from '../../core/trading.ts';
+import { ratio, sumFigure } from '../../parts/figures.ts';
+import position from '../../parts/position.ts';
+import { heading, isDay, valuation, weight } from '../../parts/positions.ts';
+import todayGroup from '../../parts/today.ts';
+import { closedInDollars } from '../../tax/dollars.ts';
+import { income } from '../../tax/income.ts';
+import { openInDollars } from '../../tax/open-lots.ts';
+import type { HoldingProps } from './feature.ts';
+
+export const ranges = { year: 'One year', five: 'Five years', all: 'All' };
+
+// indexLine carries forward the last close on holidays. A malformed row is not a holiday.
+function usableHistory(rows: readonly PriceRow[]) {
+  return rows.every(
+    ({ day, close }, i) => isDay(day) && day > (rows[i - 1]?.day ?? '') && Number.isFinite(close) && close > 0,
+  )
+    ? rows
+    : [];
+}
+
+function performance(rows: readonly PriceRow[], end: string) {
+  function base(day: string) {
+    return rows.findLastIndex((row) => row.day <= day);
+  }
+  const year = base(monthsBefore(end, 12));
+  const start = rows[year];
+  const changes = start ? dayReturns({ rows: rows.slice(year) }, { dividends: true }) : [];
+  const days = changes.flatMap((change, i) => {
+    const row = rows[year + i + 1];
+    return row && change !== null ? [{ day: row.day, return: change, index: null }] : [];
+  });
+  const risk =
+    start && days.length && days.length === changes.length
+      ? ratios({ start: { day: start.day, index: null }, days })
+      : null;
+  return {
+    'One month': compounded(rows, base(monthsBefore(end, 1))),
+    'This year': returnThisYear(rows),
+    'One year': compounded(rows, year),
+    'Three years': compounded(rows, base(monthsBefore(end, 36))),
+    'Worst fall (one year)': risk?.worstFall,
+    'Volatility (one year)': risk?.volatility,
+  };
+}
+
+export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps['query']) {
+  const { holdings, history, market } = data;
+  const { today, byAccountRows } = valuation(market, pricesNow(market));
+  const held = holdings.filter((one) => one.symbol === query.symbol);
+  const trades = history.transactions.filter(
+    (one) => 'symbol' in one && one.symbol === query.symbol && one.date <= today,
+  );
+  const book = lots(trades);
+  const symbol = held[0]?.symbol ?? book.closed[0]?.symbol ?? book.incomplete[0]?.symbol;
+  if (!symbol) return null;
+  const sections = byAccountRows(holdings, history, data.freshness);
+  const total = { name: 'Total', value: sumFigure(sections.flatMap((one) => one.rows)) };
+  const accounts = sections.flatMap(({ account, rows, stale }) =>
+    rows
+      .filter((row) => row.price !== undefined && row.name === symbol)
+      .map((row) => ({
+        ...row,
+        name: account,
+        stale,
+        note: [row.note, stale].filter(Boolean).join(', '),
+        weight: weight(row, total),
+      })),
+  );
+  const combined = accounts.length > 1 ? heading([position, todayGroup], symbol, accounts, null, true) : accounts[0];
+  const note = [...new Set(accounts.map((one) => one.note).filter(Boolean))].join(', ');
+  const current = combined && { ...combined, name: symbol, note, weight: weight(combined, total) };
+  const { ratesByDay } = history;
+  const open = held.flatMap(({ account, currency }) => {
+    const price = accounts.find((one) => one.name === account)?.localPrice;
+    return openInDollars({
+      lots: book.open.filter((one) => one.account === account).map((one) => ({ ...one, currency })),
+      taxableAccounts: [account],
+      prices: typeof price === 'number' ? { [symbol]: price } : {},
+      ratesByDay,
+      day: today,
+      withoutHistory: [],
+    }).lots;
+  });
+  const totals = positions(book, today);
+  const incomplete =
+    book.incomplete.length > 0 ||
+    totals.length !== held.length ||
+    held.some(({ account, quantity }) => {
+      const total = totals.find((row) => row.account === account);
+      return !total || !sameShares(total.shares, quantity);
+    });
+  const dividends = trades.filter((one) => one.kind === 'dividend');
+  const paid = (transactions: typeof dividends) => income({ transactions, ratesByDay, taxDeferredAccounts: [] });
+  const annual = paid(dividends);
+  const recent = paid(dividends.filter((one) => one.date > monthsBefore(today, 12)));
+  const amounts = recent.years.map(({ year, dividends }) => ({ name: String(year), value: dividends }));
+  const yieldReason = recent.leftOut
+    ? 'Missing exchange rate.'
+    : !amounts.length
+      ? 'No dividends recorded in the last twelve months.'
+      : incomplete
+        ? 'Incomplete lot history.'
+        : (accounts.find((one) => one.stale)?.stale ?? null);
+  const yieldShare = yieldReason ? null : ratio(sumFigure(amounts), current?.value);
+
+  const rows = usableHistory(market.histories?.[symbol] ?? []);
+  const fund = market.histories?.SPY ?? [];
+  const end = rows.at(-1)?.day ?? fund.at(-1)?.day ?? today;
+  const spy = usableHistory(fund.filter((row) => row.day <= end));
+  const spyEnd = spy.at(-1)?.day;
+  const range = query.range === 'all' || query.range === 'five' ? query.range : 'year';
+  const from = range === 'all' ? '' : monthsBefore(end, range === 'five' ? 60 : 12);
+  const first = rows.findLast((row) => row.day <= from)?.day ?? rows[0]?.day ?? end;
+  const days = rows.filter((row) => row.day >= first).map((row) => row.day);
+  function line(name: string, prices: readonly PriceRow[]) {
+    const index = prices.map(({ dividend, ...price }) => price);
+    return { name, points: indexLine({ index, days }).line };
+  }
+  const events = new Map<string, { day: string; label: string; above: boolean }>();
+  for (const { kind, date } of trades) {
+    if (date < first || date > end || !['buy', 'reinvest', 'sell'].includes(kind)) continue;
+    const above = kind === 'sell';
+    const label = above ? 'Sale' : 'Purchase';
+    events.set(date + label, { day: date, label, above });
+  }
+  return {
+    symbol,
+    position: current,
+    accounts,
+    open,
+    incomplete,
+    sold: closedInDollars(book.closed, ratesByDay),
+    annual,
+    yieldShare,
+    yieldReason,
+    range,
+    events: [...events.values()],
+    lines: days.length ? [line(symbol, rows), line('SPY', spy)] : [],
+    end,
+    performance: performance(rows, end),
+    spyEnd,
+    spy: performance(spy, spyEnd ?? end),
+  };
+}

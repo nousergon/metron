@@ -17,7 +17,14 @@ export default async function Page({
 }) {
   const feature = findFeature(features, (await params).feature);
   if (!feature) notFound();
-  const { accounts, ...rest } = await searchParams;
+  const { accounts, symbol, ...rest } = { ...(await searchParams) };
+  // Account links preserve the symbol even when switching away from the account that held it.
+  if (typeof symbol === 'string') {
+    const held = sample.portfolio.holdings.find((one) => one.symbol === symbol);
+    const sale = sample.portfolio.transactions.find((one) => one.kind === 'sell' && one.symbol === symbol);
+    if (held) rest.symbol = held.symbol;
+    else if (sale?.kind === 'sell') rest.symbol = sale.symbol;
+  }
   const choice = choose(sample.portfolio, readAccounts(accounts), feature.accounts);
   const { requested, holdings, portfolio, history } = choice;
   const selection = accountQuery(requested);
