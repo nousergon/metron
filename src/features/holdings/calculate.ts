@@ -1,12 +1,11 @@
-import { type Observation, together } from '../../core/account-return.ts';
 import { company, type Facts } from '../../core/company.ts';
-import { type Period, periods } from '../../core/periods.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
-import { overPeriod, type ResultsInput } from '../../core/results.ts';
+import type { PeriodResult } from '../../core/results.ts';
 import type { ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
 import { figure, type Row, sumFigure } from '../../parts/figures.ts';
-import { heading as aggregate, isDay, type Security, valuation, weight } from '../../parts/positions.ts';
+import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
+import { type History, incompleteHistory, spans } from '../../parts/returns.ts';
 import { groups } from './groups/list.ts';
 
 export type { Row };
@@ -14,62 +13,22 @@ export type { Row };
 type Input = {
   holdings: readonly (Security & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
-  history: Partial<Omit<ResultsInput, 'observations'>> & {
-    accounts: Record<string, readonly (Partial<Observation> & Pick<Observation, 'cash'>)[]>;
-  };
+  history: History;
   reports?: Readonly<Record<string, Facts | null>>;
   freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
 const heading = aggregate.bind(null, groups);
 
-function combined(history: Input['history'], accounts: ReadonlySet<string>, today: string) {
-  const grouped = new Map<string, Observation[]>();
-  for (const account of accounts) {
-    const seen = new Set<string>();
-    const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
-    if (!evenings?.length) return [];
-    for (const one of evenings) {
-      const { day, holdings, shares, cash } = one;
-      if (
-        !isDay(day) ||
-        day > today ||
-        seen.has(day) ||
-        holdings === undefined ||
-        !Number.isFinite(holdings) ||
-        !shares ||
-        !Object.values(shares).every(Number.isFinite) ||
-        (cash !== null && !Number.isFinite(cash))
-      ) {
-        return [];
-      }
-      seen.add(day);
-      const group = grouped.get(day) ?? [];
-      group.push({ ...one, day, holdings, shares });
-      grouped.set(day, group);
-    }
-  }
-  const groups = [...grouped.values()];
-  return groups.every((group) => group.length === accounts.size) ? groups.map((group) => together(group)) : [];
-}
-
-function accountReturns(history: Input['history'], accounts: ReadonlySet<string>, today: string) {
-  const { transactions, ratesByDay } = history;
-  const observations = combined(history, accounts, today);
-  const days = observations.map(({ day }) => day);
-  const { month, year, twelveMonths } = periods({ days, today });
-
-  function result(label: string, period: Period | null) {
-    const span =
-      period && transactions
-        ? overPeriod({ ...period, observations, transactions, ...(ratesByDay && { ratesByDay }) })
-        : null;
+function accountReturns(...input: Parameters<typeof spans>) {
+  const { month, year, twelveMonths } = spans(...input);
+  function result(label: string, span: PeriodResult | null) {
     const account = span?.afterCosts;
     const holdings = span?.holdingsAlone;
     const alone = !Number.isFinite(account) && Number.isFinite(holdings);
     return {
       label: alone ? `${label} (holdings alone)` : `${label} (account return)`,
-      value: figure(alone ? holdings : account, span?.reason ?? 'Incomplete account history.'),
+      value: figure(alone ? holdings : account, span?.reason ?? incompleteHistory),
     };
   }
   return [result('This month', month), result('This year', year), result('Twelve months', twelveMonths)];
