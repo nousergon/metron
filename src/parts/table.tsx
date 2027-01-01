@@ -136,9 +136,13 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
 
   const sectionKey = label.sectionKey ?? label.get;
   let disclosures = 0;
+  const named = new Map<string, number>();
   function line(row: Row, expanded?: boolean) {
     const name = label.get(row);
     const writtenName = writeDates(name);
+    // Two transactions of one day have the same name.
+    const same = named.get(name) ?? 0;
+    named.set(name, same + 1);
     const cells = fields.map((column) => ({
       ...column,
       written: 'format' in column ? writeFigure(column.get(row), column.format) : writeText(column.get(row)),
@@ -147,7 +151,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     const panel = more.length ? `${id}-${++disclosures}` : undefined;
     const fold = expanded === undefined ? undefined : writeTableAddress(query, { section: sectionKey(row) });
     return (
-      <Fragment key={name}>
+      <Fragment key={same ? `${name} ${same}` : name}>
         <tr>
           <th scope={fold ? 'rowgroup' : 'row'}>
             {panel && (
