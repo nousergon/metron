@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import type { Evening, Statement } from '../src/data/statement.ts';
+import { parsers } from '../src/store/db.ts';
+import { load } from '../src/store/portfolio.ts';
+import { takeIn } from '../src/store/take-in.ts';
+import { upgrade } from '../src/store/upgrade.ts';
+
+const third = 1 / 3;
+const at = { account: 'ZQ2', currency: 'SEK' };
+const position = { symbol: 'ZQA', quantity: 0.1 + 0.2, cost: third, currency: 'SEK' };
+const statement: Statement = {
+  type: 'statement',
+  source: 'file',
+  day: '2030-01-31',
+  account: { id: 'ZQ2', portfolio: 'ZQMAIN', name: 'ZQ Alpha', taxType: null },
+  holdings: {
+    complete: true,
+    rows: [
+      { ...position, value: 1e-7 },
+      { ...position, symbol: 'ZQB', cost: null, value: null },
+    ],
+  },
+  cash: [{ currency: 'SEK', amount: third }],
+  transactions: [
+    { ...at, key: 'ZQT9', date: '2030-01-02', kind: 'deposit', amount: 50 + third },
+    { ...at, key: 'ZQT8', date: '2030-01-03', kind: 'split', symbol: 'ZQA', ratio: 2 },
+    { ...at, key: 'ZQT7', date: '2030-01-03', kind: 'buy', symbol: 'ZQA', quantity: 2, price: third, fees: 0.1 },
+    { ...at, key: 'ZQT1', date: '2030-01-03', kind: 'sell', symbol: 'ZQA', quantity: 2, price: third },
+    { ...at, key: 'ZQT2', date: '2030-01-04', kind: 'transfer-in', symbol: 'ZQA', quantity: 1, costPerShare: null },
+    { ...at, key: 'ZQT3', date: '2030-01-04', kind: 'transfer-in', symbol: 'ZQA', quantity: 1, marketValue: third },
+    {
+      ...at,
+      key: 'ZQT4',
+      date: '2030-01-05',
+      kind: 'transfer-in',
+      symbol: 'ZQA',
+      quantity: 1,
+      costPerShare: third,
+      acquired: '2029-12-03',
+    },
+    { ...at, key: 'ZQT5', date: '2030-01-06', kind: 'exchange', amount: 1, toAmount: third, toCurrency: 'USD' },
+  ],
+  openLots: {
+    complete: true,
+    rows: Array.from({ length: 11 }, (_, i) => ({
+      ...position,
+      quantity: i + third,
+      acquired: i ? '2030-01-02' : null,
+    })),
+  },
+  closedLots: [
+    { ...position, key: 'sold:1', acquired: null, closed: '2030-01-03', proceeds: null },
+    { ...position, key: 'ZQL1', acquired: '2030-01-02', closed: '2030-01-04', proceeds: third },
+  ],
+};
+const evenings: Evening[] = [
+  { type: 'evening', account: 'ZQ2', day: '2030-01-30', value: third, cost: 1, cash: 0.1, shares: { ZQA: third } },
+  { type: 'evening', account: 'ZQ2', day: '2030-01-29', value: null, cost: null, cash: null, shares: null },
+];
+
+test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in rows of another', async (t) => {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  const other = { ...statement, account: { ...statement.account, id: 'ZQ3', portfolio: 'ZQOTHER' } };
+  const second = {
+    ...statement,
+    account: { ...statement.account, id: 'ZQ1', name: 'ZQ Beta', taxType: 'free' },
+    transactions: [],
+    closedLots: [],
+  };
+  const input = [other, second, statement, ...evenings, { ...evenings[0], account: 'ZQ3' }];
+  await takeIn(db, input.map((row) => JSON.stringify(row)).join('\n'));
+  await db.query("insert into account (id, portfolio, name, source) values ('ZQ4', 'ZQMAIN', 'ZQ Gamma', 'file')");
+
+  const [first, beta, gamma, ...none] = await load(db, 'ZQMAIN');
+  assert.deepEqual(none, []);
+  assert.deepEqual(first, {
+    account: statement.account,
+    statement,
+    holdingsDay: statement.day,
+    counted: statement.transactions,
+    evenings: [
+      { day: '2030-01-29', holdings: null, cash: null, shares: null },
+      { day: '2030-01-30', holdings: third, cash: 0.1, shares: { ZQA: third } },
+    ],
+  });
+  assert.equal(beta?.account.taxType, 'free');
+  assert.deepEqual(beta.evenings, []);
+  assert.equal(gamma?.statement, null);
+  assert.equal(gamma.holdingsDay, null);
+
+  // A later statement without its holdings, and trades that are reported late.
+  const partial = { ...statement, day: '2030-02-01', cash: null, holdings: { complete: false, rows: [] } };
+  await takeIn(db, JSON.stringify(partial));
+  await db.query(
+    `update "transaction" set counted_on = case when key = 'ZQT9' then date '2030-01-31' end
+     where account = 'ZQ2' and key in ('ZQT9', 'ZQT5')`,
+  );
+  const [later] = await load(db, 'ZQMAIN');
+  assert.deepEqual(later?.statement, { ...partial, holdings: { ...statement.holdings, complete: false } });
+  assert.equal(later.holdingsDay, statement.day);
+  assert.deepEqual(later.counted.map(({ key, date }) => [key, date]).slice(-2), [
+    ['ZQT4', '2030-01-05'],
+    ['ZQT9', '2030-01-31'],
+  ]);
+
+  await assert.rejects(load(db, 'ZQNONE'), { message: 'The portfolio has no accounts' });
+  assert.equal((await load(db, 'ZQOTHER')).length, 1, 'the error left its transaction open');
+});
