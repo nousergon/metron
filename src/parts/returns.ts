@@ -39,12 +39,29 @@ function combined(history: History, accounts: ReadonlySet<string>, today: string
 
 export const incompleteHistory = 'Incomplete account history.';
 
+const monthName = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+
+/** What to call the month and the year of the newest evening, which can be before those of today. */
+export function spanTitles(history: History, today: string) {
+  const newest = Object.values(history.accounts)
+    .flatMap((evenings) => evenings.map(({ day }) => day))
+    .filter((day) => isDay(day))
+    .sort()
+    .at(-1);
+  const older = (length: number) => newest?.slice(0, length) !== today.slice(0, length);
+  return {
+    month: newest && older(7) ? monthName.format(new Date(newest)) : 'This month',
+    year: newest && older(4) ? newest.slice(0, 4) : 'This year',
+  };
+}
+
 /** What the running spans brought to these accounts together. */
 export function spans(history: History, accounts: ReadonlySet<string>, today: string) {
   const { ratesByDay } = history;
   const transactions = history.transactions?.filter((one) => accounts.has(one.account));
   const observations = combined(history, accounts, today);
-  const { month, year, twelveMonths } = periods({ days: observations.map(({ day }) => day), today });
+  const days = observations.map(({ day }) => day);
+  const { month, year, twelveMonths } = periods({ days, today });
   function result(period: Period | null) {
     return period && transactions
       ? overPeriod({ ...period, observations, transactions, ...(ratesByDay && { ratesByDay }) })

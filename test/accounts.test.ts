@@ -90,3 +90,11 @@ test('an unknown tax type is shown as one of the known ones', () => {
     ['Not known', 'Taxable', 'Tax-free'],
   );
 });
+
+test('last year is called this year until the first evening of the new one', () => {
+  const input = data();
+  assert.equal(input.market.now.slice(0, 4), '2030');
+  assert.equal(calculate(input).yearTitle, '2029');
+  input.market.now = '2029-12-31T20:00:00-05:00';
+  assert.equal(calculate(input).yearTitle, 'This year');
+});

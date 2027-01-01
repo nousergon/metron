@@ -4,7 +4,7 @@ import { type Account, calculate } from './calculate.ts';
 import type { AccountsProps } from './feature.ts';
 
 export default function Accounts({ query, ...data }: AccountsProps) {
-  const { accounts, total } = calculate(data);
+  const { accounts, total, yearTitle } = calculate(data);
   return (
     <>
       <h1>Accounts</h1>
@@ -20,7 +20,7 @@ export default function Accounts({ query, ...data }: AccountsProps) {
           { key: 'tax', title: 'Taxed', get: (row) => row.tax },
           { key: 'holdings', title: 'Holdings', format: 'dollars', get: (row) => row.value },
           { key: 'cash', title: 'Cash', format: 'dollars', get: (row) => row.cash },
-          { key: 'year', title: 'This year', format: 'percent', get: (row) => row.year },
+          { key: 'year', title: yearTitle, format: 'percent', get: (row) => row.year },
           { key: 'twelve-months', title: 'Twelve months', format: 'percent', get: (row) => row.twelveMonths },
         ]}
       />

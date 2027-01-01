@@ -2,7 +2,7 @@ import { pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
 import { figure, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading, valuation } from '../../parts/positions.ts';
-import { incompleteHistory, spans } from '../../parts/returns.ts';
+import { incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import type { Figure } from '../../parts/table.tsx';
 import { day } from '../../parts/today.ts';
 import type { AccountsProps } from './feature.ts';
@@ -69,7 +69,7 @@ export function calculate({ holdings, market, history, freshness, portfolio }: O
     year: returnOf(year),
     twelveMonths: returnOf(twelveMonths),
   };
-  return { accounts, total: accounts.length ? total : null };
+  return { accounts, total: accounts.length ? total : null, yearTitle: spanTitles(history, today).year };
 }
 
 export type Account = ReturnType<typeof calculate>['accounts'][number];

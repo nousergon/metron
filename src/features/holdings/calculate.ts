@@ -5,7 +5,7 @@ import type { ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
 import { figure, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
-import { type History, incompleteHistory, spans } from '../../parts/returns.ts';
+import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import { groups } from './groups/list.ts';
 
 export type { Row };
@@ -20,8 +20,9 @@ type Input = {
 
 const heading = aggregate.bind(null, groups);
 
-function accountReturns(...input: Parameters<typeof spans>) {
-  const { month, year, twelveMonths } = spans(...input);
+function accountReturns(history: History, accounts: ReadonlySet<string>, today: string) {
+  const { month, year, twelveMonths } = spans(history, accounts, today);
+  const titles = spanTitles(history, today);
   function result(label: string, span: PeriodResult | null) {
     const account = span?.afterCosts;
     const holdings = span?.holdingsAlone;
@@ -31,7 +32,7 @@ function accountReturns(...input: Parameters<typeof spans>) {
       value: figure(alone ? holdings : account, span?.reason ?? incompleteHistory),
     };
   }
-  return [result('This month', month), result('This year', year), result('Twelve months', twelveMonths)];
+  return [result(titles.month, month), result(titles.year, year), result('Twelve months', twelveMonths)];
 }
 
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
