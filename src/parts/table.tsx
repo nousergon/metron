@@ -5,20 +5,20 @@ import './table.css';
 export type Figure = number | { value: number | null; reason: string; reported?: boolean };
 
 type Format = keyof typeof formats;
-type Column = { key: string; title: string };
-type LabelColumn<Row> = Column & {
-  get: (row: Row) => string;
+type Column = { key: string; title: string; phone?: boolean };
+type TextColumn<Row> = Column & { get: (row: Row) => string };
+type LabelColumn<Row> = TextColumn<Row> & {
   detail?: (row: Row) => ReactNode;
   sectionKey?: (row: Row) => string;
 };
-type FigureColumn<Row> = Column & { format: Format; phone?: boolean; get: (row: Row) => Figure | undefined };
+export type FigureColumn<Row> = Column & { format: Format; get: (row: Row) => Figure | undefined };
 
 type Props<Row> = {
   query: Query;
   pinLast?: boolean; // Keep the last row of each section out of the sort.
-  columns: readonly [LabelColumn<Row>, ...FigureColumn<Row>[]];
+  columns: readonly [LabelColumn<Row>, ...(FigureColumn<Row> | TextColumn<Row>)[]];
   groups?: readonly { name: string; columns: readonly FigureColumn<Row>[] }[] | undefined;
-  sections: readonly { heading: Row; rows: readonly Row[] }[];
+  sections: readonly { heading?: Row; rows: readonly Row[] }[];
   total: Row | null;
   empty: string;
 };
@@ -74,12 +74,16 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
   );
 }
 
+function writeText(text: string) {
+  return text ? <span>{text}</span> : null;
+}
+
 const phoneLimit = 4;
 
 export function Table<Row>({ columns: base, groups, sections, total, empty, query, pinLast }: Props<Row>) {
   const id = useId();
   const [label, ...common] = base;
-  const figures: (FigureColumn<Row> & { group?: string })[] = groups
+  const figures: ((FigureColumn<Row> | TextColumn<Row>) & { group?: string })[] = groups
     ? common.concat(
         groups.flatMap(({ name, columns }) =>
           columns.map((column) => ({ ...column, group: name, key: `${name}-${column.key}` })),
@@ -133,7 +137,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     const writtenName = writeDates(name);
     const cells = fields.map((column) => ({
       ...column,
-      written: writeFigure(column.get(row), column.format),
+      written: 'format' in column ? writeFigure(column.get(row), column.format) : writeText(column.get(row)),
     }));
     const more = cells.filter(({ className, written }) => className && written !== null);
     const panel = more.length ? `${id}-${++disclosures}` : undefined;
@@ -234,11 +238,11 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
         </tbody>
       )}
       {sections.map(({ heading, rows }) => {
-        const key = sectionKey(heading);
-        const expanded = !folded.has(key);
+        const key = heading && sectionKey(heading);
+        const expanded = key === undefined || !folded.has(key);
         return (
-          <tbody key={key}>
-            {line(heading, expanded)}
+          <tbody key={key ?? ''} className={heading ? undefined : 'plain'}>
+            {heading && line(heading, expanded)}
             {expanded && order(rows).map((row) => line(row))}
           </tbody>
         );
