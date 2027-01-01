@@ -4,6 +4,7 @@ import { queryParams } from '../../parts/table-address.ts';
 import { calculate, defaultSpan, minimumRiskDays, spans } from './calculate.ts';
 import { Growth, Money, Rolling } from './charts.tsx';
 import type { PerformanceProps } from './feature.ts';
+import { Why } from './why.tsx';
 
 const indexReason = 'SPY prices do not cover the full span.';
 
@@ -129,10 +130,8 @@ function Evenings({ rows, count, query }: { rows: Evening[]; count: number } & P
 
 export default function Performance({ query, ...data }: PerformanceProps) {
   const span = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
-  const { result, years, index, growth, money, rolling, evenings, eveningCount, difference, risk, reason } = calculate(
-    data,
-    span,
-  );
+  const all = calculate(data, span);
+  const { result, years, index, growth, money, rolling, evenings, eveningCount, difference, risk, reason } = all;
   const unavailable = result ? result.reason : (reason ?? 'Need at least two complete evenings.');
   const riskReason = unavailable ?? (!risk ? `Need a span of at least ${minimumRiskDays} days.` : null);
   const after = result?.afterCosts;
@@ -236,6 +235,7 @@ export default function Performance({ query, ...data }: PerformanceProps) {
           </div>
         ))}
       </dl>
+      <Why result={all.why} query={query} />
       <h2>Calendar years</h2>
       <Years years={years} />
       <Evenings rows={evenings} count={eveningCount} query={query} />

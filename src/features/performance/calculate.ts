@@ -1,4 +1,5 @@
-import { accountReturn, type Observation, together } from '../../core/account-return.ts';
+import { oneDay } from '../../attribution/one-day.ts';
+import { accountReturn, type Observation, rateOn, together } from '../../core/account-return.ts';
 import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
@@ -19,7 +20,9 @@ export const mostEvenings = 60;
 
 const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
-type Input = Omit<PerformanceProps, 'query' | 'history'> & {
+type Members = PerformanceProps['portfolio']['members'];
+type Input = Omit<PerformanceProps, 'query' | 'history' | 'portfolio'> & {
+  portfolio: { members?: Members | null };
   history: Omit<PerformanceProps['history'], 'accounts'> & { accounts: Record<string, Observation[]> };
 };
 
@@ -92,6 +95,55 @@ function paidInLine(observations: readonly Observation[], days: Days): LinePoint
     line.set(to, value);
   }
   return [...line].map(([day, value]) => ({ day, value }));
+}
+
+/** Which names made the difference to the index on the last closed day, or why nobody knows. */
+function why(
+  { portfolio: { members }, market, holdings, history }: Input,
+  input: Parameters<typeof since>[0],
+  tradingDays: readonly string[],
+) {
+  const last = input.observations.at(-1)?.day;
+  const [from, day] = tradingDays.filter((one) => last && one <= last).slice(-2);
+  if (!from || !day) return { missing: 'There is no evening after a day of trading yet.' };
+  if (!members?.rows.length) return { missing: "There is no list of the index's members yet." };
+  if (members.day !== day) {
+    return { missing: `The newest list of the index's members is of ${members.day}. The last closed day is ${day}.` };
+  }
+  const result = overPeriod({ ...input, from, to: day });
+  if (result?.start == null || result.afterCosts === null) {
+    return { missing: `The return of ${day} is unknown. ${result?.reason ?? 'An evening is missing.'}` };
+  }
+  const index = market.indexHistory ?? market.histories?.SPY ?? [];
+  const at = index.findIndex((one) => one.day === day);
+  const indexReturn = index[at - 1]?.day === from ? dayReturn(index, at, false) : null;
+  if (indexReturn === null) return { missing: `The price of the index is missing for ${from} or ${day}.` };
+
+  const currencies = new Map<string, string>();
+  for (const one of [...history.transactions, ...holdings]) {
+    if ('quantity' in one) currencies.set(one.symbol, one.currency);
+  }
+  const shares = input.observations.find((one) => one.day === from)?.shares ?? {};
+  const held = Object.entries(shares).map(([symbol, quantity]) => {
+    const rows = market.histories?.[symbol] ?? [];
+    const row = rows.findIndex((one) => one.day === day);
+    const close = rows[row - 1]?.close;
+    const change = dayReturn(rows, row, false);
+    const [before, after] = [from, day].map((one) => rateOn(history.ratesByDay, currencies.get(symbol) ?? '', one));
+    if (close === undefined || change === null || !before || !after) return { symbol, value: 0, return: null };
+    return { symbol, value: quantity * close * before, return: ((1 + change) * after) / before - 1 };
+  });
+  // Like the return, the weights count the day's money from outside as there from the start.
+  const total = result.start + result.outsideMoney;
+  const { difference, names, ...rest } = oneDay({
+    total,
+    holdings: held,
+    members: members.rows,
+    accountReturn: result.afterCosts,
+    indexReturn,
+  });
+  const others = names.reduce((sum, one) => sum - one.difference, difference);
+  return { day, difference, names, others, addsUp: rest.addsUp, withoutReturn: rest.withoutReturn.length };
 }
 
 export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
@@ -213,5 +265,6 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
     difference: measured?.figures.overIndex ?? null,
     risk: measured && !measured.short ? measured.figures : null,
     reason,
+    why: why(data, input, tradingDays),
   };
 }
