@@ -70,9 +70,10 @@ export function calculate(
   // The prices and the evenings can both lag the actual market date.
   const valued = byAccountRows(holdings, history, freshness);
   const accounts = new Set(valued.map((one) => one.account));
+  const { recorded = history.accounts } = history;
   let previousTotal: number | null = 0;
   let sections = valued.map(({ account, rows, stale }) => {
-    const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
+    const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
     const evening = evenings?.findLast(({ day }) => !!day && !!status.day && day < status.day);
     const previous = evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;

@@ -3,9 +3,11 @@ import type { AccountRestriction, choose } from '../core/choice.ts';
 import type { sample } from '../data/sample.ts';
 import type { Query } from '../parts/table-address.ts';
 
-type Portfolio = ReturnType<typeof choose>['portfolio'];
-export type Data = Omit<typeof sample, 'portfolio' | 'freshness'> & {
-  portfolio: Omit<Portfolio, 'observations'> & Partial<Pick<Portfolio, 'observations'>>;
+type Choice = ReturnType<typeof choose>;
+type Optional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
+export type Data = Omit<typeof sample, 'portfolio' | 'history' | 'freshness'> & {
+  history: Optional<Choice['history'], 'recorded'>;
+  portfolio: Optional<Choice['portfolio'], 'observations'>;
   freshness: { tradingDays: string[]; sharesAsOf: Record<string, string> };
 };
 export type Props<K extends keyof Data> = Pick<Data, K> & { query: Query };
