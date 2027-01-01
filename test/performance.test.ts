@@ -53,6 +53,66 @@ test('Everything includes an unexplained transfer or loses the day that explains
   assert.equal(risk.volatility, clean.risk?.volatility);
 });
 
+test('the growth of 100 ends elsewhere than the return, starts elsewhere than 100 or lacks a line', () => {
+  for (const span of ['month', 'year', 'twelveMonths', 'everything'] as const) {
+    const { growth, result, index } = calculate(sample, span);
+    assert.deepEqual(
+      growth.map((one) => one.name),
+      ['All chosen accounts', 'SPY, with dividends', 'ZQ1', 'ZQ2'],
+    );
+    for (const { points } of growth) {
+      assert.deepEqual(points[0], { day: result?.from, value: 100 });
+      assert.equal(points.at(-1)?.day, result?.to);
+    }
+    const [choice, spy] = growth.map(({ points }) => (points.at(-1)?.value ?? Number.NaN) / 100 - 1);
+    assert.ok(Math.abs((choice ?? Number.NaN) - (result?.afterCosts ?? Number.NaN)) < 1e-12);
+    assert.ok(Math.abs((spy ?? Number.NaN) - (index ?? Number.NaN)) < 1e-12);
+  }
+});
+
+test('an account line counts the transactions of another account or a single account is drawn twice', () => {
+  const { ZQ1, ZQ2 } = sample.history.accounts;
+  assert.ok(ZQ1 && ZQ2);
+  const own = (name: string) => sample.history.transactions.filter((one) => one.account === name);
+  const alone = (name: string, rows: typeof ZQ1) => ({
+    ...sample,
+    holdings: sample.holdings.filter((one) => one.account === name),
+    history: { ...sample.history, accounts: { [name]: rows }, transactions: own(name) },
+  });
+  const both = calculate(sample).growth;
+  for (const [i, one] of [alone('ZQ1', ZQ1), alone('ZQ2', ZQ2)].entries()) {
+    const { growth } = calculate(one);
+    assert.equal(growth.length, 2);
+    assert.deepEqual(growth[0], both[i + 2]);
+  }
+  const accounts = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [name, ZQ1]));
+  const many = { ...sample, holdings: [], history: { ...sample.history, accounts } };
+  assert.equal(calculate(many).growth.length, 2);
+});
+
+test('an evening that does not add up is drawn flat, or nothing is drawn after it', () => {
+  const data = structuredClone(sample);
+  const day = '2029-12-20';
+  const at = data.history.accounts.ZQ1?.findIndex((one) => one.day === day) ?? -1;
+  // The money arrives and no transaction says so. It stays, so that only this evening is unknown.
+  for (const one of data.history.accounts.ZQ1?.slice(at) ?? []) one.cash += 50;
+  const { growth, result } = calculate(data, 'month');
+  assert.equal(result?.afterCosts, null);
+  const points = growth[0]?.points ?? [];
+  const gap = points.findIndex((one) => one.day === day);
+  assert.deepEqual(
+    points.filter(({ value }) => value === null),
+    [{ day, value: null }],
+  );
+  const before = points[gap - 1]?.value;
+  const after = points[gap + 1]?.value;
+  const evenings = Object.values(data.history.accounts).map((rows) => rows.slice(at, at + 2));
+  const total = (i: number) => evenings.reduce((sum, rows) => sum + (rows[i]?.holdings ?? 0) + (rows[i]?.cash ?? 0), 0);
+  assert.ok(before && after);
+  same(after / before, total(1) / total(0));
+  assert.ok(growth[3]?.points.every(({ value }) => value !== null));
+});
+
 function shortSpan() {
   const data = structuredClone(sample);
   for (const [account, rows] of Object.entries(data.history.accounts)) {
@@ -82,6 +142,7 @@ test('SPY drops dividends, extends past the account or silently skips a missing 
   assert.equal(broken.result?.afterCosts, result.afterCosts);
   data.market.indexHistory = data.market.indexHistory?.filter((row) => row !== close) ?? [];
   assert.equal(calculate(data).difference, null);
+  assert.deepEqual(calculate(data).growth[1]?.points, []);
 });
 
 test('SPY counts a dividend twice or reports a flat return without a trading calendar', () => {
@@ -173,6 +234,7 @@ test('a cash mismatch presents holdings as the account or compares them to SPY',
   assert.equal(difference, null);
 
   const html = render(data);
+  assert.match(html, /A gap is an evening whose return is unknown/);
   assert.match(html, /Return of the holdings alone/);
   assert.match(html, /<summary title="2029-12-31 value does not add up"/);
 });

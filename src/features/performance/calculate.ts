@@ -14,6 +14,7 @@ export const spans = {
 
 export const defaultSpan = 'year';
 export const minimumRiskDays = 20;
+export const mostAccounts = 4;
 
 const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
@@ -57,6 +58,17 @@ function combined({ history, holdings }: Input, today: string) {
   return groups.map((group) => together(group)).sort((a, b) => a.day.localeCompare(b.day));
 }
 
+/** From 100 on the first evening. An evening with an unknown return is a gap, and the next one goes on from before it. */
+function growthLine(observations: readonly Observation[], days: ReturnType<typeof accountReturn>['days']): LinePoint[] {
+  let value = 100;
+  return observations.map(({ day }, i) => {
+    const change = i ? days[i - 1]?.return : 0;
+    if (change == null) return { day, value: null };
+    value *= 1 + change;
+    return { day, value };
+  });
+}
+
 export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
   const { market, history, freshness } = data;
   const today = marketDate.format(new Date(market.now));
@@ -73,7 +85,7 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
   const index = market.indexHistory ?? market.histories?.SPY ?? [];
   const tradingDays = freshness.tradingDays.toSorted();
   const calendarEnd = tradingDays.every(isDay) ? tradingDays.at(-1) : undefined;
-  function benchmark({ from, to }: Period) {
+  function benchmark({ from, to }: Period, days = [from, to]) {
     // Use the preceding close on a non-trading evening, but not past the calendar's coverage.
     const opening = tradingDays.findLast((day) => day <= from);
     if (!opening || !calendarEnd || calendarEnd < to) return null;
@@ -85,15 +97,16 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
     if (missing.size) return null;
     let line: LinePoint[];
     try {
-      line = indexLine({ index: rows, days: [from, to] }).line;
+      line = indexLine({ index: rows, days }).line;
     } catch {
       // A broken price adjustment rules out SPY, but the account is still measurable.
       return null;
     }
     const first = line[0]?.value;
-    const last = line[1]?.value;
+    const last = line.at(-1)?.value;
     if (first == null || last == null || !Number.isFinite(last)) return null;
     return {
+      line,
       first,
       last,
       change: dayReturn(
@@ -108,12 +121,36 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
   }
 
   const years = byYear(input).years.map((year) => ({ ...year, index: benchmark(year)?.change ?? null }));
-  const comparison = result && benchmark(result);
+  const within = ({ day }: { day: string }) => result && day >= result.from && day <= result.to;
+  const selected = observations.filter(within);
+  const comparison =
+    result &&
+    benchmark(
+      result,
+      selected.map((one) => one.day),
+    );
+  const evenings = result ? accountReturn({ ...input, observations: selected }).days : [];
+  function growth() {
+    if (!result) return [];
+    const accounts = Object.entries(history.accounts);
+    const [only] = accounts.length === 1 ? accounts : [];
+    const lines = [
+      { name: only?.[0] ?? 'All chosen accounts', points: growthLine(selected, evenings) },
+      { name: 'SPY, with dividends', points: comparison?.line ?? [] },
+    ];
+    if (only || accounts.length > mostAccounts) return lines;
+    for (const [name, rows] of accounts) {
+      const own = rows.filter(within).sort((a, b) => a.day.localeCompare(b.day));
+      const transactions = history.transactions.filter((one) => one.account === name);
+      const { days } = accountReturn({ ...input, observations: own, transactions });
+      lines.push({ name, points: growthLine(own, days) });
+    }
+    return lines;
+  }
   function risk() {
     if (!result || result.afterCosts === null) return null;
     const series: RatioDay[] = [];
-    const selected = observations.filter(({ day }) => day >= result.from && day <= result.to);
-    for (const one of accountReturn({ ...input, observations: selected }).days) {
+    for (const one of evenings) {
       if (one.return === null) return null;
       series.push({ day: one.to, return: one.return, index: one.to === result.to ? (comparison?.last ?? null) : null });
     }
@@ -127,6 +164,7 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
     result,
     years,
     index: comparison?.change ?? null,
+    growth: growth(),
     difference: measured?.figures.overIndex ?? null,
     risk: measured && !measured.short ? measured.figures : null,
     reason,
