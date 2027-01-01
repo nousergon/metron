@@ -22,6 +22,8 @@ type Day = {
   income: number | null;
   costs: number | null;
   addsUp: boolean;
+  /** Why the return is unknown. */
+  reason: string | null;
 };
 
 function balances(cash: Cash) {
@@ -232,27 +234,28 @@ export function accountReturn(input: {
       income,
       costs: change.costs,
       addsUp: false,
+      reason: null,
     };
     days.push(day);
     if (from.cash === null || to.cash === null || from.cashFrom !== to.cashFrom) {
       day.income = null;
       day.costs = null;
-      reason ??= from.cashFrom !== to.cashFrom ? `${to.day} cash source changed` : `${to.day} cash unknown`;
+      day.reason = from.cashFrom !== to.cashFrom ? `${to.day} cash source changed` : `${to.day} cash unknown`;
     } else if (opening === null || closing === null || change.missingRate !== null) {
       day.income = null;
       day.costs = null;
       const missing = opening === null ? from.day : (change.missingRate ?? to.day);
-      reason ??= `${to.day} missing exchange rate${missing === to.day ? '' : ` for ${missing}`}`;
+      day.reason = `${to.day} missing exchange rate${missing === to.day ? '' : ` for ${missing}`}`;
     } else {
       const base = opening + outsideMoney;
-      if (change.missingValue) reason ??= `${to.day} shares transferred without market value`;
-      else if (!sharesMatch) reason ??= `${to.day} shares do not add up`;
-      else if (!change.cashMatches) reason ??= `${to.day} value does not add up`;
+      if (change.missingValue) day.reason = `${to.day} shares transferred without market value`;
+      else if (!sharesMatch) day.reason = `${to.day} shares do not add up`;
+      else if (!change.cashMatches) day.reason = `${to.day} value does not add up`;
       else {
         day.addsUp = true;
         day.price = closing - base - income + change.costs;
       }
-      if (day.addsUp && base <= 0) reason ??= `${to.day} starting value with outside money is zero or less`;
+      if (day.addsUp && base <= 0) day.reason = `${to.day} starting value with outside money is zero or less`;
       else if (day.addsUp) {
         day.return = closing / base - 1;
         after *= closing / base;
@@ -261,6 +264,7 @@ export function accountReturn(input: {
         costs += change.costs;
       }
     }
+    reason ??= day.reason;
     opening = closing;
     from = to;
   }
