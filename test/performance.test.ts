@@ -4,10 +4,12 @@ import { test } from 'node:test';
 import { buildSync } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { choose } from '../src/core/choice.ts';
 import { sample } from '../src/data/sample.ts';
 import { calculate as holdings } from '../src/features/holdings/calculate.ts';
 import { features } from '../src/features/list.ts';
 import { calculate } from '../src/features/performance/calculate.ts';
+import type { PerformanceProps } from '../src/features/performance/feature.ts';
 import { same } from './same.ts';
 
 test('performance and holdings disagree on the dates or last digit of a return', () => {
@@ -111,6 +113,80 @@ test('an evening that does not add up is drawn flat, or nothing is drawn after i
   assert.ok(growth[3]?.points.every(({ value }) => value !== null));
 });
 
+test('the space between the value and the money paid in is not the gain, or a rolling figure is that of another day', () => {
+  for (const span of ['month', 'year', 'twelveMonths', 'everything'] as const) {
+    const { money, rolling, result, risk } = calculate(sample, span);
+    const [value, paid] = money.map(({ points }) => points.at(-1)?.value ?? Number.NaN);
+    assert.ok(result?.gain != null && Math.abs((value ?? 0) - (paid ?? 0) - result.gain) < 0.005);
+    assert.equal(money[1]?.points[0]?.value, result.start);
+    const last = risk?.rollingLast;
+    assert.ok(last);
+    assert.deepEqual(rolling.volatility.at(-1), { day: result.to, value: last.volatility });
+    assert.deepEqual(rolling.sharpe.at(-1), { day: result.to, value: last.sharpe });
+    assert.equal(rolling.moreDays, 0);
+  }
+});
+
+test('money that nobody recorded counts as gain in the chart, or unknown cash as an empty account', () => {
+  const day = '2029-12-20';
+  function edited(change: (one: { day: string; cash: number | null }) => void) {
+    const data = structuredClone(sample);
+    for (const one of data.history.accounts.ZQ1 ?? []) change(one);
+    const { money, rolling } = calculate(data, 'month');
+    const unknown = money.map(({ points }) => points.filter(({ value }) => value === null).map((one) => one.day));
+    return { unknown, rolling };
+  }
+  const late = edited((one) => {
+    if (one.day >= day && one.cash !== null) one.cash += 50;
+  });
+  assert.deepEqual(late.unknown[0], []);
+  assert.equal(late.unknown[1]?.length, 12);
+  assert.equal(late.unknown[1]?.[0], day);
+  assert.deepEqual(late.rolling, { volatility: [], sharpe: [], moreDays: null });
+  const cash = edited((one) => {
+    if (one.day === day) one.cash = null;
+  });
+  assert.deepEqual(cash.unknown[0], [day]);
+  assert.equal(cash.unknown[1]?.[0], day);
+});
+
+test('money paid in between two evenings is drawn on the day of the next one', () => {
+  const data = structuredClone(sample);
+  const days = ['2029-10-15', '2029-12-10', '2029-12-31'];
+  for (const [account, rows] of Object.entries(data.history.accounts)) {
+    data.history.accounts[account] = rows.filter(({ day }) => days.includes(day));
+  }
+  const withdrawal = { kind: 'withdrawal', date: '2029-12-01', account: 'ZQ1', currency: 'USD', amount: 50 } as const;
+  const at = data.history.transactions.findLastIndex((one) => one.date <= withdrawal.date);
+  data.history.transactions.splice(at + 1, 0, withdrawal);
+  for (const one of data.history.accounts.ZQ1 ?? []) if (one.day > withdrawal.date) one.cash -= withdrawal.amount;
+  const { money, result } = calculate(data);
+  const start = result?.start ?? Number.NaN;
+  // Each of the two accounts gets 500 on the first of a month.
+  same(money[1]?.points, [
+    { day: '2029-10-15', value: start },
+    { day: '2029-11-01', value: start + 1000 },
+    { day: '2029-12-01', value: start + 1950 },
+    { day: '2029-12-10', value: start + 1950 },
+    { day: '2029-12-31', value: start + 1950 },
+  ]);
+});
+
+test('a short span does not say how many more days the rolling figures need', () => {
+  function rolling(from: string, step = 1) {
+    const data = structuredClone(sample);
+    for (const [account, rows] of Object.entries(data.history.accounts)) {
+      data.history.accounts[account] = rows.filter((one) => one.day >= from).filter((_, i) => i % step === 0);
+    }
+    return calculate(data).rolling;
+  }
+  // 29 returns in 29 days, then 30 in 30.
+  assert.deepEqual(rolling('2029-12-02'), { volatility: [], sharpe: [], moreDays: 1 });
+  assert.equal(rolling('2029-12-01').volatility.length, 1);
+  // 15 returns in 30 days.
+  assert.equal(rolling('2029-12-01', 2).moreDays, 5);
+});
+
 function shortSpan() {
   const data = structuredClone(sample);
   for (const [account, rows] of Object.entries(data.history.accounts)) {
@@ -204,16 +280,7 @@ test('a holding without history resolves to an inherited property instead of an 
   assert.deepEqual(years, []);
 });
 
-test('a cash mismatch presents holdings as the account or compares them to SPY', () => {
-  const data = shortSpan();
-  const last = data.history.accounts.ZQ1?.at(-1);
-  assert.ok(last);
-  last.cash += 1;
-  const { result, difference } = calculate(data);
-  assert.equal(result?.afterCosts, null);
-  assert.ok(result?.holdingsAlone != null);
-  assert.equal(difference, null);
-
+function render(data: Omit<PerformanceProps, 'query'>) {
   const bundle = buildSync({
     entryPoints: ['src/features/performance/page.tsx'],
     bundle: true,
@@ -227,8 +294,31 @@ test('a cash mismatch presents holdings as the account or compares them to SPY',
   const module = { exports: {} };
   new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
   const { default: Page } = module.exports as typeof import('../src/features/performance/page.tsx');
-  const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+  return renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+}
+
+test('a cash mismatch presents holdings as the account or compares them to SPY', () => {
+  const data = shortSpan();
+  const last = data.history.accounts.ZQ1?.at(-1);
+  assert.ok(last);
+  last.cash += 1;
+  const { result, difference } = calculate(data);
+  assert.equal(result?.afterCosts, null);
+  assert.ok(result?.holdingsAlone != null);
+  assert.equal(difference, null);
+
+  const html = render(data);
   assert.match(html, /A gap is an evening whose return is unknown/);
+  assert.match(html, /over time are not known\. 2029-12-31 value does not add up/);
   assert.match(html, /Return of the holdings alone/);
   assert.match(html, /<summary title="2029-12-31 value does not add up"/);
+});
+
+test('an evening with unknown cash stops the page or leaves no reason for the missing return', () => {
+  const ZQ1 = sample.portfolio.accounts.ZQ1?.map((one) => (one.day === '2029-12-28' ? { ...one, cash: null } : one));
+  assert.ok(ZQ1);
+  const { history, holdings } = choose({ ...sample.portfolio, accounts: { ...sample.portfolio.accounts, ZQ1 } }, [
+    'ZQ1',
+  ]);
+  assert.match(render({ ...sample, history, holdings }), /<summary title="2029-12-28 cash unknown"/);
 });

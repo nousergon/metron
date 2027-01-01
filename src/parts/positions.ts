@@ -3,6 +3,8 @@ import { trading } from '../core/trading.ts';
 import { type Holding, rateOf, type ValuesInput, values } from '../core/values.ts';
 import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './figures.ts';
 
+/** The evenings of each account: those that all share, and all that were recorded where that is more. */
+export type Evenings<T> = { accounts: Record<string, readonly T[]>; recorded?: Record<string, readonly T[]> };
 export type Security = Holding & { kind?: string; name?: string | undefined };
 
 const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
@@ -77,16 +79,16 @@ export function valuation(
 
   function byAccountRows(
     holdings: readonly (Security & { account: string })[],
-    history: { accounts: Record<string, readonly { cash: number | null }[]> },
+    { accounts: shared, recorded = shared }: Evenings<{ cash: number | null }>,
     freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> },
   ) {
     const staleThrough = [...new Set(freshness?.tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
     const byAccount = Map.groupBy(holdings, (one) => one.account);
-    const accounts = new Set([...Object.keys(history.accounts), ...byAccount.keys()]);
+    const accounts = new Set([...Object.keys(recorded), ...byAccount.keys()]);
     return [...accounts].map((account) => {
       const held = byAccount.get(account) ?? [];
       const rows = securityRows(held);
-      const evenings = Object.hasOwn(history.accounts, account) ? history.accounts[account] : undefined;
+      const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
       rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
       const sharesDay = freshness?.sharesAsOf[account];
       const stale =
