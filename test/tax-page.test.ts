@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
 import { readTransactions } from '../src/core/transactions.ts';
 import { sample } from '../src/data/sample.ts';
+import { calculate as firstPage } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
 import { calculate } from '../src/features/tax/calculate.ts';
 import { same } from './same.ts';
@@ -14,9 +15,12 @@ import { same } from './same.ts';
 const { market } = sample;
 const restriction = findFeature(features, 'tax')?.accounts;
 
-function years(...accounts: string[]) {
-  return calculate({ market, history: choose(sample.portfolio, accounts, restriction).history }).years;
+function taxable(...accounts: string[]) {
+  const { history, holdings } = choose(sample.portfolio, accounts, restriction);
+  return { market, history, holdings };
 }
+
+const years = (...accounts: string[]) => calculate(taxable(...accounts)).years;
 
 test('the gain of a sale is in the wrong year or term, or is that of another lot', () => {
   // Sold for 60 in June 2028, bought for 50 in January. Sold for 60 in March 2029, bought for 50 in February 2028.
@@ -33,8 +37,8 @@ test('the gain of a sale is in the wrong year or term, or is that of another lot
 });
 
 test('the dividend of an account that is not taxable counts as income', () => {
-  const { history } = choose(sample.portfolio, []);
-  assert.equal(calculate({ market, history }).years[0]?.dividends, 5);
+  const { history, holdings } = choose(sample.portfolio, []);
+  assert.equal(calculate({ market, history, holdings }).years[0]?.dividends, 5);
   for (const rows of [years(), years('ZQ3'), years('ZQ1', 'ZQ3')]) {
     assert.ok(rows.length);
     for (const one of rows) assert.equal(one.dividends, 0);
@@ -55,9 +59,9 @@ const module = { exports: {} };
 new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
 const { default: Page } = module.exports as typeof import('../src/features/tax/page.tsx');
 
-function shown(transactions: readonly object[], query = {}) {
+function shown(transactions: readonly object[], query = {}, holdings: typeof sample.holdings = []) {
   const history = { ...sample.history, transactions: readTransactions(transactions) };
-  return renderToStaticMarkup(createElement(Page, { market, history, query })).replaceAll(/<[^>]*>/g, ' ');
+  return renderToStaticMarkup(createElement(Page, { market, history, holdings, query })).replaceAll(/<[^>]*>/g, ' ');
 }
 
 const own = { account: 'ZQ1', quantity: 1 };
@@ -90,4 +94,62 @@ test('a portfolio without transactions looks like one without income', () => {
     shown([{ account: 'ZQ1', kind: 'deposit', date: '2029-01-02', amount: 50 }]),
     /No income in the recorded transactions\./,
   );
+});
+
+test('the lots are worth something else than the holdings on the first page, or the totals are not theirs', () => {
+  const data = taxable();
+  const { open, unmatched } = calculate(data);
+  // The statement of the sample leaves out the arrival of one share.
+  assert.deepEqual(unmatched, ['ZQB (ZQ1)']);
+  const { sections } = firstPage({ ...sample, ...data });
+  for (const { account, symbol, quantity } of data.holdings) {
+    const own = open.lots.filter((one) => one.account === account && one.symbol === symbol);
+    const shown = sections
+      .find(({ heading }) => heading.name === account)
+      ?.rows.find((row) => row.name === symbol)?.value;
+    const value = own.reduce((sum, one) => sum + (one.value ?? Number.NaN), 0);
+    const shares = own.reduce((sum, one) => sum + one.quantity, 0);
+    assert.equal(quantity - shares, symbol === 'ZQB' ? 1 : 0);
+    assert.ok(typeof shown === 'number' && Math.abs((value / shares) * quantity - shown) < 0.005, symbol);
+  }
+  const sum = (term?: string) =>
+    open.lots.filter((one) => !term || one.term === term).reduce((total, one) => total + (one.gain ?? 0), 0);
+  // One share arrived without its cost.
+  assert.equal(open.leftOut, 1);
+  const reason = 'Incomplete: lots are left out.';
+  same(open.gains.total, { value: sum(), reason });
+  same(open.gains.longTerm, { value: sum('long'), reason });
+  const symbols = open.lots.map((one) => `${one.symbol} ${one.acquired ?? '9999'}`);
+  assert.deepEqual(symbols, symbols.toSorted());
+});
+
+const abroad = { account: 'ZQ1', symbol: 'ZQC', currency: 'SEK', quantity: 1 };
+const foreign = {
+  market: { now: '2030-01-02T12:00:00-05:00', closes: { ZQC: { day: '2029-12-31', close: 60 } }, rates: { SEK: 0.2 } },
+  history: {
+    ...sample.history,
+    transactions: readTransactions([{ ...abroad, kind: 'buy', date: '2029-02-01', price: 50 }]),
+    ratesByDay: { SEK: { '2029-02-01': 0.1, '2030-01-02': 0.2 } },
+  },
+  holdings: [{ ...abroad, cost: 50, kind: 'stock', name: undefined }],
+};
+
+test('a foreign lot has its cost at the rate of today, or its value at that of the purchase', () => {
+  same(calculate(foreign).open, { lots: [{ cost: 5, value: 12, gain: 7, term: 'short' }], gains: { shortTerm: 7 } });
+});
+
+test('a price in another currency than the purchase makes a gain, or unknown lots add up to zero', () => {
+  const { open } = calculate({ ...foreign, holdings: foreign.holdings.map((one) => ({ ...one, currency: 'USD' })) });
+  const reason = 'No open lot has a known gain. Incomplete: lots are left out.';
+  same(open, { leftOut: 1, lots: [{ cost: 5, value: null, gain: null }], gains: { total: { value: null, reason } } });
+});
+
+test('two lots of one share are shown as one', () => {
+  const twice = { kind: 'buy', account: 'ZQ1', symbol: 'ZQA', quantity: 1, price: 50 };
+  const text = shown([
+    { ...twice, date: '2029-01-02' },
+    { ...twice, date: '2029-02-02' },
+  ]);
+  assert.match(text, /2029-01-02.*2029-02-02/);
+  assert.match(text, /The lots are not the shares held.* ZQA \(ZQ1\)/);
 });
