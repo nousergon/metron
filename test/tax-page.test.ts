@@ -14,9 +14,11 @@ import { same } from './same.ts';
 const { market } = sample;
 const restriction = findFeature(features, 'tax')?.accounts;
 
-function years(...accounts: string[]) {
-  return calculate({ market, history: choose(sample.portfolio, accounts, restriction).history }).years;
+function taxable(...accounts: string[]) {
+  return { market, history: choose(sample.portfolio, accounts, restriction).history };
 }
+
+const years = (...accounts: string[]) => calculate(taxable(...accounts)).years;
 
 test('the gain of a sale is in the wrong year or term, or is that of another lot', () => {
   // Sold for 60 in June 2028, bought for 50 in January. Sold for 60 in March 2029, bought for 50 in February 2028.
@@ -90,4 +92,52 @@ test('a portfolio without transactions looks like one without income', () => {
     shown([{ account: 'ZQ1', kind: 'deposit', date: '2029-01-02', amount: 50 }]),
     /No income in the recorded transactions\./,
   );
+});
+
+test('the sold lots of a year do not add up to its figures, or the oldest sale comes first', () => {
+  for (const accounts of [[], ['ZQ1'], ['ZQ2']]) {
+    const { years, sold } = calculate(taxable(...accounts));
+    assert.deepEqual(
+      sold.map(({ year }) => Number(year)),
+      years.map(({ year }) => year),
+    );
+    for (const [i, { rows, unknown }] of sold.entries()) {
+      const gain = (term: string) =>
+        rows.filter((lot) => lot.term === term).reduce((sum, lot) => sum + (lot.gain ?? Number.NaN), 0);
+      same([gain('short'), gain('long'), unknown], [years[i]?.shortTerm, years[i]?.longTerm, 0]);
+      const days = rows.map((lot) => lot.closed);
+      assert.deepEqual(days, days.toSorted().reverse());
+    }
+  }
+});
+
+test('a sale that no purchase explains is missing in its year', () => {
+  const sale = { ...own, kind: 'sell', symbol: 'ZQA', price: 50, fees: 1 };
+  const transactions = readTransactions([
+    { ...sale, kind: 'buy', date: '2029-01-02' },
+    { ...sale, date: '2029-02-01' },
+    { ...sale, date: '2030-01-02' },
+  ]);
+  const { sold, leftOut } = calculate({ ...taxable(), history: { ...sample.history, transactions } });
+  const row = { symbol: 'ZQA', proceeds: 49, cost: null, gain: null };
+  same(sold, [
+    { year: '2030', soFar: true, unknown: 1, rows: [row] },
+    { year: '2029', soFar: false, unknown: 1, rows: [row] },
+  ]);
+  assert.equal(leftOut, 2);
+});
+
+test('the gains as shown differ by a cent from the year, or from the proceeds less the cost', () => {
+  const lot = { ...own, symbol: 'ZQA', quantity: 0.5 };
+  const transactions = readTransactions(
+    ['2029-01-02', '2029-01-03', '2029-01-04'].flatMap((date) => [
+      { ...lot, kind: 'buy', date, price: 2 },
+      { ...lot, kind: 'sell', date: '2029-02-01', price: 2.01 },
+    ]),
+  );
+  const { years, sold } = calculate({ ...taxable(), history: { ...sample.history, transactions } });
+  const rows = sold[0]?.rows ?? [];
+  // Half of 2.01 is 1.005.
+  same(rows, Array(3).fill({ proceeds: 1.01, cost: 1, gain: 0.01 }));
+  assert.equal(years[0]?.shortTerm.toFixed(2), '0.03');
 });
