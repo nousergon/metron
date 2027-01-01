@@ -4,10 +4,12 @@ import { test } from 'node:test';
 import { buildSync } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { choose } from '../src/core/choice.ts';
 import { sample } from '../src/data/sample.ts';
 import { calculate as holdings } from '../src/features/holdings/calculate.ts';
 import { features } from '../src/features/list.ts';
 import { calculate } from '../src/features/performance/calculate.ts';
+import type { PerformanceProps } from '../src/features/performance/feature.ts';
 import { same } from './same.ts';
 
 test('performance and holdings disagree on the dates or last digit of a return', () => {
@@ -143,16 +145,7 @@ test('a holding without history resolves to an inherited property instead of an 
   assert.deepEqual(years, []);
 });
 
-test('a cash mismatch presents holdings as the account or compares them to SPY', () => {
-  const data = shortSpan();
-  const last = data.history.accounts.ZQ1?.at(-1);
-  assert.ok(last);
-  last.cash += 1;
-  const { result, difference } = calculate(data);
-  assert.equal(result?.afterCosts, null);
-  assert.ok(result?.holdingsAlone != null);
-  assert.equal(difference, null);
-
+function render(data: Omit<PerformanceProps, 'query'>) {
   const bundle = buildSync({
     entryPoints: ['src/features/performance/page.tsx'],
     bundle: true,
@@ -166,7 +159,29 @@ test('a cash mismatch presents holdings as the account or compares them to SPY',
   const module = { exports: {} };
   new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
   const { default: Page } = module.exports as typeof import('../src/features/performance/page.tsx');
-  const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+  return renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+}
+
+test('a cash mismatch presents holdings as the account or compares them to SPY', () => {
+  const data = shortSpan();
+  const last = data.history.accounts.ZQ1?.at(-1);
+  assert.ok(last);
+  last.cash += 1;
+  const { result, difference } = calculate(data);
+  assert.equal(result?.afterCosts, null);
+  assert.ok(result?.holdingsAlone != null);
+  assert.equal(difference, null);
+
+  const html = render(data);
   assert.match(html, /Return of the holdings alone/);
   assert.match(html, /<summary title="2029-12-31 value does not add up"/);
+});
+
+test('an evening with unknown cash stops the page or leaves no reason for the missing return', () => {
+  const ZQ1 = sample.portfolio.accounts.ZQ1?.map((one) => (one.day === '2029-12-28' ? { ...one, cash: null } : one));
+  assert.ok(ZQ1);
+  const { history, holdings } = choose({ ...sample.portfolio, accounts: { ...sample.portfolio.accounts, ZQ1 } }, [
+    'ZQ1',
+  ]);
+  assert.match(render({ ...sample, history, holdings }), /<summary title="2029-12-28 cash unknown"/);
 });

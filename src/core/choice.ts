@@ -1,21 +1,33 @@
 import type { sample } from '../data/sample.ts';
-import { rateOn, together } from './account-return.ts';
+import { type Observation, rateOn, together } from './account-return.ts';
 import { cashInDollars } from './evening.ts';
 
-type Portfolio = typeof sample.portfolio;
+type Sample = typeof sample.portfolio;
+/** The sample's form, with what a stored portfolio may not know. */
+type Portfolio = Omit<Sample, 'accounts' | 'taxTypes'> & {
+  /** An account without evenings has an empty list; one that is missing here is an error. */
+  accounts: Record<string, readonly Observation<Record<string, number> | null>[]>;
+  taxTypes: Readonly<Record<string, string | null>>;
+  /** The transactions with the day on which they count for returns, where that differs from their own day. */
+  counted?: Sample['transactions'];
+};
 export type AccountRestriction = 'taxable';
 
-export function choose(portfolio: Portfolio, accounts: readonly string[], restriction?: AccountRestriction) {
-  const { ratesByDay } = portfolio;
-  const taxTypes: Record<string, string> = portfolio.taxTypes;
+export function choose(
+  { counted, ...portfolio }: Portfolio,
+  accounts: readonly string[],
+  restriction?: AccountRestriction,
+) {
+  const { ratesByDay, taxTypes } = portfolio;
   const names = Object.keys(taxTypes);
   const known = ({ account }: { account: string }) => Object.hasOwn(taxTypes, account);
   if (
     !names.length ||
-    names.some((name) => !portfolio.accounts[name]?.length || !taxTypes[name]) ||
+    names.some((name) => !portfolio.accounts[name] || (!taxTypes[name] && taxTypes[name] !== null)) ||
     Object.keys(portfolio.accounts).length !== names.length ||
     !portfolio.holdings.every(known) ||
-    !portfolio.transactions.every(known)
+    !portfolio.transactions.every(known) ||
+    !(counted ?? []).every(known)
   ) {
     throw new Error('Incomplete account data');
   }
@@ -26,34 +38,28 @@ export function choose(portfolio: Portfolio, accounts: readonly string[], restri
   const included = ({ account }: { account: string }) => chosen.includes(account);
 
   const histories = chosen.map((name) => {
-    const evenings = portfolio.accounts[name]?.toSorted((a, b) => a.day.localeCompare(b.day));
-    const first = evenings?.[0];
-    if (!first) throw new Error('Missing account history');
-    return { name, evenings, start: first.day };
+    const evenings = (portfolio.accounts[name] ?? []).toSorted((a, b) => a.day.localeCompare(b.day));
+    const days = new Set(evenings.map(({ day }) => day));
+    if (days.size !== evenings.length) throw new Error('Invalid account history');
+    return { name, evenings, days };
   });
-  const start = histories
-    .map((one) => one.start)
-    .sort()
-    .at(-1);
+  const recorded = histories.filter(({ days }) => days.size);
+  const shared = recorded
+    .map(({ days }) => days)
+    .reduce((common, days) => common.intersection(days), new Set(recorded[0]?.days));
   const aligned = histories.map(({ name, evenings }) => ({
     name,
-    evenings: evenings.filter(({ day }) => !start || day >= start),
+    evenings: evenings.filter(({ day }) => shared.has(day)),
   }));
-  const days = aligned[0]?.evenings ?? [];
-  if (aligned.some(({ evenings }) => !evenings.length || evenings.length !== days.length)) {
-    throw new Error('Incomplete account history');
-  }
-  const observations = days.map(({ day }, i) =>
-    together(
-      aligned.map(({ evenings }) => {
-        const one = evenings[i];
-        if (!one || one.day !== day || evenings[i - 1]?.day === day) throw new Error('Invalid account history');
-        return one;
-      }),
-    ),
-  );
+  // A sum without the accounts that have no evenings would be too low.
+  const complete = recorded.length === histories.length;
+  const observations = complete
+    ? Array.from(shared, (_, i) => together(aligned.flatMap(({ evenings }) => evenings[i] ?? [])))
+    : [];
+  const start = observations[0]?.day;
 
-  function dollars(day: string, cash: Record<string, number>) {
+  function dollars(day: string, cash: Record<string, number> | null) {
+    if (cash === null) return null;
     const today = Object.fromEntries(
       Object.keys(cash).map((currency) => [currency, rateOn(ratesByDay, currency, day)]),
     );
@@ -69,7 +75,7 @@ export function choose(portfolio: Portfolio, accounts: readonly string[], restri
     requested,
     selected,
     excluded: names.length - available.length,
-    laterStart: histories.some((one) => one.start !== start) ? start : undefined,
+    laterStart: histories.some(({ evenings }) => evenings[0]?.day !== start) ? start : undefined,
     holdings,
     portfolio: {
       ...portfolio,
@@ -81,7 +87,7 @@ export function choose(portfolio: Portfolio, accounts: readonly string[], restri
     },
     history: {
       ratesByDay,
-      transactions,
+      transactions: counted?.filter(included) ?? transactions,
       accounts: Object.fromEntries(
         aligned.map(({ name, evenings }) => [
           name,
