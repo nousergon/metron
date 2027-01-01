@@ -77,12 +77,20 @@ function accountValue({ holdings, cash }: Observation) {
 
 /** From the value of the first evening. After one that doesn't add up, nobody knows how much was paid in. */
 function paidInLine(observations: readonly Observation[], days: Days): LinePoint[] {
-  let value = observations[0] ? accountValue(observations[0]) : null;
-  return observations.map(({ day }, i) => {
-    const change = days[i - 1];
-    if (change) value = value === null || !change.addsUp ? null : value + change.outsideMoney;
-    return { day, value };
-  });
+  const [first] = observations;
+  if (!first) return [];
+  let value = accountValue(first);
+  const line = new Map([[first.day, value]]);
+  for (const { to, addsUp, outsideFlows } of days) {
+    if (!addsUp) value = null;
+    for (const { day, amount } of value === null ? [] : outsideFlows) {
+      // Money can move on a day without an evening.
+      value = (value ?? 0) + amount;
+      line.set(day, value);
+    }
+    line.set(to, value);
+  }
+  return [...line].map(([day, value]) => ({ day, value }));
 }
 
 export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {

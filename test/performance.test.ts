@@ -148,6 +148,28 @@ test('money that nobody recorded counts as gain in the chart, or unknown cash as
   assert.equal(cash.unknown[1]?.[0], day);
 });
 
+test('money paid in between two evenings is drawn on the day of the next one', () => {
+  const data = structuredClone(sample);
+  const days = ['2029-10-15', '2029-12-10', '2029-12-31'];
+  for (const [account, rows] of Object.entries(data.history.accounts)) {
+    data.history.accounts[account] = rows.filter(({ day }) => days.includes(day));
+  }
+  const withdrawal = { kind: 'withdrawal', date: '2029-12-01', account: 'ZQ1', currency: 'USD', amount: 50 } as const;
+  const at = data.history.transactions.findLastIndex((one) => one.date <= withdrawal.date);
+  data.history.transactions.splice(at + 1, 0, withdrawal);
+  for (const one of data.history.accounts.ZQ1 ?? []) if (one.day > withdrawal.date) one.cash -= withdrawal.amount;
+  const { money, result } = calculate(data);
+  const start = result?.start ?? Number.NaN;
+  // Each of the two accounts gets 500 on the first of a month.
+  same(money[1]?.points, [
+    { day: '2029-10-15', value: start },
+    { day: '2029-11-01', value: start + 1000 },
+    { day: '2029-12-01', value: start + 1950 },
+    { day: '2029-12-10', value: start + 1950 },
+    { day: '2029-12-31', value: start + 1950 },
+  ]);
+});
+
 test('a short span does not say how many more days the rolling figures need', () => {
   function rolling(from: string, step = 1) {
     const data = structuredClone(sample);

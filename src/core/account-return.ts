@@ -15,6 +15,8 @@ export type Observation<T extends Cash = number | null> = {
 type Day = {
   to: string;
   outsideMoney: number;
+  /** The same money on the days it came or went, oldest first. */
+  outsideFlows: Flow[];
   price: number | null;
   return: number | null;
   income: number | null;
@@ -169,7 +171,7 @@ function changes(
     }
     if (outside !== 0) {
       outsideMoney += outside;
-      flows.push({ day: one.date, amount: -outside });
+      flows.push({ day: one.date, amount: outside });
     }
   }
 
@@ -215,12 +217,16 @@ export function accountReturn(input: {
   through(from.day);
   for (const to of observations.slice(1)) {
     if (from.day === to.day) throw new Error('Duplicate observation day');
-    const change = changes(from, to, through(to.day), flows, rates);
+    const moved: Flow[] = [];
+    const change = changes(from, to, through(to.day), moved, rates);
+    // For the investor's own rate, money paid in is money that left.
+    flows.push(...moved.map(({ day, amount }) => ({ day, amount: -amount })));
     const closing = value(to, rates);
     const { outsideMoney, income, sharesMatch } = change;
     const day: Day = {
       to: to.day,
       outsideMoney,
+      outsideFlows: moved,
       price: null,
       return: null,
       income,
