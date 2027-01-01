@@ -15,6 +15,7 @@ export type FigureColumn<Row> = Column & { format: Format; get: (row: Row) => Fi
 
 type Props<Row> = {
   query: Query;
+  fixed?: boolean; // Keep the given order, without links to sort: for a page with several tables.
   pinLast?: boolean; // Keep the last row of each section out of the sort.
   columns: readonly [LabelColumn<Row>, ...(FigureColumn<Row> | TextColumn<Row>)[]];
   groups?: readonly { name: string; columns: readonly FigureColumn<Row>[] }[] | undefined;
@@ -80,7 +81,7 @@ function writeText(text: string) {
 
 const phoneLimit = 4;
 
-export function Table<Row>({ columns: base, groups, sections, total, empty, query, pinLast }: Props<Row>) {
+export function Table<Row>({ columns: base, groups, sections, total, empty, query, pinLast, fixed }: Props<Row>) {
   const id = useId();
   const [label, ...common] = base;
   const figures: ((FigureColumn<Row> | TextColumn<Row>) & { group?: string })[] = groups
@@ -91,7 +92,8 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
       )
     : common;
   const columns = [label, ...figures];
-  const { sort, folded } = readTableAddress(query);
+  const { sort: chosen, folded } = readTableAddress(query);
+  const sort = fixed ? undefined : chosen;
   const sorted = sort && columns.find(({ key }) => key === sort.column);
 
   function order(rows: readonly Row[]) {
@@ -109,12 +111,14 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     return pinLast ? ordered.concat(rows.slice(-1)) : ordered;
   }
 
-  function sortLink({ key, title }: Column) {
+  function sortLink({ key, title: text }: Column) {
+    const title = text.replaceAll('-', '\u2011');
+    if (fixed) return title;
     const active = sort?.column === key ? sort.direction : undefined;
     const href = writeTableAddress(query, { sort: { column: key, direction: active === 'asc' ? 'desc' : 'asc' } });
     return (
       <a href={href}>
-        {title.replaceAll('-', '\u2011')}
+        {title}
         {active && <span aria-hidden="true"> {active === 'asc' ? '↑' : '↓'}</span>}
       </a>
     );
