@@ -9,6 +9,8 @@ export type EnteredCost = { account: string; symbol: string; date: string; acqui
 export type OpenLot = {
   account: string;
   symbol: string;
+  /** That of the purchase or transfer, and so of the cost. */
+  currency: string;
   acquired: string | null;
   quantity: number;
   costPerShare: number | null;
@@ -48,7 +50,7 @@ export type Position = {
   meanDaysHeld: number | null;
 };
 
-type Lot = { acquired: string | null; quantity: number; costPerShare: number | null };
+type Lot = { currency: string; acquired: string | null; quantity: number; costPerShare: number | null };
 type Holding = { account: string; symbol: string; lots: Lot[]; complete: boolean };
 type CashMove = { account: string; currency: string; value: number; holding: Holding | undefined };
 
@@ -125,6 +127,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
         // Without a price the amount is the cost, and the fees are already in it.
         const cost = one.price ? one.quantity * one.price + fees : (one.amount ?? 0);
         add(holdingOf(account, one.symbol).lots, {
+          currency,
           acquired: date,
           quantity: one.quantity,
           costPerShare: cost / one.quantity,
@@ -175,6 +178,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
             ? { acquired: one.acquired ?? date, costPerShare }
             : enteredCosts.find((it) => it.account === account && it.symbol === symbol && it.date === date);
         add(holdingOf(account, symbol).lots, {
+          currency,
           acquired: known?.acquired ?? null,
           quantity,
           costPerShare: known?.costPerShare ?? null,
@@ -223,9 +227,9 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
       incomplete.push({ account, symbol });
       continue;
     }
-    for (const { acquired, quantity, costPerShare } of held) {
+    for (const { currency, acquired, quantity, costPerShare } of held) {
       const cost = costPerShare === null ? null : quantity * costPerShare;
-      open.push({ account, symbol, acquired, quantity, costPerShare, cost });
+      open.push({ account, symbol, currency, acquired, quantity, costPerShare, cost });
     }
   }
 

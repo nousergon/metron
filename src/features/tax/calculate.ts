@@ -1,15 +1,15 @@
 import { sameShares } from '../../core/broker-lots.ts';
 import { type Lots, lots, positions } from '../../core/lots.ts';
 import { pricesNow } from '../../core/prices-now.ts';
+import { rateOf } from '../../core/values.ts';
 import { figure } from '../../parts/figures.ts';
 import { valuation } from '../../parts/positions.ts';
+import type { RatesByDay } from '../../tax/dollars.ts';
 import { income } from '../../tax/income.ts';
 import { openInDollars } from '../../tax/open-lots.ts';
 import type { TaxProps } from './feature.ts';
 
 type Input = Omit<TaxProps, 'query'>;
-
-const keyOf = ({ account, symbol }: { account: string; symbol: string }) => JSON.stringify([account, symbol]);
 
 /** Holdings whose lots are not the shares held, as "ZQA (ZQ1)". */
 function unmatched({ open }: Lots, holdings: Input['holdings'], today: string) {
@@ -26,31 +26,32 @@ function unmatched({ open }: Lots, holdings: Input['holdings'], today: string) {
 
 /** The lots still held at today's price, in dollars. */
 function openGains(
-  { holdings, history: { transactions, ratesByDay } }: Input,
+  { holdings, market, history }: Input,
   { today, securityRows }: ReturnType<typeof valuation>,
   { open }: Lots,
+  missing: boolean,
 ) {
-  const currencies = new Map<string, string>();
-  for (const one of transactions) {
-    if (one.kind === 'buy' || one.kind === 'reinvest' || one.kind === 'transfer-in') {
-      currencies.set(keyOf(one), one.currency);
-    }
-  }
-  const priced = securityRows(holdings).map(({ localPrice }, i) => ({ holding: holdings[i], price: localPrice }));
-  // A broker's own price can differ from account to account.
-  const parts = [...Map.groupBy(open, (lot) => lot.account)].map(([account, own]) => {
+  const priced = securityRows(holdings).map((row, i) => ({ holding: holdings[i], row }));
+  const byDay: RatesByDay = history.ratesByDay;
+  // A broker's own price can differ from account to account, and a price in another currency is no price for a lot.
+  const groups = Map.groupBy(open, ({ account, currency }) => JSON.stringify([account, currency]));
+  const parts = [...groups.values()].flatMap((own) => {
+    const [first] = own;
+    if (!first) return [];
+    const { account, currency } = first;
     const prices: Record<string, number> = {};
-    for (const { holding, price } of priced) {
-      // A price in another currency than that of the purchase would be a wrong gain.
-      if (holding?.account === account && price != null && currencies.get(keyOf(holding)) === holding.currency) {
-        prices[holding.symbol] = price;
+    for (const { holding, row } of priced) {
+      if (holding?.account === account && holding.currency === currency && row.localPrice != null) {
+        prices[holding.symbol] = row.localPrice;
       }
     }
+    // Today's value is at the rate of the first page, and unknown where that is.
+    const rate = rateOf(currency, market.rates);
     return openInDollars({
-      lots: own.map((lot) => ({ ...lot, currency: currencies.get(keyOf(lot)) ?? '' })),
+      lots: own,
       taxableAccounts: [account],
-      prices,
-      ratesByDay,
+      prices: rate === null ? {} : prices,
+      ratesByDay: { ...byDay, [currency]: { ...byDay[currency], ...(rate !== null && { [today]: rate }) } },
       day: today,
       withoutHistory: [],
     });
@@ -66,11 +67,12 @@ function openGains(
     );
   const leftOut = rows.filter((one) => one.gain === null).length;
   function total(field: 'total' | 'shortTerm' | 'longTerm' | 'losses', sign = 1) {
-    const amount = parts.reduce((sum, part) => sum + part[field], 0);
+    const amount = parts.reduce((sum, part) => sum + sign * part[field], 0);
+    const partial = leftOut > 0 || missing;
     return figure(
-      leftOut && leftOut === rows.length ? null : amount * sign,
+      partial && leftOut === rows.length ? null : amount,
       'No open lot has a known gain.',
-      leftOut ? 'Incomplete: lots are left out.' : undefined,
+      partial ? 'Incomplete: lots are left out or missing.' : undefined,
     );
   }
   return {
@@ -94,6 +96,7 @@ export function calculate(data: Input) {
   const transactions = data.history.transactions.filter((one) => one.date <= today);
   const history = { ...data.history, transactions };
   const book = lots(transactions);
+  const wrong = unmatched(book, holdings, today);
   const { years, leftOut } = income({
     transactions,
     ratesByDay: history.ratesByDay,
@@ -110,8 +113,8 @@ export function calculate(data: Input) {
     years: years.map((one) => ({ ...one, soFar: String(one.year) === today.slice(0, 4) })),
     leftOut: leftOut + unexplained.length,
     withoutTransactions: !transactions.length,
-    open: openGains({ ...data, history }, priced, book),
-    unmatched: unmatched(book, holdings, today),
+    open: openGains({ ...data, history }, priced, book, wrong.length > 0),
+    unmatched: wrong,
   };
 }
 

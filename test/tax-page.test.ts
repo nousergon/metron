@@ -116,7 +116,7 @@ test('the lots are worth something else than the holdings on the first page, or 
     open.lots.filter((one) => !term || one.term === term).reduce((total, one) => total + (one.gain ?? 0), 0);
   // One share arrived without its cost.
   assert.equal(open.leftOut, 1);
-  const reason = 'Incomplete: lots are left out.';
+  const reason = 'Incomplete: lots are left out or missing.';
   same(open.gains.total, { value: sum(), reason });
   same(open.gains.longTerm, { value: sum('long'), reason });
   const symbols = open.lots.map((one) => `${one.symbol} ${one.acquired ?? '9999'}`);
@@ -129,7 +129,7 @@ const foreign = {
   history: {
     ...sample.history,
     transactions: readTransactions([{ ...abroad, kind: 'buy', date: '2029-02-01', price: 50 }]),
-    ratesByDay: { SEK: { '2029-02-01': 0.1, '2030-01-02': 0.2 } },
+    ratesByDay: { SEK: { '2029-02-01': 0.1 } },
   },
   holdings: [{ ...abroad, cost: 50, kind: 'stock', name: undefined }],
 };
@@ -140,8 +140,29 @@ test('a foreign lot has its cost at the rate of today, or its value at that of t
 
 test('a price in another currency than the purchase makes a gain, or unknown lots add up to zero', () => {
   const { open } = calculate({ ...foreign, holdings: foreign.holdings.map((one) => ({ ...one, currency: 'USD' })) });
-  const reason = 'No open lot has a known gain. Incomplete: lots are left out.';
+  const reason = 'No open lot has a known gain. Incomplete: lots are left out or missing.';
   same(open, { leftOut: 1, lots: [{ cost: 5, value: null, gain: null }], gains: { total: { value: null, reason } } });
+});
+
+test('a purchase in another currency changes the cost of an earlier one, or both have the same price', () => {
+  const dollars = { ...abroad, currency: 'USD', kind: 'buy', date: '2029-01-02', price: 50 };
+  const transactions = [...readTransactions([dollars]), ...foreign.history.transactions];
+  const holdings = foreign.holdings.map((one) => ({ ...one, quantity: 2 }));
+  const { open } = calculate({ ...foreign, holdings, history: { ...foreign.history, transactions } });
+  same(open.lots, [
+    { acquired: '2029-01-02', cost: 50, value: null, gain: null },
+    { acquired: '2029-02-01', cost: 5, value: 12, gain: 7 },
+  ]);
+});
+
+test('a value is shown without an exchange rate, or holdings without transactions have gains of zero', () => {
+  const { open } = calculate({ ...foreign, market: { ...foreign.market, rates: { SEK: 0 } } });
+  same(open.lots, [{ cost: 5, value: null, gain: null }]);
+  for (const value of [null, 0]) {
+    const holdings = value === null ? foreign.holdings : [];
+    const { gains } = calculate({ ...foreign, holdings, history: { ...foreign.history, transactions: [] } }).open;
+    for (const gain of Object.values(gains)) assert.equal(typeof gain === 'number' ? gain : gain?.value, value);
+  }
 });
 
 test('two lots of one share are shown as one', () => {
