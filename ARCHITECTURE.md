@@ -13,6 +13,7 @@ One row per folder. A folder arrives with the first file that needs it.
 | `src/jobs`        | Loading and storing scheduled calculations   |
 | `db`              | SQL steps in the order they run              |
 | `src/brokers`     | Fetching and reading broker reports          |
+| `src/web`         | Asking the sign-in service who is visiting   |
 | `src/features`    | One folder per page                          |
 | `src/parts`       | What several pages show                      |
 | `scripts`         | Checks and staging the release files         |
