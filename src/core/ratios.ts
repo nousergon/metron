@@ -32,13 +32,13 @@ export type Ratios = RiskFigures & {
 
 const DAY_MS = 86_400_000;
 const YEAR_DAYS = 365.25;
-const MIN_DAYS = 30;
+export const MIN_DAYS = 30;
 const MIN_RETURNS_FOR_PROBABILITY = 30;
-const ROLLING_FROM = 20;
-const ROLLING_WINDOW = 63;
+export const ROLLING_FROM = 20;
+export const ROLLING_WINDOW = 63;
 
 /** Days from one calendar day to another, without reading a clock. */
-function calendarDays(from: string, to: string): number {
+export function calendarDays(from: string, to: string): number {
   return (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS;
 }
 

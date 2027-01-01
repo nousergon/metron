@@ -1,7 +1,7 @@
 import { accountReturn, type Observation, together } from '../../core/account-return.ts';
 import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
-import { type RatioDay, ratios } from '../../core/ratios.ts';
+import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
 import { byYear, overPeriod, since } from '../../core/results.ts';
 import type { PerformanceProps } from './feature.ts';
 
@@ -58,13 +58,29 @@ function combined({ history, holdings }: Input, today: string) {
   return groups.map((group) => together(group)).sort((a, b) => a.day.localeCompare(b.day));
 }
 
+type Days = ReturnType<typeof accountReturn>['days'];
+
 /** From 100 on the first evening. An evening with an unknown return is a gap, and the next one goes on from before it. */
-function growthLine(observations: readonly Observation[], days: ReturnType<typeof accountReturn>['days']): LinePoint[] {
+function growthLine(observations: readonly Observation[], days: Days): LinePoint[] {
   let value = 100;
   return observations.map(({ day }, i) => {
     const change = i ? days[i - 1]?.return : 0;
     if (change == null) return { day, value: null };
     value *= 1 + change;
+    return { day, value };
+  });
+}
+
+function accountValue({ holdings, cash }: Observation) {
+  return cash === null ? null : holdings + cash;
+}
+
+/** From the value of the first evening. After one that doesn't add up, nobody knows how much was paid in. */
+function paidInLine(observations: readonly Observation[], days: Days): LinePoint[] {
+  let value = observations[0] ? accountValue(observations[0]) : null;
+  return observations.map(({ day }, i) => {
+    const change = days[i - 1];
+    if (change) value = value === null || !change.addsUp ? null : value + change.outsideMoney;
     return { day, value };
   });
 }
@@ -160,11 +176,26 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
     return { figures, short: Date.parse(result.to) < minimumEnd.getTime() };
   }
   const measured = risk();
+  const rolling = measured?.figures.rolling ?? [];
+  // Each further evening is one more return and at least one more day.
+  const moreDays =
+    measured && result
+      ? Math.max(0, ROLLING_FROM - evenings.length, MIN_DAYS - calendarDays(result.from, result.to))
+      : null;
   return {
     result,
     years,
     index: comparison?.change ?? null,
     growth: growth(),
+    money: [
+      { name: 'Value', points: selected.map((one) => ({ day: one.day, value: accountValue(one) })) },
+      { name: 'Money paid in', points: paidInLine(selected, evenings) },
+    ],
+    rolling: {
+      volatility: rolling.map(({ day, volatility }) => ({ day, value: volatility })),
+      sharpe: rolling.map(({ day, sharpe }) => ({ day, value: sharpe })),
+      moreDays,
+    },
     difference: measured?.figures.overIndex ?? null,
     risk: measured && !measured.short ? measured.figures : null,
     reason,
