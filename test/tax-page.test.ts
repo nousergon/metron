@@ -108,6 +108,7 @@ test('the lots are worth something else than the holdings on the first page, or 
       .find(({ heading }) => heading.name === account)
       ?.rows.find((row) => row.name === symbol)?.value;
     const value = own.reduce((sum, one) => sum + (one.value ?? Number.NaN), 0);
+    if (symbol !== 'ZQB') assert.equal(value.toFixed(2), Number(shown).toFixed(2));
     const shares = own.reduce((sum, one) => sum + one.quantity, 0);
     assert.equal(quantity - shares, symbol === 'ZQB' ? 1 : 0);
     assert.ok(typeof shown === 'number' && Math.abs((value / shares) * quantity - shown) < 0.005, symbol);
@@ -119,6 +120,9 @@ test('the lots are worth something else than the holdings on the first page, or 
   const reason = 'Incomplete: lots are left out or missing.';
   same(open.gains.total, { value: sum(), reason });
   same(open.gains.longTerm, { value: sum('long'), reason });
+  // To the cent, as the page shows them.
+  const gains = open.lots.reduce((total, one) => total + Number(one.gain?.toFixed(2) ?? 0), 0);
+  assert.equal(Number((open.gains.total as { value: number }).value).toFixed(2), gains.toFixed(2));
   const symbols = open.lots.map((one) => `${one.symbol} ${one.acquired ?? '9999'}`);
   assert.deepEqual(symbols, symbols.toSorted());
 });
