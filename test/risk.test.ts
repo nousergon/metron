@@ -15,6 +15,10 @@ for (const one of data.cases) {
   test(`risk: ${one.case}`, () => {
     const result = risk(one.input);
     same(result, one.expected);
+    if (result?.volatility) {
+      const sum = Object.values(result.holdings).reduce((sum, { share }) => sum + share, 0);
+      assert.ok(Math.abs(sum - 1) < 1e-12, 'the shares of the holdings do not add up to the whole risk');
+    }
     if (one.case === 'weights-do-not-add-up') assert.deepEqual(result?.leftOut, ['ZQDD']);
   });
 }
@@ -32,6 +36,14 @@ test('no movement gives zero risk and zero shares', () => {
   const flat = [0, 0, 0, 0];
   const result = risk({ holdings: { AAA: flat }, factors: { Market: flat, Style: flat }, weights });
   same(result, { volatility: 0, ownShare: 0, shares: { Market: 0, Style: 0 }, trackingError: 0 });
+  same(result?.holdings, { AAA: { share: 0, market: 0 } });
+});
+
+test('a holding of twice the weight does not bring twice the risk, or one that is left out is listed', () => {
+  const input = { holdings: { AAA: market, BBB: market }, factors, weights: { AAA: 40, BBB: 20, CCC: 10 } };
+  const result = risk(input);
+  same(result?.holdings, { AAA: { share: 2 / 3, market: 1 }, BBB: { share: 1 / 3, market: 1 } });
+  assert.deepEqual(Object.keys(result?.holdings ?? {}), ['AAA', 'BBB']);
 });
 
 test('rounding the mean of constant returns cannot give the market a share', () => {

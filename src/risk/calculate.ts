@@ -16,6 +16,8 @@ export type RiskResult = {
   exposures: Record<string, number>;
   shares: Record<string, number>;
   trackingError: number;
+  /** What each counted holding brings: its part of the whole variance, and its exposure to the market. */
+  holdings: Record<string, { share: number; market: number }>;
   leftOut: string[];
 };
 
@@ -53,7 +55,7 @@ function annual(variance: number): number {
 export function risk({ holdings, factors, weights }: RiskInput): RiskResult | null {
   const leftOut: string[] = [];
   const rows: (readonly number[])[] = [];
-  const included: number[] = [];
+  const included: { symbol: string; value: number }[] = [];
   let totalWeight = 0;
   for (const [symbol, weight] of Object.entries(weights)) {
     const row = holdings[symbol];
@@ -62,7 +64,7 @@ export function risk({ holdings, factors, weights }: RiskInput): RiskResult | nu
       continue;
     }
     rows.push(row);
-    included.push(weight);
+    included.push({ symbol, value: weight });
     totalWeight += weight;
   }
   if (totalWeight === 0) return null;
@@ -85,11 +87,14 @@ export function risk({ holdings, factors, weights }: RiskInput): RiskResult | nu
   const index = fit.getColumnVector(rows.length);
   const exposure = Matrix.zeros(k, 1);
   let own = 0;
-  for (const [i, value] of included.entries()) {
+  const parts = included.map(({ symbol, value }, i) => {
     const weight = value / totalWeight;
-    exposure.add(fit.getColumnVector(i).mul(weight));
-    own += (weight * residuals.getColumnVector(i).norm()) ** 2 / (n - k - 1);
-  }
+    const weighted = fit.getColumnVector(i).mul(weight);
+    const ownVariance = (weight * residuals.getColumnVector(i).norm()) ** 2 / (n - k - 1);
+    exposure.add(weighted);
+    own += ownVariance;
+    return { symbol, weighted, ownVariance, market: fit.get(names.indexOf('Market'), i) };
+  });
 
   const f = covariance(x);
   const marginal = f.mmul(exposure);
@@ -106,6 +111,12 @@ export function risk({ holdings, factors, weights }: RiskInput): RiskResult | nu
       names.map((name, i) => [name, total === 0 ? 0 : (exposure.get(i, 0) * marginal.get(i, 0)) / total]),
     ),
     trackingError: annual(active.dot(f.mmul(active)) + own),
+    holdings: Object.fromEntries(
+      parts.map(({ symbol, weighted, ownVariance, market }) => [
+        symbol,
+        { share: total === 0 ? 0 : (weighted.dot(marginal) + ownVariance) / total, market },
+      ]),
+    ),
     leftOut,
   };
 }
