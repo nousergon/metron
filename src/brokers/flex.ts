@@ -232,8 +232,11 @@ function statement({ fields, children }: Element, account: Statement['account'])
   return { ...result, transactionsComplete, unknownTypes: Object.fromEntries(unknown) };
 }
 
-/** Each account's sections describe only that account. */
-export function readReport(xml: string, accounts: Record<string, Statement['account']>): FlexStatement[] {
+/** Each account's sections describe only that account. An account that `find` doesn't know is only counted. */
+export function readReport(
+  xml: string,
+  find: (number: string) => Statement['account'] | undefined,
+): { statements: FlexStatement[]; unknown: number } {
   const root = readXml(xml);
   const statements = root.children.find((item) => item.name === 'FlexStatements');
   if (
@@ -244,10 +247,14 @@ export function readReport(xml: string, accounts: Record<string, Statement['acco
   ) {
     throw new Error('Incomplete Flex report');
   }
-  return statements.children.map((item) => {
-    const id = item.fields.accountId;
-    const account = id && Object.hasOwn(accounts, id) && accounts[id];
-    if (item.name !== 'FlexStatement' || !account) throw new Error('Unknown Flex account');
-    return statement(item, account);
+  const unknown = new Set<string>();
+  const known = statements.children.flatMap((item) => {
+    const number = item.fields.accountId;
+    if (item.name !== 'FlexStatement' || !number) throw new Error('Invalid Flex statement');
+    const account = find(number);
+    if (account) return [statement(item, account)];
+    unknown.add(number);
+    return [];
   });
+  return { statements: known, unknown: unknown.size };
 }
