@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { choose } from '../src/core/choice.ts';
 import { sample } from '../src/data/sample.ts';
+import { calculate } from '../src/features/holdings/calculate.ts';
 
 const { portfolio } = sample;
 
@@ -50,7 +51,7 @@ test('a free account alone in the address falls back only to taxable accounts', 
   assert.deepEqual(choice.requested, ['ZQ3']);
   assert.equal(choice.excluded, 1);
   assert.deepEqual(choice.holdings, sample.holdings);
-  assert.deepEqual(choice.history, sample.history);
+  assert.deepEqual(choice.history, { ...sample.history, recorded: sample.history.accounts });
 });
 
 test('a missing history cannot turn a known account choice into all other accounts', () => {
@@ -91,6 +92,22 @@ test('an evening that one account missed is summed without it or stops the page'
   assert.equal(choose(input, ['ZQ1']).history.accounts.ZQ1?.length, ZQ1.length);
   const start = choose(gaps({ ZQ1: ZQ1.slice(0, 1).concat(ZQ1.slice(2)), ZQ2: ZQ2.slice(1) }), ['ZQ1', 'ZQ2']);
   assert.equal(start.laterStart, ZQ1[2]?.day, 'neither first evening is shared');
+});
+
+test('the cash of an evening that another account missed is hidden behind older cash', () => {
+  const { ZQ1, ZQ2 } = portfolio.accounts;
+  const last = ZQ1?.at(-1);
+  assert.ok(ZQ1 && ZQ2 && last);
+  const cashOf = (cash: Record<string, number> | null) => {
+    const accounts = { ...portfolio.accounts, ZQ1: [...ZQ1.slice(0, -1), { ...last, cash }], ZQ2: ZQ2.slice(0, -1) };
+    const { holdings, history } = choose({ ...portfolio, accounts }, ['ZQ1', 'ZQ2']);
+    assert.equal(history.accounts.ZQ1?.length, ZQ1.length - 1);
+    return calculate({ ...sample, holdings, history }).sections[0]?.rows.at(-1)?.value;
+  };
+  assert.equal(cashOf({ USD: 5 }), 5);
+  const unknown = { value: null, reason: 'Cash unavailable for the last evening.' };
+  assert.deepEqual(cashOf(null), unknown);
+  assert.deepEqual(cashOf({ EUR: 5 }), unknown);
 });
 
 test('an account without evenings loses its holdings, or is left out of a sum that claims to be whole', () => {

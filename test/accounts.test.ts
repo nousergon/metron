@@ -56,9 +56,9 @@ test('the accounts do not add up to the total', () => {
 
 test('unknown cash is left out of the total without saying whose, or counts as zero', () => {
   const input = data();
-  const last = input.history.accounts.ZQ2?.at(-1);
+  const last = input.history.recorded.ZQ2?.at(-1);
   assert.ok(last);
-  Object.assign(last, { cash: null });
+  last.cash = null;
   const { accounts, total } = calculate(input);
   const [first, second, third] = accounts;
   assert.deepEqual(second?.together, { value: null, reason: 'Cash unavailable for the last evening.' });

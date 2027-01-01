@@ -58,14 +58,20 @@ export function choose(
     : [];
   const start = observations[0]?.day;
 
-  function dollars(day: string, cash: Record<string, number> | null) {
-    if (cash === null) return null;
-    const today = Object.fromEntries(
-      Object.keys(cash).map((currency) => [currency, rateOn(ratesByDay, currency, day)]),
+  /** Without a rate the cash is unknown, or an error if the evenings are to be added up. */
+  function inDollars(all: readonly { name: string; evenings: Portfolio['accounts'][string] }[], needed: boolean) {
+    function dollars({ day, cash }: { day: string; cash: Record<string, number> | null }) {
+      if (cash === null) return null;
+      const today = Object.fromEntries(
+        Object.keys(cash).map((currency) => [currency, rateOn(ratesByDay, currency, day)]),
+      );
+      const value = cashInDollars(cash, today);
+      if (value === null && needed) throw new Error('Missing cash value');
+      return value;
+    }
+    return Object.fromEntries(
+      all.map(({ name, evenings }) => [name, evenings.map((one) => ({ ...one, cash: dollars(one) }))]),
     );
-    const value = cashInDollars(cash, today);
-    if (value === null) throw new Error('Missing cash value');
-    return value;
   }
 
   const holdings = portfolio.holdings.filter(included);
@@ -88,12 +94,9 @@ export function choose(
     history: {
       ratesByDay,
       transactions: counted?.filter(included) ?? transactions,
-      accounts: Object.fromEntries(
-        aligned.map(({ name, evenings }) => [
-          name,
-          evenings.map((one) => ({ ...one, cash: dollars(one.day, one.cash) })),
-        ]),
-      ),
+      accounts: inDollars(aligned, true),
+      /** With the evenings that other accounts lack: what each account was worth last, not a history to add up. */
+      recorded: inDollars(histories, false),
     },
   };
 }
