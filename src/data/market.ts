@@ -27,8 +27,15 @@ type Quote = {
   suspect?: boolean;
 };
 
+/** The fund that stands for the index and whose days are the trading days. */
+export const benchmark = 'SPY';
+
+export function canNameFile(name: string): boolean {
+  return !(!name || name === '.' || name === '..' || /[/\\]/.test(name) || name.includes('\0'));
+}
+
 function checkName(name: string): void {
-  if (!name || name === '.' || name === '..' || /[/\\]/.test(name) || name.includes('\0')) {
+  if (!canNameFile(name)) {
     throw new Error('Invalid symbol or currency');
   }
 }

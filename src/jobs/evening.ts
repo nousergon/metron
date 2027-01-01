@@ -1,6 +1,6 @@
 import { evening } from '../core/evening.ts';
 import type { Close } from '../core/values.ts';
-import { type History, history, rate } from '../data/market.ts';
+import { benchmark, type History, history, rate } from '../data/market.ts';
 import type { Statement } from '../data/statement.ts';
 import type { Db } from '../store/db.ts';
 import { lockAccountInput } from '../store/take-in.ts';
@@ -8,8 +8,6 @@ import { lockAccountInput } from '../store/take-in.ts';
 type Account = { id: string; cash: Statement['cash']; holdings_complete: boolean | null; holdings_day: string | null };
 type Holding = Statement['holdings']['rows'][number];
 type Transaction = { key: string; date: string };
-
-const benchmark = 'SPY';
 
 function usable(row: Close | undefined): row is Close {
   return row !== undefined && Number.isFinite(row.close) && row.close > 0;
