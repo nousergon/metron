@@ -1,6 +1,7 @@
 import { writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
 import { calculate, defaultSpan, minimumRiskDays, spans } from './calculate.ts';
+import { Growth } from './charts.tsx';
 import type { PerformanceProps } from './feature.ts';
 
 const indexReason = 'SPY prices do not cover the full span.';
@@ -92,7 +93,7 @@ function Years({ years }: { years: Year[] }) {
 
 export default function Performance({ query, ...data }: PerformanceProps) {
   const span = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
-  const { result, years, index, difference, risk, reason } = calculate(data, span);
+  const { result, years, index, growth, difference, risk, reason } = calculate(data, span);
   const unavailable = result ? result.reason : (reason ?? 'Need at least two complete evenings.');
   const riskReason = unavailable ?? (!risk ? `Need a span of at least ${minimumRiskDays} days.` : null);
   const after = result?.afterCosts;
@@ -154,6 +155,7 @@ export default function Performance({ query, ...data }: PerformanceProps) {
           <dd>{figure(difference, unavailable ?? indexReason)}</dd>
         </div>
       </dl>
+      <Growth lines={growth} accounts={Object.keys(data.history.accounts).length} />
       <h2>Risk</h2>
       <dl className="metron-table">
         {(

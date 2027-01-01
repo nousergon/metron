@@ -1,6 +1,6 @@
 import type { company } from '../core/company.ts';
 import type { trading } from '../core/trading.ts';
-import type { Figure, Table } from './table.tsx';
+import type { Figure, FigureColumn } from './table.tsx';
 
 export type Row = {
   name: string;
@@ -24,7 +24,7 @@ export type Row = {
   cost?: Figure;
 };
 
-export type Column = Parameters<typeof Table<Row>>[0]['columns'][1] & {
+export type Column = FigureColumn<Row> & {
   aggregate?: (rows: readonly Row[], previous: number | null, sameSymbol: boolean) => Partial<Row>;
 };
 
