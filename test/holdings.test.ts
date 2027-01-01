@@ -143,7 +143,7 @@ test('the summary preserves Total explanations and names the holdings-only fallb
   same(amount(total.holdings) + amount(total.cash), total.value);
   assert.ok(returns.every(({ value }) => typeof value === 'number'));
   assert.match(top, /<dt>Day \(\$\)<\/dt><dd><details>.*?Omitted: ZQ2: ZQE\.<\/details>/);
-  assert.match(render(returnData), /<dt>This month \(account return\)<\/dt>.*?\+11\.1%/);
+  assert.match(render(returnData), /<dt>December 2029 \(account return\)<\/dt>.*?\+11\.1%/);
 
   const evenings = returnHistory.accounts.ZQ1;
   const last = evenings.at(-1);
@@ -152,7 +152,7 @@ test('the summary preserves Total explanations and names the holdings-only fallb
     const accounts = { ZQ1: [...evenings.slice(0, -1), latest] };
     return render({ ...returnData, history: { ...returnHistory, accounts } }).split('<table')[0] ?? '';
   }
-  assert.match(summary({ ...last, cash: 51 }), /This month \(holdings alone\).*?\+25\.0%/);
+  assert.match(summary({ ...last, cash: 51 }), /December 2029 \(holdings alone\).*?\+25\.0%/);
   assert.match(summary({ ...last, shares: { ZQA: 2 } }), /—.*?<time>2029-12-31<\/time> shares do not add up/);
 });
 
