@@ -153,6 +153,12 @@ test('a holding has the kind or name of its first row though another disagrees, 
   ] as const) {
     assert.deepEqual(read(...rows), [expected]);
   }
+  // The sync writes a statement that was read as a line, and the store reads that one.
+  const once = readLine({
+    ...statement,
+    holdings: { complete: true, rows: [bond, fund].map((row) => ({ ...holding, ...row })) },
+  });
+  assert.deepEqual(readLine(JSON.parse(JSON.stringify(once))), once);
   assert.throws(() => read({ name: ' ' }), /holdings.rows\[0\].name/);
 });
 

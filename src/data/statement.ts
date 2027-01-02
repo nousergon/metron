@@ -3,7 +3,10 @@ import type { EnteredCost } from '../core/lots.ts';
 import { readTransactions, type Transaction } from '../core/transactions.ts';
 
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
-/** `several` says that rows of one symbol disagree. It is kept, so that nobody takes it for no answer. */
+/**
+ * `several` says that rows of one symbol disagree. No broker says it, but `sync` writes what it read as a line for the
+ * store, and that is read here again: dropped there, the next row or account would decide alone.
+ */
 const kinds = ['stock', 'fund', 'bond', 'option', 'crypto', 'several'] as const;
 /** What the broker says that a holding is called and is. */
 type Said = { name?: string; kind?: (typeof kinds)[number] };
