@@ -23,11 +23,19 @@ export function betweenEvenings(index: readonly PriceRow[], calendar: readonly s
       // A broken price adjustment rules out the fund, but the account is still measurable.
       return null;
     }
+    const closeOf = (evening: string) => {
+      const day = tradingDays.findLast((one) => one <= evening);
+      return rows.find((one) => one.day === day);
+    };
+    const [openingRow, closingRow] = [closeOf(from), closeOf(to)];
     const first = line[0]?.value;
     const last = line.at(-1)?.value;
-    if (first == null || last == null || !Number.isFinite(last)) return null;
+    if (!openingRow || !closingRow || first == null || last == null || !Number.isFinite(last)) return null;
     return {
       line,
+      /** The closes that count for the two evenings. Both are the same one if no day of trading lies between. */
+      opening: { day: openingRow.day, close: openingRow.close },
+      closing: { day: closingRow.day, close: closingRow.close },
       first,
       last,
       change: dayReturn(
