@@ -86,6 +86,14 @@ function report(row: Row) {
   );
 }
 
+function money(title: string, value: number | null, reason: string) {
+  return (
+    <>
+      {title} {writeFigure(figure(value, reason), 'dollars')}
+    </>
+  );
+}
+
 function performed(label: string, value: number | null | undefined) {
   return label === sharpeRow
     ? writeFigure(figure(value, 'Insufficient price history, or prices that never changed.'), 'ratio')
@@ -106,8 +114,11 @@ export default function Holding({ query, ...data }: HoldingProps) {
             <li key={`${lot.account}-${lot.acquired}-${i}`}>
               {lot.account} · {lot.acquired ?? '— date unknown'} ·{' '}
               {lot.term === 'unknown' ? '— term unknown' : `${lot.term}-term`}
-              {'closed' in lot && ` · sold ${lot.closed}`} · {writeFigure(lot.quantity, 'number')} shares · Cost{' '}
-              {writeFigure(figure(lot.cost, 'Missing cost or exchange rate.'), 'dollars')} · Gain{' '}
+              {'closed' in lot && ` · sold ${lot.closed}`} · {writeFigure(lot.quantity, 'number')} shares ·{' '}
+              {'closed' in lot
+                ? money('Proceeds', lot.proceeds, 'Missing proceeds or exchange rate.')
+                : money('Value', lot.value, 'Missing price or exchange rate.')}{' '}
+              · {money('Cost', lot.cost, 'Missing cost or exchange rate.')} · Gain{' '}
               {writeFigure(figure(lot.gain, 'Missing cost, price or exchange rate.'), 'signed dollars')}
             </li>
           ))}
