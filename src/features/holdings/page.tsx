@@ -4,7 +4,7 @@ import { column, figure } from '../../parts/figures.ts';
 import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
-import { queryParams } from '../../parts/table-address.ts';
+import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
@@ -109,7 +109,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
             detail: (row) =>
               row.price !== undefined && (
                 <Link
-                  href={`/holding?${queryParams({ symbol: row.name, accounts: query.accounts })}`}
+                  href={`/holding?${queryParams({ symbol: row.name, ...selection(query) })}`}
                   aria-label={`View ${row.name}`}
                 >
                   View{' '}

@@ -2,7 +2,7 @@ import { Chart } from '../../parts/chart.tsx';
 import { figure, type Row } from '../../parts/figures.ts';
 import position from '../../parts/position.ts';
 import { writeFigure } from '../../parts/table.tsx';
-import { queryParams } from '../../parts/table-address.ts';
+import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
 import { calculate, ranges } from './calculate.ts';
 import type { HoldingProps } from './feature.ts';
@@ -81,7 +81,7 @@ export default function Holding({ query, ...data }: HoldingProps) {
             {Object.entries(ranges).map(([range, title]) => (
               <a
                 key={range}
-                href={`?${queryParams({ symbol, accounts: query.accounts, range })}`}
+                href={`?${queryParams({ symbol, ...selection(query), range })}`}
                 aria-current={range === result.range ? 'true' : undefined}
               >
                 {title}

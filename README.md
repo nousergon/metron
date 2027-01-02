@@ -14,14 +14,14 @@ Being built. Needs Node 24 or newer.
 
 Without these settings the pages show sample data.
 
-| Setting               | What it is                                                     |
-| --------------------- | -------------------------------------------------------------- |
-| `METRON_DATABASE_URL` | The address of the Postgres database that `take-in` writes to  |
-| `METRON_PORTFOLIO`    | The name of the portfolio in the statements that were taken in |
-| `METRON_MARKET`       | The folder with the market's files                             |
-| `METRON_AUTH_URL`     | The address of the sign-in service                             |
-| `METRON_OWNER_ID`     | The only visitor who may see the pages, by that service's id   |
-| `METRON_SIGN_IN_URL`  | Where a visitor signs in                                       |
+| Setting               | What it is                                                                                        |
+| --------------------- | ------------------------------------------------------------------------------------------------- |
+| `METRON_DATABASE_URL` | The address of the Postgres database that `take-in` writes to                                     |
+| `METRON_PORTFOLIO`    | The names of the portfolios in the statements, with commas between them. The first is the default |
+| `METRON_MARKET`       | The folder with the market's files                                                                |
+| `METRON_AUTH_URL`     | The address of the sign-in service                                                                |
+| `METRON_OWNER_ID`     | The only visitor who may see the pages, by that service's id                                      |
+| `METRON_SIGN_IN_URL`  | Where a visitor signs in                                                                          |
 
 ## Add an account of a broker
 
