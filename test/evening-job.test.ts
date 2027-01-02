@@ -112,6 +112,7 @@ test('a Sunday run takes Friday closes and ignores later prices', async (t) => {
           value: 20,
           cost: 18,
           cash: 5,
+          balances: { SEK: 50 },
           shares: { [holding.symbol]: 2 },
           without_price: [],
           origin: 'own',

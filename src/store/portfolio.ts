@@ -18,6 +18,7 @@ type Evening = {
   day: string;
   holdings: number | null;
   cash: number | null;
+  balances?: Record<string, number> | null;
   shares: Record<string, number> | null;
 };
 
@@ -79,7 +80,8 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
     );
     // Without the price of one holding the evening's sum is too low. An evening of another program doesn't say (null).
     const evenings = await rows<Of<Evening>>(
-      `select account, day, case when cardinality(without_price) > 0 then null else value end as holdings, cash, shares
+      `select account, day, case when cardinality(without_price) > 0 then null else value end as holdings, cash,
+         balances, shares
        from evening where ${ours} order by day`,
     );
     await db.query('commit');

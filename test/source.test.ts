@@ -206,6 +206,26 @@ test('the day on which the broker of one account is behind leaves the year witho
   }
 });
 
+test('cash in another currency leaves every span without a return, or its rate counts as money from outside', async (t) => {
+  const dividend = { account: 'ZQ1', key: 'ZQT1', kind: 'dividend', symbol: 'ZQA', currency: 'SEK' } as const;
+  const own = account('ZQ1', 'ZQ1', [row('ZQA', 2)], [{ ...dividend, amount: 50, date: days[1] }]);
+  // The rate of this currency falls from 0.2 to 0.1.
+  const evenings = [
+    { day: days[0], holdings: 90, cash: 30, balances: { USD: 10, SEK: 100 }, shares: { ZQA: 2 } },
+    { day: days[1], holdings: 90, cash: 25, balances: { USD: 10, SEK: 150 }, shares: { ZQA: 2 } },
+  ];
+  const returned = async (some: typeof evenings | StoredAccount['evenings']) => {
+    const { history } = await source([{ ...own, evenings: some }], { market: market(t), now });
+    return spans(history, new Set(['ZQ1']), days[1]).year?.afterCosts;
+  };
+  assert.equal(await returned(evenings), 115 / 120 - 1);
+  // Of an evening from elsewhere only the sum in dollars is known, and that has to add up.
+  const [first, last] = evenings.map(({ balances, ...one }) => one);
+  assert.ok(first && last);
+  assert.equal(await returned([first, last]), null);
+  assert.equal(await returned([first, ...evenings.slice(1)]), null);
+});
+
 test('the file of a symbol that nobody holds keeps the portfolio from loading', async (t) => {
   const folder = market(t);
   const quote = { last: 60, at: now, day: '2030-01-04', previous: 50, previous_day: days[1], currency: 'USD' };

@@ -8,6 +8,8 @@ export type Observation<T extends Cash = number | null> = {
   day: string;
   holdings: number;
   cash: T;
+  /** The same cash by currency. The exchange rate moves the sum in dollars without a transaction, but not these. */
+  balances?: Record<string, number> | null;
   shares: Record<string, number>;
   cashFrom?: string;
 };
@@ -79,6 +81,12 @@ export function together(observations: readonly Observation<Cash>[]): Observatio
   if (observations.some((one) => one.cash === null)) cash = null;
   else if (observations.every((one) => typeof one.cash === 'number')) cash = totals.get('USD') ?? 0;
   const result: Observation<Cash> = { day: first.day, holdings, cash, shares: Object.fromEntries(shares) };
+  if (observations.every((one) => one.balances)) {
+    const all = new Map<string, number>();
+    for (const one of observations)
+      for (const [currency, amount] of balances(one.balances ?? null)) add(all, currency, amount);
+    result.balances = Object.fromEntries(all);
+  }
   if (observations.some((one) => one.cashFrom !== first.cashFrom)) {
     // Sorted, so that the order of the accounts is no change of source.
     result.cashFrom = JSON.stringify(observations.map((one) => one.cashFrom).toSorted());
@@ -97,10 +105,12 @@ function matches(expected: Map<string, number>, actual: Map<string, number>, tol
   return Array.from(keys).every((key) => close(actual.get(key) ?? 0, expected.get(key) ?? 0, tolerance));
 }
 
-type Known = { cash: Cash; shares: Readonly<Record<string, number>> | null };
+type Known = Pick<Observation<Cash>, 'cash' | 'balances'> & { shares: Readonly<Record<string, number>> | null };
 
 function changes(from: Known, to: Known, transactions: readonly Transaction[], flows: Flow[], rates: RatesByDay) {
-  const cash = balances(from.cash);
+  // An evening of another program may know its cash in dollars alone.
+  const [before, after] = from.balances && to.balances ? [from.balances, to.balances] : [from.cash, to.cash];
+  const cash = balances(before);
   let missingRate: string | null = null;
   const shares = new Map(Object.entries(from.shares ?? {}));
   let missingValue = false;
@@ -174,7 +184,7 @@ function changes(from: Known, to: Known, transactions: readonly Transaction[], f
   }
 
   const sharesMatch = matches(shares, new Map(Object.entries(to.shares ?? {})), 1e-6);
-  const cashMatches = matches(cash, balances(to.cash), 0.01);
+  const cashMatches = matches(cash, balances(after), 0.01);
   return { outsideMoney, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
 }
 

@@ -9,20 +9,31 @@ type EveningInput = Pick<ValuesInput, 'holdings'> &
     cash?: Cash;
   };
 
+function entriesOf(cash: Exclude<Cash, number | null>): readonly (readonly [string, number])[] {
+  return Array.isArray(cash)
+    ? (cash as readonly CashBalance[]).map(({ currency, amount }) => [currency, amount] as const)
+    : Object.entries(cash);
+}
+
 export function cashInDollars(cash: Cash | undefined, rates: ValuesInput['rates']): number | null {
   if (cash == null) return null;
   if (typeof cash === 'number') return Number.isFinite(cash) ? cash : null;
-  const entries: readonly (readonly [string, number])[] = Array.isArray(cash)
-    ? (cash as readonly CashBalance[]).map(({ currency, amount }) => [currency, amount] as const)
-    : Object.entries(cash);
   let total = 0;
-  for (const [currency, amount] of entries) {
+  for (const [currency, amount] of entriesOf(cash)) {
     if (amount === 0) continue;
     const rate = rateOf(currency, rates);
     if (rate === null || !Number.isFinite(amount)) return null;
     total += amount * rate;
   }
   return Number.isFinite(total) ? total : null;
+}
+
+/** Null if the cash isn't known, or only as a sum in dollars. */
+function byCurrency(cash: Cash | undefined) {
+  if (cash == null || typeof cash === 'number') return null;
+  const balances = new Map<string, number>();
+  for (const [currency, amount] of entriesOf(cash)) balances.set(currency, (balances.get(currency) ?? 0) + amount);
+  return Object.fromEntries(balances);
 }
 
 /** Shares of a recorded evening that had no price, and what the broker reports of the symbol. What isn't known is null. */
@@ -93,6 +104,7 @@ export function evening({ day, holdings, cash, closes = {}, rates = {} }: Evenin
         ? null
         : priced.total.cost,
     cash: cashInDollars(cash, rates),
+    balances: byCurrency(cash),
     shares: Object.fromEntries(shares),
     withoutPrice: priced.holdings.filter((one) => one.value === null).map((one) => one.symbol),
   };

@@ -87,8 +87,8 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
     statement,
     holdingsDay: statement.day,
     evenings: [
-      { day: '2030-01-29', holdings: null, cash: null, shares: null },
-      { day: '2030-01-30', holdings: third, cash: 0.1, shares: { ZQA: third } },
+      { day: '2030-01-29', holdings: null, cash: null, balances: null, shares: null },
+      { day: '2030-01-30', holdings: third, cash: 0.1, balances: null, shares: { ZQA: third } },
     ],
   });
   assert.equal(beta?.account.taxType, 'free');

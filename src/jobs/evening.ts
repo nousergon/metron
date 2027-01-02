@@ -157,14 +157,14 @@ export async function recordEvening(db: Db, market: string) {
     at = 'writing evenings';
     for (const {
       id,
-      result: { value, cost, cash, shares, withoutPrice },
+      result: { value, cost, cash, balances, shares, withoutPrice },
     } of results) {
       await db.query(
-        `insert into evening (account, day, value, cost, cash, shares, without_price, origin)
-         values ($1, $2, $3, $4, $5, $6, $7, 'own')
+        `insert into evening (account, day, value, cost, cash, balances, shares, without_price, origin)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, 'own')
          on conflict (account, day) do update set value = excluded.value, cost = excluded.cost, cash = excluded.cash,
-           shares = excluded.shares, without_price = excluded.without_price, origin = excluded.origin`,
-        [id, day, value, cost, cash, JSON.stringify(shares), withoutPrice],
+           balances = excluded.balances, shares = excluded.shares, without_price = excluded.without_price, origin = excluded.origin`,
+        [id, day, value, cost, cash, balances && JSON.stringify(balances), JSON.stringify(shares), withoutPrice],
       );
     }
     at = 'completing evenings';

@@ -26,6 +26,7 @@ test('SEK holdings and cash use the evening rate without rounding or changing th
     value: holding.quantity * input.closes.ZQSE.close * input.rates.SEK,
     cost: holding.cost * input.rates.SEK,
     cash: 10 - 2.5 * input.rates.SEK,
+    balances: { USD: 10, SEK: -2.5 },
     shares: { ZQSE: holding.quantity },
     withoutPrice: [],
   });
@@ -47,6 +48,7 @@ test('neither a close nor a broker value from another day prices a holding', () 
     value: 300,
     cost: 330,
     cash: 0,
+    balances: {},
     shares: { [symbol]: 10, ZQBB: 4, ZQCC: 1 },
     withoutPrice: ['ZQBB'],
   });
@@ -92,5 +94,5 @@ test('missing cash or FX never looks like a known cash balance', () => {
 });
 
 test('an explicitly empty account does not have unknown value or cash', () => {
-  assert.deepEqual(evening(empty), { value: 0, cost: 0, cash: 0, shares: {}, withoutPrice: [] });
+  assert.deepEqual(evening(empty), { value: 0, cost: 0, cash: 0, balances: {}, shares: {}, withoutPrice: [] });
 });
