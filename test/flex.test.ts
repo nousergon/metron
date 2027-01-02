@@ -270,6 +270,18 @@ test('cash excludes the total in the base currency', () => {
   );
 });
 
+test('the total of an account is missing, of an earlier day, or makes the report incomplete', () => {
+  const total = (day: string, amount: string) =>
+    `<EquitySummaryByReportDateInBase reportDate="${day}" cash="5" total="${amount}"/>`;
+  const summary = `<EquitySummaryInBase>${total('20300131', '70')}${total('20300130', '60')}</EquitySummaryInBase>`;
+  const result = read(`<AccountInformation currency="EUR"/>${summary}${activities}`);
+  same(result, { total: { currency: 'EUR', amount: 70 }, transactionsComplete: true });
+  assert.equal(read(`<AccountInformation currency="EUR"/>${summary.replace('20300131', '20300129')}`).total, null);
+  // The report doesn't say of which currency it is.
+  assert.equal(read(summary).total, null);
+  assert.equal(read('<AccountInformation currency="EUR"/><EquitySummaryInBase/>').total, null);
+});
+
 test('empty sections do not make missing sections in the next account complete', () => {
   const rows = statement(`<OpenPositions/><CashReport/>${activities}`) + statement('<Trades/><Transfers/>', second);
   same(readReport(report(rows), find).statements, [

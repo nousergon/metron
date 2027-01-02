@@ -145,6 +145,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
   const closedLots = [];
   const transactions = [];
   const cash = [];
+  const totals: Fields[] = [];
   const unknown = new Map<string, number>();
   const occurrences = new Map<string, number>();
   const hasLots = children.some((section) => section.children.some((row) => row.name === 'Lot'));
@@ -177,6 +178,10 @@ function statement({ fields, children }: Element, account: Statement['account'])
           openLots.push({ ...position, acquired: day(row.openDateTime) || null });
           continue;
         }
+      }
+      if (name === 'EquitySummaryByReportDateInBase') {
+        totals.push(row);
+        continue;
       }
       if (name === 'CashReportCurrency') {
         if (currency !== 'BASE_SUMMARY') cash.push({ currency, amount: money(row.endingCash) });
@@ -215,6 +220,11 @@ function statement({ fields, children }: Element, account: Statement['account'])
     }
   }
 
+  // One row for each day, in the currency that the report names beside the account. That of another day isn't the worth
+  // of these holdings and this cash.
+  const ofDay = totals.find(({ reportDate }) => day(reportDate) === day(fields.toDate));
+  const base = ofDay?.currency || children.find(({ name }) => name === 'AccountInformation')?.fields.currency;
+  const amount = money(ofDay?.total);
   const result = readLine({
     type: 'statement',
     source: 'flex',
@@ -223,6 +233,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
     holdings: { complete: positionsKnown && (holdings.length > 0 || !openLots.length), rows: holdings },
     openLots: { complete: positionsKnown && (openLots.length > 0 || !holdings.length), rows: openLots },
     cash: cashKnown ? cash : null,
+    total: amount === null || !base ? null : { currency: base, amount },
     closedLots,
     transactions,
   });
