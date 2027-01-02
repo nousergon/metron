@@ -2,13 +2,15 @@
 import type { Statement } from '../data/statement.ts';
 import { sameShares } from './broker-lots.ts';
 import { lots } from './lots.ts';
+import { rateOf } from './values.ts';
 
+type Result = 'same' | 'different' | 'unknown';
 export type AgainstBroker = {
   symbol: string;
   kind: 'shares' | 'value' | 'cost';
   ours: number | null;
   broker: number | null;
-  result: 'same' | 'different' | 'unknown';
+  result: Result;
 };
 type Close = { day: string; close: number; currency: string };
 
@@ -82,4 +84,25 @@ export function againstBroker(
       row(symbol, 'cost', cost, totalCost(held, currency), sameCost),
     ];
   });
+}
+
+/**
+ * Whether the broker's values of the holdings and the cash add up to what it says that the account is worth. All are of
+ * one answer, so neither a price nor a trade of another hour makes a difference, but a missing amount of cash does.
+ */
+export function totalAgainstBroker(
+  { holdings, cash, total }: Statement,
+  rates: Readonly<Record<string, number | undefined>>,
+): Result {
+  if (!total || !cash || !holdings.complete) return 'unknown';
+  const inDollars = ({ currency, amount }: { currency: string; amount: number | null }) => {
+    const rate = rateOf(currency, rates);
+    return rate === null || amount === null ? null : amount * rate;
+  };
+  const broker = inDollars(total);
+  const ours = [...holdings.rows.map(({ currency, value }) => ({ currency, amount: value })), ...cash]
+    .map(inDollars)
+    .reduce((sum, one) => (sum === null || one === null ? null : sum + one), 0);
+  if (ours === null || broker === null) return 'unknown';
+  return sameValue(ours, broker) ? 'same' : 'different';
 }

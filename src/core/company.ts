@@ -43,9 +43,17 @@ const names = {
   liabilities: ['LiabilitiesCurrent'],
   inventory: ['InventoryNet'],
   cash: ['CashAndCashEquivalentsAtCarryingValue'],
-  securities: ['MarketableSecuritiesCurrent', 'ShortTermInvestments'],
-  longDebt: ['LongTermDebtNoncurrent'],
-  shortDebt: ['DebtCurrent', 'LongTermDebtCurrent'],
+  securities: [
+    'MarketableSecuritiesCurrent',
+    'ShortTermInvestments',
+    'AvailableForSaleSecuritiesDebtSecuritiesCurrent',
+    'DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent',
+  ],
+  laterDebt: ['LongTermDebtNoncurrent', 'LongTermDebtAndCapitalLeaseObligations'],
+  longDebt: ['LongTermDebt'],
+  currentDebt: ['DebtCurrent'],
+  currentPart: ['LongTermDebtCurrent'],
+  borrowings: ['ShortTermBorrowings', 'CommercialPaper'],
   diluted: ['WeightedAverageNumberOfDilutedSharesOutstanding'],
   shares: ['EntityCommonStockSharesOutstanding'],
 };
@@ -150,6 +158,21 @@ function difference(a: Figure, b: Figure): Figure {
   return a === null || b === null ? null : a - b;
 }
 
+type Debts = Record<'later' | 'long' | 'current' | 'currentPart' | 'borrowings', Figure>;
+
+/**
+ * All of the debt, or null where a part may be missing. What is due within a year is `current`: the part of the long
+ * debt that is due by then, and the borrowings. `later` is without that part, and `long` has it.
+ */
+function allDebt({ later, long, current, currentPart, borrowings }: Debts): Figure {
+  if (later !== null) return later + (current ?? (currentPart ?? 0) + (borrowings ?? 0));
+  if (long === null) return null;
+  if (current !== null && currentPart !== null) return long + Math.max(current - currentPart, borrowings ?? 0);
+  // Nobody can tell how much of what is due within a year the long debt has in it.
+  if (current && borrowings === null) return null;
+  return long + (borrowings ?? 0);
+}
+
 function expired(reportDay: string, today: string) {
   const report = new Date(reportDay);
   const month = report.getUTCMonth() + 15;
@@ -199,9 +222,13 @@ export function company({ facts, price, splits = [], abroad, today }: CompanyInp
   const marketCap = quote !== null && shares !== null && shares > 0 ? quote * shares : null;
   const equity = balance('equity');
   const cash = sum(balance('cash'), balance('securities') ?? 0);
-  const long = balance('longDebt');
-  const short = balance('shortDebt');
-  const debt = long === null ? short : long + (short ?? 0);
+  const debt = allDebt({
+    later: balance('laterDebt'),
+    long: balance('longDebt'),
+    current: balance('currentDebt'),
+    currentPart: balance('currentPart'),
+    borrowings: balance('borrowings'),
+  });
   const netDebt = difference(debt, cash);
   const enterpriseValue = sum(marketCap, netDebt);
   const current = balance('current');

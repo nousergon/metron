@@ -1,10 +1,10 @@
 import Link from 'next/link';
-import type { PricesNowResult } from '../../core/prices-now.ts';
-import { column, figure } from '../../parts/figures.ts';
+import { type PricesNowResult, pricesNow } from '../../core/prices-now.ts';
+import { column, figure, ratio } from '../../parts/figures.ts';
 import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
-import { queryParams, selection } from '../../parts/table-address.ts';
+import { keepName, queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
 import { atClose } from '../../parts/trading.ts';
 import { calculate, modes, type Row, rivals } from './calculate.ts';
@@ -58,6 +58,29 @@ function Live({ share, others }: NonNullable<ReturnType<typeof calculate>['live'
   );
 }
 
+type MovedProps = NonNullable<ReturnType<typeof calculate>['moved']> & { total: Row['value'] };
+
+function Moved({ minutes, dollars, withoutTime, withoutPrices, total }: MovedProps) {
+  const ofTotal = ratio(dollars, total);
+  return (
+    <p>
+      {minutes !== null && `The quotes are up to ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} old. `}
+      {dollars === null ? (
+        'How far the change of the day can have moved since the quotes is not known.'
+      ) : (
+        <>
+          Since then the change of the day, and the one since the open, can have moved by ±
+          {writeFigure(dollars, 'dollars')}
+          {ofTotal !== null && ofTotal >= 0.0005 && <>, or ±{writeFigure(ofTotal, 'share')} of holdings and cash</>}, 19
+          times in 20.
+        </>
+      )}
+      {withoutTime.length > 0 && ` Not counted, because their quotes have no time: ${withoutTime.join(', ')}.`}
+      {withoutPrices.length > 0 && ` Not counted, for lack of 60 days of prices: ${withoutPrices.join(', ')}.`}
+    </p>
+  );
+}
+
 const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
@@ -65,26 +88,63 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, live, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
+  // Outside the trading hours the newest prices are closing prices, so there is nothing to choose.
+  const trading = pricesNow({ now: data.market.now, indexQuote: data.market.indexQuote ?? null }).state !== 'closed';
+  const lastClose = trading && query.prices === 'close';
+  const market = lastClose ? { ...data.market, quotes: null, indexQuote: null } : data.market;
+  const {
+    kinds,
+    hidden,
+    status,
+    live,
+    moved,
+    unknown,
+    day: today,
+    returns,
+    movers,
+    funds,
+    sections,
+    total,
+  } = calculate({ ...data, market }, mode, [query.hide ?? []].flat());
   const without = [query.without ?? []].flat();
   const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
 
-  function link(field: string, key: string, name: string, active: boolean, className?: string) {
-    const params = queryParams(query);
-    params.set(field, key);
+  function anchor(params: URLSearchParams, name: string, active: boolean, className?: string) {
     return (
-      <a className={className} key={key} href={`?${params}`} aria-current={active ? 'true' : undefined}>
+      <a className={className} key={name} href={`?${params}`} aria-current={active ? 'true' : undefined}>
         {active ? <strong>{name}</strong> : name}
       </a>
     );
+  }
+  function link(field: string, key: string, name: string, active: boolean, className?: string) {
+    return anchor(queryParams({ ...query, [field]: key }), name, active, className);
+  }
+  /** A choice that the next visit begins with. */
+  function lasting(field: string, key: string, name: string, active: boolean) {
+    return anchor(queryParams({ ...query, [field]: key, [keepName]: field }), name, active);
+  }
+  /** Adds the key to those of its field, or takes it out again. */
+  function toggle(field: string, key: string, name: string, active: boolean) {
+    const params = queryParams(query);
+    if (params.has(field, key)) params.delete(field, key);
+    else params.append(field, key);
+    return anchor(params, name, active);
   }
   return (
     <>
       <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
+      {trading && (
+        <p className="choices">
+          Prices
+          {lasting('prices', 'live', 'Live', !lastClose)}
+          {lasting('prices', 'close', 'Last close', lastClose)}
+        </p>
+      )}
       {live && <Live {...live} />}
+      {moved && <Moved {...moved} total={total.value} />}
       {unknown.length > 0 && (
         <p>
           Nobody knows yet what {unknown.join(', ')} {unknown.length > 1 ? 'hold' : 'holds'}, so the figures of today
@@ -108,22 +168,12 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           ))}
         </dl>
       )}
-      {held && (
+      {held && !hidden.length && (
         <section aria-label="Returns">
           <h2>Returns</h2>
           <p className="choices">
             Compared with
-            {rivals.map(({ symbol, name }) => {
-              const shown = compared.some((one) => one.symbol === symbol);
-              const params = queryParams(query);
-              if (shown) params.append('without', symbol);
-              else params.delete('without', symbol);
-              return (
-                <a key={symbol} href={`?${params}`} aria-current={shown ? 'true' : undefined}>
-                  {shown ? <strong>{name}</strong> : name}
-                </a>
-              );
-            })}
+            {rivals.map((one) => toggle('without', one.symbol, one.name, compared.includes(one)))}
           </p>
           <Table<typeof today | (typeof returns)[number]>
             fixed
@@ -150,13 +200,25 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         {link('group', 'all', 'All', all, 'wide-only')}
       </nav>
       <nav aria-label="Rows" className="choices">
-        {Object.entries(modes).map(([key, name]) => link('rows', key, name, key === mode))}
+        {Object.entries(modes).map(([key, name]) => lasting('rows', key, name, key === mode))}
       </nav>
+      {kinds.length > 0 && (
+        <p className="choices">
+          Hide
+          {kinds.map((kind) => toggle('hide', kind, kind, hidden.includes(kind)))}
+        </p>
+      )}
+      {hidden.length > 0 && (
+        <p>
+          Hidden: {hidden.join(', ')}. The figures leave {hidden.length > 1 ? 'these kinds' : 'this kind'} out
+          {hidden.length === kinds.length ? ', so only the cash is left' : ''}. The returns can’t, so they aren’t shown.
+        </p>
+      )}
       <Table<Row>
         sections={held ? sections : []}
         total={held ? total : null}
         query={query}
-        pinLast={mode !== 'kind'}
+        pinLast={mode === 'account' || mode === 'symbol'}
         columns={[
           {
             key: 'symbol',
@@ -185,8 +247,9 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       />
       {held && (all || group === groups[0]) && (
         <p>
-          In a sum, the day is a percent of holdings and cash, and the parts before and since the open are a percent of
-          the holdings that have them.
+          In a sum, the day{' '}
+          {hidden.length ? 'has no percent while a kind is hidden' : 'is a percent of holdings and cash'}, and the parts
+          before and since the open are a percent of the holdings that have them.
         </p>
       )}
       {held && (

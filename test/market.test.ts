@@ -147,3 +147,25 @@ test('a suspect quote is lost, or one in another currency than its file or of no
     ['ZQCC', quote],
   ]);
 });
+
+test('a bad price reaches the page or a good quote without an open is lost', async (t) => {
+  const folder = market(t);
+  const quote = { last: 51, at: `${last}T15:00:00Z`, day: last, previous: 50, previous_day: first, currency: 'USD' };
+  const files = new Map([
+    ['SPY', { ...collector, rows: [] }],
+    ['ZQAA', null],
+    ['ZQBB', null],
+  ]);
+  const ZQAA = { ...quote, open: null };
+  const invalid = [0, -1, '5'];
+  for (const field of ['last', 'previous', 'open']) {
+    for (const price of field === 'open' ? invalid : [...invalid, null, undefined]) {
+      const SPY = { ...quote, [field]: price };
+      writeFileSync(join(folder, 'quotes.json'), JSON.stringify({ quotes: { SPY, ZQAA, ZQBB: quote } }));
+      assert.deepEqual(await quotes(folder, files), [
+        ['ZQAA', ZQAA],
+        ['ZQBB', quote],
+      ]);
+    }
+  }
+});

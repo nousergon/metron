@@ -161,14 +161,15 @@ export async function about(folder: string) {
   return symbols && { symbols };
 }
 
-/** The quotes of the symbols in `files`, without one in another currency than the prices of its file. */
+/** Quotes with valid prices for symbols in `files`, in the currency of their history if known. */
 export async function quotes(folder: string, files: ReadonlyMap<string, History | null>, saved?: SavedQuotes) {
   const quotes = saved?.quotes ?? (await entries<Quote>(folder, 'quotes.json', 'quotes'));
   return (
     quotes &&
-    Object.entries(quotes).filter(([symbol, { currency }]) => {
+    Object.entries(quotes).filter(([symbol, quote]) => {
+      if (!hasPrices(quote)) return false;
       const file = files.get(symbol);
-      return file ? file.currency === currency : files.has(symbol);
+      return file ? file.currency === quote.currency : files.has(symbol);
     })
   );
 }

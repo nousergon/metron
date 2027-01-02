@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { againstBroker } from '../src/core/against-broker.ts';
+import { againstBroker, totalAgainstBroker } from '../src/core/against-broker.ts';
 import type { Statement } from '../src/data/statement.ts';
 
 const day = '2028-05-02';
@@ -108,4 +108,36 @@ test('a partial cost or costs in different currencies are compared, or zero is l
     assert.equal(results([held], { trades: partial })[2], 'ZQA cost  30 unknown');
   }
   assert.equal(results([{ ...one, cost: 0 }], { trades: [{ ...transfer, costPerShare: 0 }] })[2], 'ZQA cost 0 0 same');
+});
+
+test('missing cash is not noticed, or a total that nobody knows is a difference', () => {
+  const statement: Statement = {
+    type: 'statement',
+    source: 'file',
+    day,
+    account: { id: 'ZQ1', portfolio: 'ZQMAIN', name: 'ZQ One', taxType: null },
+    holdings: { complete: true, rows: [{ ...held, value: 50 }] },
+    cash: [
+      { currency: 'USD', amount: 10 },
+      { currency: 'SEK', amount: 100 },
+    ],
+    total: { currency: 'USD', amount: 70 },
+    transactions: [],
+    openLots: { complete: false, rows: [] },
+    closedLots: [],
+  };
+  const rates = { SEK: 0.1 };
+  const result = (change: Partial<Statement>, of: Record<string, number> = rates) =>
+    totalAgainstBroker({ ...statement, ...change }, of);
+  assert.equal(result({}), 'same');
+  assert.equal(result({ total: { currency: 'SEK', amount: 700 } }), 'same');
+  assert.equal(result({ cash: [{ currency: 'USD', amount: 10 }] }), 'different');
+  for (const unknown of [
+    { total: null },
+    { cash: null },
+    { holdings: { complete: false, rows: [] } },
+    { holdings: { complete: true, rows: [{ ...held, value: null }] } },
+  ])
+    assert.equal(result(unknown), 'unknown', JSON.stringify(unknown));
+  assert.equal(result({}, {}), 'unknown');
 });

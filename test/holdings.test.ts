@@ -12,6 +12,7 @@ import * as list from '../src/features/list.ts';
 import { calculate as performance } from '../src/features/performance/calculate.ts';
 import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
+import { chosen } from '../src/web/view.ts';
 import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
@@ -35,9 +36,11 @@ export { groups } from './src/features/holdings/groups/list.ts';`,
 assert.ok(bundle);
 const module = { exports: {} };
 const load = createRequire(import.meta.url);
+const cookies = new Map<string, { value: string }>();
 // Static rendering runs no effects and has no Next router.
 new Function('module', 'require', bundle)(module, (name: string) => {
   if (name.endsWith('/features/list.ts')) return list;
+  if (name === 'next/headers') return { cookies: async () => cookies };
   return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
 });
 const { Page, Holding, Holdings, refreshPauseMs, Table, groups } = module.exports as {
@@ -267,6 +270,57 @@ test('a holding without a quote of today passes for live, or nobody can see whic
   });
   assert.match(whole(data), /<summary>Quotes of today for <span>53\.3%<\/span> of the value of the holdings\.</);
   assert.equal(calculate({ ...data, market: { ...data.market, now: '2030-01-02T17:00:00-05:00' } }).live, null);
+});
+
+test('the range of the change adds up the holdings as if they moved together, or ignores the age of the quotes', () => {
+  const days = Array.from({ length: 61 }, (_, i) => new Date(Date.UTC(2029, 9, 1 + i)).toISOString().slice(0, 10));
+  // It gains and loses a tenth in turn, or the other way round.
+  const closes = (first: number) =>
+    days.map((day, i) => ({ day, close: 10 * (1 + first) ** Math.ceil(i / 2) * (1 - first) ** Math.floor(i / 2) }));
+  const histories = { ZQA: closes(0.1), ZQB: closes(-0.1), ZQC: closes(0.1).slice(1), ZQD: closes(0.1) };
+  const at = '2030-01-02T10:58:00-05:00';
+  const quote = { day: '2030-01-02', last: 10, previous: 10, at };
+  const early = { ...quote, at: '2030-01-02T10:13:00-05:00' };
+  const range = (symbols: string[], now = '11:13') =>
+    calculate({
+      holdings: symbols.map((symbol) => ({ account: 'ZQ1', symbol, currency: 'USD', quantity: 1 })),
+      history: { accounts: {}, transactions: [] },
+      market: {
+        now: `2030-01-02T${now}:00-05:00`,
+        indexQuote: quote,
+        indexHistory: histories.ZQA,
+        quotes: {
+          ZQA: quote,
+          ZQB: quote,
+          ZQC: quote,
+          ZQD: early,
+          ZQE: { ...quote, at: null },
+          ZQF: { ...quote, at: 'soon' },
+        },
+        histories,
+        closes: {},
+        rates: {},
+      },
+    }).moved;
+  const one = {
+    minutes: 15,
+    dollars: 1.96 * Math.sqrt(60 / 59) * Math.sqrt(15 / 390),
+    withoutTime: [],
+    withoutPrices: [],
+  };
+  same(range(['ZQA']), one);
+  same(range(['ZQA'], '11:58'), { ...one, minutes: 60, dollars: 2 * one.dollars });
+  same(range(['ZQA', 'ZQB']), { ...one, dollars: 0 });
+  same(range(['ZQA', 'ZQC']), { ...one, withoutPrices: ['ZQC'] });
+  same(range(['ZQA', 'ZQD']), { ...one, minutes: 60, dollars: one.dollars * (1 + 2) });
+  // The oldest quote is that of a holding that isn't counted.
+  histories.ZQD = histories.ZQD.slice(1);
+  same(range(['ZQA', 'ZQD']), { ...one, minutes: 60, withoutPrices: ['ZQD'] });
+  same(range(['ZQA', 'ZQE', 'ZQF']), { ...one, withoutTime: ['ZQE', 'ZQF'] });
+  same(range(['ZQC']), { minutes: 15, dollars: null, withoutPrices: ['ZQC'] });
+  same(range(['ZQE']), { minutes: null, dollars: null, withoutTime: ['ZQE'] });
+  assert.equal(range(['ZQA'], '17:00'), null);
+  assert.match(whole(), /The quotes are up to 2 minutes old\..* can have moved by ±<span>\$[\d.]+<\/span>/);
 });
 
 test('the lead over the S&P 500 is the difference to SPY that the page Performance shows', () => {
@@ -613,6 +667,28 @@ test('repeated account parameters filter holdings and carry only known names in 
   assert.doesNotMatch(html, /ZQUNKNOWN/);
 });
 
+test('the last choice of rows and prices is gone on the next visit, or wins over the address', async (t) => {
+  const feature = list.findFeature(list.features, 'holdings');
+  assert.ok(feature);
+  t.mock.method(feature, 'page', async () => ({ default: Holdings }));
+  t.after(() => cookies.clear());
+  const visit = async (query: Query) => {
+    const page = await Page({ params: Promise.resolve({}), searchParams: Promise.resolve(query) });
+    const stream = await renderToReadableStream(page);
+    await stream.allReady;
+    return text(stream);
+  };
+  for (const link of ['rows=sector&keep=rows', 'prices=close&keep=prices']) {
+    const choice = chosen(new URL(`http://zq.example/holdings?${link}`));
+    assert.ok(choice);
+    cookies.set(choice.name, { value: choice.value });
+  }
+  const html = await visit({});
+  assert.match(html, /<strong>Last close<.*<strong>By sector</);
+  assert.deepEqual(choice(html, 'Position'), { rows: 'sector', prices: 'close', group: 'position' });
+  assert.match(await visit({ rows: 'kind' }), /<strong>Last close<.*<strong>By kind</);
+});
+
 test('holding links preserve selected accounts without reflecting rejected symbols', async (t) => {
   const feature = list.findFeature(list.features, 'holding');
   assert.ok(feature);
@@ -857,7 +933,7 @@ test('combined views neither duplicate symbols nor drop cash or position value',
   const data = { ...sample, holdings: [...sample.holdings, { ...first, account: other.account, quantity: 2 }] };
   const cents = (value: number) => Math.round(value * 100);
   const expected = cents(amount(calculate(data).total?.value));
-  for (const mode of ['account', 'symbol', 'kind'] as const) {
+  for (const mode of ['account', 'symbol', 'kind', 'sector'] as const) {
     const { sections, total } = calculate(data, mode);
     const rows = sections.flatMap((section) => section.rows);
     assert.equal(cents(rows.reduce((sum, row) => sum + amount(row.value), 0)), expected);
@@ -877,11 +953,107 @@ test('combined views neither duplicate symbols nor drop cash or position value',
     const matching: Row[] = rows.filter(({ name }) => name === first.symbol);
     assert.equal(matching.length, mode === 'account' ? 2 : 1);
     if (mode !== 'account') assert.equal(matching[0]?.shares, first.quantity + 2);
-    if (mode === 'kind')
-      assert.ok(
-        sections.find(({ heading }) => heading.name === first.kind)?.rows.some((row) => row.name === first.symbol),
-      );
+    const named: string | undefined = { kind: first.kind, sector: 'Technology', account: '', symbol: '' }[mode];
+    if (named)
+      assert.ok(sections.find(({ heading }) => heading.name === named)?.rows.some((row) => row.name === first.symbol));
   }
+});
+
+test('the largest sector is first, one without a value comes after them, and no sector is last before the cash', () => {
+  const [holding] = sample.holdings;
+  const quote = sample.market.quotes?.ZQA;
+  assert.ok(holding && quote);
+  const values = { ZQX: 30, ZQY: 50, ZQZ: 20, ZQN: 90, ZQM: 0 };
+  const data = {
+    ...sample,
+    holdings: Object.entries(values).map(([symbol, quantity]) => ({ ...holding, symbol, quantity: quantity || 1 })),
+    market: {
+      ...sample.market,
+      closes: {},
+      quotes: Object.fromEntries(
+        Object.entries(values).flatMap(([symbol, value]) =>
+          value ? [[symbol, { ...quote, previous: 1, last: 1 }]] : [],
+        ),
+      ),
+    },
+    portfolio: {
+      ...sample.portfolio,
+      securities: {
+        ZQM: { kind: 'stock', sector: 'Energy' },
+        ZQZ: { kind: 'stock', sector: 'Industrials' },
+        ZQX: { kind: 'stock', sector: 'Technology' },
+        ZQY: { kind: 'stock', sector: 'Technology' },
+        ZQN: { kind: 'fund', sector: null },
+      },
+    },
+  };
+  const names = calculate(data, 'sector').sections.map(({ heading }) => heading.name);
+  assert.deepEqual(names, ['Technology', 'Industrials', 'Energy', 'No sector', 'Cash balances']);
+  // A sort is inside a sector, and the sectors stay where they are.
+  const rows = (direction: string) => {
+    const html = render(data, { rows: 'sector', sort: 'value', direction }).split('<table')[1] ?? '';
+    return [...html.matchAll(/>(Technology|Industrials|ZQ[XYZ])</g)]
+      .map(([, name]) => name)
+      .filter((name, i, all) => all.indexOf(name) === i);
+  };
+  assert.deepEqual(rows('asc'), ['Technology', 'ZQX', 'ZQY', 'Industrials', 'ZQZ']);
+  assert.deepEqual(rows('desc'), ['Technology', 'ZQY', 'ZQX', 'Industrials', 'ZQZ']);
+});
+
+test('the page at the last close is the one that the evening would show, and only an open market has the choice', () => {
+  const query = { rows: 'kind', group: 'position', sort: 'value', direction: 'desc', accounts: ['ZQ1', 'ZQ2'] };
+  const closing = { ...query, prices: 'close' };
+  assert.deepEqual(choice(whole(sample, query), 'Last close'), { ...closing, keep: 'prices' });
+  const html = whole(sample, closing);
+  const market = { ...sample.market, quotes: null, indexQuote: null };
+  const evening = { ...sample, market };
+  const choices = /<p class="choices">Prices.*?<\/p>/;
+  const same = (page: string) =>
+    page.replace(choices, '').replaceAll('prices=close&amp;', '').replaceAll('&amp;prices=close', '');
+  assert.equal(same(html), whole(evening, query));
+  assert.match(html, /<p>Closing prices of /);
+  assert.deepEqual(choice(html, 'Live'), { ...query, prices: 'live', keep: 'prices' });
+  const row = calculate(evening)
+    .sections.flatMap(({ rows }) => rows)
+    .find(({ name }) => name === 'ZQA');
+  const newest = sample.market.histories?.ZQA?.at(-1)?.close;
+  assert.equal(amount(row?.value), amount(newest) * amount(row?.shares));
+  // At another word the page is live. After the close both links are gone, and the address changes nothing.
+  assert.match(whole(sample, { prices: 'zqx' }), /<p>Live prices, /);
+  const late = { ...sample, market: { ...sample.market, now: '2030-01-02T22:00:00Z' } };
+  assert.doesNotMatch(whole(late), choices);
+  assert.equal(whole(late, { prices: 'close' }).replaceAll(/\?prices=close(&amp;)?/g, '?'), whole(late));
+});
+
+test('no figure counts a kind that is hidden, and the returns, which would, are not shown', () => {
+  const everything = calculate(sample);
+  const rows = (result: typeof everything) => result.sections.flatMap((section) => section.rows);
+  const cents = (value: unknown) => Math.round(amount(value) * 100);
+  for (const mode of ['account', 'symbol', 'kind', 'sector'] as const) {
+    const result = calculate(sample, mode, ['bond', 'zqx']);
+    assert.deepEqual([result.kinds, result.hidden], [['stock', 'bond', 'fund'], ['bond']]);
+    assert.ok(!rows(result).some(({ name }) => name === 'ZQB'));
+    assert.ok(!result.movers.rows.some(({ name }) => name === 'ZQB'));
+    const bond = rows(everything).find(({ name }) => name === 'ZQB');
+    assert.equal(cents(result.total.value), cents(everything.total.value) - cents(bond?.value));
+    assert.equal(cents(result.total.cash), cents(everything.total.cash));
+    const share = rows(result).reduce((sum, row) => sum + amount(row.weight), 0);
+    assert.ok(Math.abs(share - 1) < 1e-9);
+    // The evening before has the bond in it, and no part of it can be taken out.
+    for (const { dayShare } of [result.total, ...result.sections.map(({ heading }) => heading)])
+      assert.equal((typeof dayShare === 'object' ? dayShare.value : dayShare) ?? null, null);
+  }
+  const all = calculate(sample, 'account', ['stock', 'bond', 'fund']);
+  assert.deepEqual([all.unknown, cents(all.total.value)], [[], cents(everything.total.cash)]);
+
+  const query = { rows: 'kind', group: 'valuation', sort: 'value', direction: 'desc', accounts: ['ZQ1', 'ZQ2'] };
+  const less = choice(whole(sample, query), 'bond');
+  assert.deepEqual(less, { ...query, hide: 'bond' });
+  const html = whole(sample, less);
+  assert.match(html, /Hidden: bond\. The figures leave this kind out\./);
+  assert.doesNotMatch(html, /aria-label="Returns"/);
+  assert.deepEqual(follow(html.match(/href="([^"]+)" aria-current="true"><strong>bond</)?.[1]), query);
+  assert.match(whole(sample, { hide: ['stock', 'bond', 'fund'] }), /so only the cash is left.*>Cash</);
 });
 
 test('a registered group renders its total and switching links retain grouping and sorting', () => {
@@ -895,9 +1067,10 @@ test('a registered group renders its total and switching links retain grouping a
   });
   try {
     const query = { sort: 'value', direction: 'desc', tag: ['ZQ&', 'ZQ+'] };
-    const kind = choice(render(sample, query), 'By kind');
+    const kind = { ...query, rows: 'kind' };
+    assert.deepEqual(choice(render(sample, query), 'By kind'), { ...kind, keep: 'rows' });
     const chosen = choice(render(sample, kind), 'ZQExtra');
-    assert.deepEqual(chosen, { ...query, rows: 'kind', group: 'zqextra' });
+    assert.deepEqual(chosen, { ...kind, group: 'zqextra' });
     const html = render(sample, chosen);
     assert.equal(
       columnLinks(html)
@@ -945,7 +1118,7 @@ test('each view shows one combined move and counts a partial symbol once', () =>
     holdings: [{ ...first, quantity: 2 }, second],
     market: { ...sample.market, quotes: { [first.symbol]: { ...quote, previous: 10, last: 11 } } },
   };
-  for (const rows of ['account', 'symbol', 'kind']) {
+  for (const rows of ['account', 'symbol', 'kind', 'sector']) {
     const moves = render(data, { rows }).split('</table>')[1]?.split('</section>')[0];
     assert.ok(moves);
     assert.deepEqual(moves.match(/<dt>.*?<\/dt>/g), [`<dt>${first.symbol}</dt>`]);
