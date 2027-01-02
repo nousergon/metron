@@ -73,6 +73,7 @@ function accountReturns({ history, market, freshness }: Input, accounts: Readonl
 
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind', sector: 'By sector' };
 const noSector = 'No sector';
+const kindOf = (row: Row) => row.kind || 'Unknown';
 
 /** How much of the value comes from a quote of today, and why the rest doesn't. Null while nothing is live. */
 function liveShare(held: readonly Row[], at: string | null) {
@@ -103,6 +104,7 @@ function movers(symbols: readonly Row[]) {
 export function calculate(
   { holdings, market, history, freshness, reports, portfolio }: Input,
   mode: keyof typeof modes = 'account',
+  hide: readonly string[] = [],
 ) {
   const current = pricesNow(market);
   const { prices, ...status } = current;
@@ -118,7 +120,14 @@ export function calculate(
 
   // The prices and the evenings can both lag the actual market date.
   const chosen = byAccountRows(holdings, history, freshness);
-  const valued = chosen.filter((one) => one.sharesKnown);
+  const known = chosen.filter((one) => one.sharesKnown);
+  const kinds = [...new Set(known.flatMap(({ rows }) => rows.slice(0, -1).map(kindOf)))];
+  const hidden = kinds.filter((kind) => hide.includes(kind));
+  // The last row is the cash, which can't be hidden.
+  const valued = known.map((one) => ({
+    ...one,
+    rows: one.rows.filter((row, index) => index === one.rows.length - 1 || !hidden.includes(kindOf(row))),
+  }));
   const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
   const accounts = new Set(chosen.map((one) => one.account));
   const { recorded = history.accounts } = history;
@@ -128,7 +137,9 @@ export function calculate(
     const evening = evenings?.findLast(
       ({ day, holdings }) => holdings != null && !!day && !!status.day && day < status.day,
     );
-    const previous = evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
+    // An evening has one value for all holdings, so nothing can be left out of it.
+    const previous =
+      !hidden.length && evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
     const title = heading(account, rows, previous);
     if (stale) title.note = stale;
@@ -166,7 +177,7 @@ export function calculate(
     if (mode === 'symbol') sections = [{ heading: { ...total, name: modes.symbol }, rows: [...symbols, cash] }];
     else {
       const groupOf = (row: Row) =>
-        mode === 'kind' ? row.kind || 'Unknown' : own(portfolio?.securities, row.name)?.sector || noSector;
+        mode === 'kind' ? kindOf(row) : own(portfolio?.securities, row.name)?.sector || noSector;
       sections = Array.from(Map.groupBy(symbols, groupOf), ([name, rows]) => {
         const positions = rows.flatMap((row) => bySymbol.get(row.name) ?? [row]);
         return { heading: heading(name, positions, null), rows };
@@ -190,6 +201,9 @@ export function calculate(
     status,
     /** The accounts that nothing here counts, except the returns, which come from the evenings. */
     unknown,
+    /** The kinds that are held, and those of them that no figure here counts. */
+    kinds,
+    hidden,
     funds,
     sections,
     total,
