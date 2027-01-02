@@ -1,5 +1,6 @@
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
+import { tradingDays } from '../../core/trading-days.ts';
 import { own, type ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
 import { betweenEvenings } from '../../parts/between-evenings.ts';
@@ -137,11 +138,16 @@ export function calculate(
   const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
   const accounts = new Set(chosen.map((one) => one.account));
   const { recorded = history.accounts } = history;
+  // The percent of the day starts from the evening of this day alone. Any other is before or after some of the change.
+  const pricesDay = status.day ?? '';
+  const dayBefore = freshness && tradingDays(freshness.tradingDays.filter((day) => day < pricesDay)).last;
+  const missed = figure(null, `The evening of ${dayBefore} is missing, so the day has no percent.`);
+  let someMissed = false;
   let previousTotal: number | null = 0;
   let sections = valued.map(({ account, rows, stale }) => {
     const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
     const evening = evenings?.findLast(
-      ({ day, holdings }) => holdings != null && !!day && !!status.day && day < status.day,
+      ({ day, holdings }) => holdings != null && !!day && (freshness ? day === dayBefore : day < pricesDay),
     );
     // An evening has one value for all holdings, so nothing can be left out of it.
     const previous =
@@ -149,6 +155,10 @@ export function calculate(
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
     const title = heading(account, rows, previous);
     if (stale) title.note = stale;
+    if (!evening && dayBefore && !hidden.length) {
+      title.dayShare = missed;
+      someMissed = true;
+    }
     return { heading: title, rows };
   });
   const all = sections.flatMap(({ heading, rows }) =>
@@ -162,6 +172,7 @@ export function calculate(
     holdings: subtotal(false),
     cash: subtotal(true),
   };
+  if (someMissed) total.dayShare = missed;
   const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
   const bySymbol = Map.groupBy(held, (row) => row.name);
   const symbols = Array.from(bySymbol, ([name, rows]) => {
