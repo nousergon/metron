@@ -1,13 +1,7 @@
-import type { Figure } from '../../parts/table.tsx';
+import { line } from '../../parts/named.ts';
 import type { Data } from '../types.ts';
 import { calculate, type Row } from './calculate.ts';
 import { stockGroups } from './groups/list.ts';
-
-function line(name: string, subject: string | null, figure: Figure | undefined) {
-  if (figure === undefined) return { name, subject, value: null, reason: 'Not calculated.' };
-  if (typeof figure === 'number') return { name, subject, value: figure };
-  return { name, subject, value: figure.value, reason: figure.reason };
-}
 
 function both(row: Row, subject: string | null) {
   return [

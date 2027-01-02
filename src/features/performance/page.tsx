@@ -1,19 +1,21 @@
 import { figure as known } from '../../parts/figures.ts';
-import { Table, writeFigure } from '../../parts/table.tsx';
+import { type Figure, Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
-import { calculate, defaultSpan, minimumRiskDays, spans } from './calculate.ts';
+import { calculate, defaultSpan, moneyAndRisk, spans, yearFigure } from './calculate.ts';
 import { Growth, Money, Rolling } from './charts.tsx';
 import type { PerformanceProps } from './feature.ts';
 import { Why } from './why.tsx';
 
 const indexReason = 'SPY prices do not cover the full span.';
 
-function figure(
-  value: number | null | undefined,
-  reason: string,
-  format: Parameters<typeof writeFigure>[1] = 'percent',
-) {
-  return writeFigure(value != null && Number.isFinite(value) ? value : { value: null, reason, reported: true }, format);
+type Format = Parameters<typeof writeFigure>[1];
+
+function write(one: Figure, format: Format = 'percent') {
+  return writeFigure(typeof one === 'number' ? one : { ...one, reported: true }, format);
+}
+
+function figure(value: number | null | undefined, reason: string, format?: Format) {
+  return write(known(value, reason), format);
 }
 
 type Year = ReturnType<typeof calculate>['years'][number];
@@ -40,10 +42,9 @@ function Years({ years }: { years: Year[] }) {
         </tr>
       </thead>
       {years.map((row) => {
-        const reason = row.reason ?? 'Account value unavailable.';
         const cells = amounts.map(([key, title, format]) => ({
           title,
-          written: figure(key === 'outsideMoney' && row.reason ? null : row[key], reason, format),
+          written: write(yearFigure(row, key), format),
         }));
         return (
           <tbody key={row.year}>
@@ -60,9 +61,9 @@ function Years({ years }: { years: Year[] }) {
                 </td>
               ))}
               <td>
-                {figure(row.afterCosts, reason)}
+                {write(yearFigure(row, 'afterCosts'))}
                 {row.afterCosts === null && row.holdingsAlone !== null && (
-                  <div>Holdings alone {figure(row.holdingsAlone, reason)}</div>
+                  <div>Holdings alone {write(yearFigure(row, 'holdingsAlone'))}</div>
                 )}
               </td>
               <td>{figure(row.index, indexReason)}</td>
@@ -131,9 +132,8 @@ function Evenings({ rows, count, query }: { rows: Evening[]; count: number } & P
 export default function Performance({ query, ...data }: PerformanceProps) {
   const span = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
   const all = calculate(data, span);
-  const { result, years, index, growth, money, rolling, evenings, eveningCount, difference, risk, reason } = all;
-  const unavailable = result ? result.reason : (reason ?? 'Need at least two complete evenings.');
-  const riskReason = unavailable ?? (!risk ? `Need a span of at least ${minimumRiskDays} days.` : null);
+  const { result, years, index, growth, money, rolling, evenings, eveningCount, difference, reason } = all;
+  const { unavailable, moneyWeighted, risks } = moneyAndRisk(all);
   const after = result?.afterCosts;
   return (
     <>
@@ -171,7 +171,7 @@ export default function Performance({ query, ...data }: PerformanceProps) {
       <dl className="metron-table">
         <div>
           <dt>Return for the money paid in</dt>
-          <dd>{figure(result?.moneyWeighted, unavailable ?? 'No money-weighted rate could be determined.')}</dd>
+          <dd>{write(moneyWeighted)}</dd>
           <dd>
             <small>It also reflects when you paid money in.</small>
           </dd>
@@ -198,37 +198,10 @@ export default function Performance({ query, ...data }: PerformanceProps) {
       <Rolling {...rolling} reason={unavailable} />
       <h2>Risk</h2>
       <dl className="metron-table">
-        {(
-          [
-            [
-              'Volatility',
-              risk?.volatility,
-              'percent',
-              'How widely returns vary, per year.',
-              'Need 30 days and two returns.',
-            ],
-            ['Worst fall', risk?.worstFall, 'percent', 'Largest drop from a previous high.', ''],
-            [
-              'Sharpe',
-              risk?.sharpe,
-              'ratio',
-              'Return relative to volatility.',
-              'Need 30 days and variation in daily returns.',
-            ],
-            ['Sortino', risk?.sortino, 'ratio', 'Return relative to downside risk.', 'Need 30 days and a loss.'],
-            ['Worst tail', risk?.worstTail, 'percent', 'Average loss on the worst 5% of days.', ''],
-            [
-              'Sharpe probability',
-              risk?.sharpeProbability,
-              'percent',
-              'Estimated chance the true Sharpe ratio is positive.',
-              'Need 30 daily returns with variation.',
-            ],
-          ] as const
-        ).map(([title, value, format, meaning, missing]) => (
+        {risks.map(({ title, format, meaning, figure }) => (
           <div key={title}>
             <dt>{title}</dt>
-            <dd>{figure(value, riskReason ?? missing, format)}</dd>
+            <dd>{write(figure, format)}</dd>
             <dd>
               <small>{meaning}</small>
             </dd>
