@@ -97,11 +97,13 @@ function Exposures({ exposures }: Pick<Result, 'exposures'>) {
 }
 
 export default function Risk({ query: _, ...data }: RiskProps) {
-  const { from, to, missing, withoutShares, withoutValue, withoutPrices, leftOutShare, result } = calculate(data);
-  // How much these are worth is unknown, so it may be a large part.
+  const { from, to, missing, withoutShares, stale, withoutValue, withoutPrices, leftOutShare, result } =
+    calculate(data);
+  // How much these change is unknown, so it may be a lot.
   const unknown = (
     <>
       {withoutShares.length > 0 && <p>Left out, because the shares are unknown: {withoutShares.join(', ')}.</p>}
+      {stale.length > 0 && <p>The newest known shares are from before the last days of trading: {stale.join(', ')}.</p>}
       {withoutValue.length > 0 && <p>Left out, because the value is unknown: {withoutValue.join(', ')}.</p>}
     </>
   );

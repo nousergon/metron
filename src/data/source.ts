@@ -35,7 +35,39 @@ function record<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
   return Object.assign(Object.create(null), Object.fromEntries(entries));
 }
 
-export async function source(stored: readonly StoredAccount[], { market, now }: { market: string; now: string }) {
+export class SnapshotError extends Error {}
+
+/** An account as it was known in the evening of a day. What came later is left out. */
+function until(day: string, one: StoredAccount): StoredAccount {
+  const { statement, holdingsDay } = one;
+  // Only the newest holdings are stored, so those of an earlier day can't be told from a later or an incomplete list.
+  if (!statement?.holdings.complete || holdingsDay === null || holdingsDay > day) {
+    throw new SnapshotError('The holdings of an account are incomplete or newer than the last close');
+  }
+  return {
+    ...one,
+    statement: {
+      ...statement,
+      transactions: statement.transactions.filter(({ date }) => date <= day),
+      closedLots: statement.closedLots.filter(({ closed }) => closed <= day),
+    },
+    counted: one.counted.filter(({ date }) => date <= day),
+    evenings: one.evenings.filter((evening) => evening.day <= day),
+  };
+}
+
+/**
+ * Without a time, it is the evening of the index's last close: no quotes, and nothing of a later day. The filings have
+ * no such limit.
+ */
+export async function source(all: readonly StoredAccount[], { market, now }: { market: string; now?: string }) {
+  const indexFile = await history(market, index);
+  const indexHistory = indexFile?.rows;
+  const lastClose = indexHistory?.at(-1)?.day;
+  if (!indexHistory || !lastClose) throw new Error('Missing prices of the index');
+  const stored = now ? all : all.map((one) => until(lastClose, one));
+  const known = <T extends { rows: { day: string }[] }>(file: T | null): T | null =>
+    file && !now ? { ...file, rows: file.rows.filter(({ day }) => day <= lastClose) } : file;
   const accounts = named(stored);
   const of = <T>(rows: (one: StoredAccount) => readonly T[] | undefined) =>
     accounts.flatMap(([account, one]) => (rows(one) ?? []).map((row) => ({ ...row, account })));
@@ -50,10 +82,10 @@ export async function source(stored: readonly StoredAccount[], { market, now }: 
   ]);
 
   const uses = [...held, ...lots, ...traded, ...indexFunds, ...factorFunds];
-  const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], (symbol) => history(market, symbol));
-  const indexHistory = files.get(index)?.rows;
-  if (!indexHistory?.length) throw new Error('Missing prices of the index');
-  const quoted = new Map(await quotes(market, files));
+  const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
+    known(await history(market, symbol)),
+  );
+  const quoted = new Map(now ? await quotes(market, files) : []);
   // The calculations know a stock by its symbol alone. One that is stored in another currency than that of its prices
   // may be another listing, and they would value both at the same price.
   const unlike = new Set(
@@ -71,10 +103,13 @@ export async function source(stored: readonly StoredAccount[], { market, now }: 
     ...stored.flatMap(({ statement }) => (statement?.cash ?? []).map(({ currency }) => currency)),
   ].filter((currency) => currency !== 'USD');
   // A rate that no value may use is a gap, as on a day without one.
-  const rates = Array.from(await readAll(currencies, (currency) => rate(market, currency)), ([currency, file]) => {
-    const rows = (file?.rows ?? []).filter(({ close }) => rateOf(currency, { [currency]: close }) !== null);
-    return [currency, rows.map(({ day, close }) => [day, close] as const)] as const;
-  });
+  const rates = Array.from(
+    await readAll(currencies, async (currency) => known(await rate(market, currency))),
+    ([currency, file]) => {
+      const rows = (file?.rows ?? []).filter(({ close }) => rateOf(currency, { [currency]: close }) !== null);
+      return [currency, rows.map(({ day, close }) => [day, close] as const)] as const;
+    },
+  );
 
   const days = new Map(
     accounts.flatMap(([name, { holdingsDay }]) => (holdingsDay === null ? [] : [[name, holdingsDay] as const])),
@@ -114,7 +149,8 @@ export async function source(stored: readonly StoredAccount[], { market, now }: 
     holdings,
     history: counted,
     market: {
-      now,
+      // After the close in New York on that day, in summer and in winter.
+      now: now ?? `${lastClose}T23:00:00Z`,
       closes: record(
         histories.flatMap(([symbol, rows]) =>
           rows.slice(-1).map(({ day, close }) => [symbol, { day, close }] as const),

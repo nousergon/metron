@@ -36,11 +36,14 @@ const indexHistory = sample.portfolio.indexHistory;
 const days = indexHistory.map(({ day }) => day);
 const holding = { account: 'ZQ1', symbol: 'ZQA', quantity: 1, cost: null, currency: 'USD', kind: 'stock' };
 
+const sharesAsOf = { ZQ1: '2029-12-31', ZQ2: '2029-12-31' };
+const current = { ...sample, freshness: { ...sample.freshness, sharesAsOf } };
+
 /** The sample's market with other prices for some symbols, and one share of each of them. */
 function held(histories: Record<string, Rows>, currency = 'USD'): Input {
   const symbols = Object.keys(histories);
   return {
-    ...sample,
+    ...current,
     holdings: symbols.map((symbol) => ({ ...holding, symbol, currency, name: undefined })),
     market: { ...sample.market, quotes: {}, histories: { ...sample.market.histories, ...histories } },
   };
@@ -110,16 +113,27 @@ test('a gap in the prices passes for a day without a move, or a large part is mi
   assert.deepEqual(Object.keys(result?.holdings ?? {}), ['ZQA']);
   assert.ok(leftOutShare > 0.2);
   assert.match(text(data), /^Risk\d+\.\d% of the value of the holdings is not in these figures\./);
-  assert.match(text(sample), /^RiskExpected volatility/);
+  assert.match(text(sample), /^RiskThe newest known shares .*: ZQ2 \(2029-12-27\)\.Expected volatility/);
   const unknown = { ...data, holdings: [...data.holdings, { ...holding, symbol: 'ZQNONE', name: undefined }] };
-  const freshness = { ...sample.freshness, sharesAsOf: { ZQ1: '2029-12-31' } };
+  const freshness = { ...current.freshness, sharesAsOf: { ZQ1: '2029-12-31' } };
   assert.match(text({ ...unknown, freshness }), /^RiskLeft out, .* unknown: ZQ2\.Left out, .* unknown: ZQNONE\./);
+});
+
+test('a broken price or adjustment of one holding takes the whole page down', () => {
+  for (const broken of [{ close: 0 }, { split: 0 }, { spin_off: -1 }, { close: 0, day: days.at(-1) ?? '' }]) {
+    const rows = times(1).map((row) =>
+      row.day === ('day' in broken ? broken.day : days.at(-9)) ? { ...row, ...broken } : row,
+    );
+    const { withoutPrices, withoutValue, result } = calculate(held({ ZQA: times(1), ZQD: rows }));
+    assert.deepEqual([...withoutPrices, ...withoutValue], ['ZQD']);
+    same(result?.exposures.Market, 1);
+  }
 });
 
 test('a factor without prices, or an index too short, still gives figures', () => {
   const histories = { ...sample.market.histories, VLUE: undefined };
-  const without = { ...sample, market: { ...sample.market, histories } };
+  const without = { ...current, market: { ...sample.market, histories } };
   assert.match(text(without), /^RiskThere are no figures, .*: Value \(VLUE\)\.$/);
-  const short = { ...sample, market: { ...sample.market, indexHistory: indexHistory.slice(-252) } };
+  const short = { ...current, market: { ...sample.market, indexHistory: indexHistory.slice(-252) } };
   assert.match(text(short), /no figures, .*: S&P 500 \(SPY\)\.$/);
 });

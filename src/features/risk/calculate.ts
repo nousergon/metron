@@ -1,10 +1,9 @@
 import { rateOn } from '../../core/account-return.ts';
 import { indexLine, type PriceRow } from '../../core/growth.ts';
 import { pricesNow } from '../../core/prices-now.ts';
-import { own } from '../../core/values.ts';
+import { own, values } from '../../core/values.ts';
 import { factorFunds } from '../../data/sample.ts';
-import { sumFigure } from '../../parts/figures.ts';
-import { valuation } from '../../parts/positions.ts';
+import { marketDate, staleShares } from '../../parts/positions.ts';
 import { risk } from '../../risk/calculate.ts';
 import type { RiskProps } from './feature.ts';
 
@@ -42,18 +41,26 @@ export function calculate({ holdings, market, history, freshness }: Omit<RiskPro
     else if (benchmark) missing.push(`${name} (${symbol})`);
   }
 
-  const { securityRows } = valuation(market, pricesNow(market));
-  const rows = securityRows(holdings).map((row, i) => ({ ...row, currency: holdings[i]?.currency ?? '' }));
+  const { prices: quotes } = pricesNow(market);
+  const valued = values({ holdings, closes: market.closes, rates: market.rates, quotes }).holdings;
+  const rows = valued.map(({ symbol, price, value }, i) => ({
+    symbol,
+    currency: holdings[i]?.currency ?? '',
+    value: price && Number.isFinite(value) ? value : null,
+  }));
   const counted: Record<string, number[]> = {};
   const weights: Record<string, number> = {};
   const withoutValue: string[] = [];
   const withoutPrices: string[] = [];
   let all = 0;
   let left = 0;
-  for (const [symbol, held] of Map.groupBy(rows, (row) => row.name)) {
+  for (const [symbol, held] of Map.groupBy(rows, (row) => row.symbol)) {
     // Shares of one symbol in several accounts are one holding.
-    const value = held.length === 1 ? held[0]?.value : sumFigure(held);
-    if (typeof value !== 'number') {
+    const value = held.reduce<number | null>(
+      (sum, one) => (sum === null || one.value === null ? null : sum + one.value),
+      0,
+    );
+    if (value === null) {
       withoutValue.push(symbol);
       continue;
     }
@@ -68,14 +75,18 @@ export function calculate({ holdings, market, history, freshness }: Omit<RiskPro
       left += Math.abs(value);
     }
   }
+  const accounts = Object.keys(history.recorded ?? history.accounts);
+  const staleDay = staleShares(freshness, marketDate.format(new Date(market.now)));
   return {
     from: days[1],
     to: days.at(-1),
     missing,
     // A list of the shares that never came whole is no list at all.
-    withoutShares: Object.keys(history.recorded ?? history.accounts).filter(
-      (account) => own(freshness.sharesAsOf, account) === undefined,
-    ),
+    withoutShares: accounts.filter((account) => own(freshness.sharesAsOf, account) === undefined),
+    stale: accounts.flatMap((account) => {
+      const day = staleDay(account);
+      return day ? [`${account} (${day})`] : [];
+    }),
     withoutValue,
     withoutPrices,
     leftOutShare: all === 0 ? 0 : left / all,
