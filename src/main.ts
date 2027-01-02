@@ -117,7 +117,8 @@ try {
     } else if (command === 'daily-returns') {
       const { data } = await pageData(db, portfolio, market);
       at = 'finding a known return';
-      const { list, counts } = dailyReturns(choose(data.portfolio, []));
+      const tradingDays = data.market.indexHistory.map(({ day }) => day);
+      const { list, counts } = dailyReturns(choose(data.portfolio, []), tradingDays);
       if (!counts.returns) throw new Error();
       lines = [list];
       counted = counts;

@@ -25,7 +25,10 @@ function evenings(...values: (number | null | '-')[]) {
 function returns(accounts: Portfolio['accounts'], transactions: Portfolio['transactions'] = []) {
   const taxTypes = Object.fromEntries(Object.keys(accounts).map((name) => [name, null]));
   const portfolio = { ...sample.portfolio, holdings: [], accounts, taxTypes, transactions };
-  return dailyReturns(choose(portfolio, []));
+  return dailyReturns(
+    choose(portfolio, []),
+    ['02-29', '03-01', '03-02', '03-03', '03-04', '03-05'].map((day) => `2028-${day}`),
+  );
 }
 
 test('a deposit counts as a return, or the reader does not know the list', () => {
@@ -42,6 +45,7 @@ test('a day without a known return is a zero, hides in the return of several day
   const last = [{ start: '2028-03-03', end: '2028-03-04', return: 0.5, estimated: false }];
   const cases: Portfolio['accounts'][] = [
     { ZQ1: evenings(10, null, 20, 30) },
+    { ZQ1: evenings(10, '-', 20, 30) },
     { ZQ1: evenings(10, 0, 20, 30) },
     { ZQ1: evenings(10, -5, 20, 30) },
     { ZQ1: evenings(10, 10, 20, 30), ZQ2: evenings(10, '-', 20, 30) },
@@ -56,7 +60,10 @@ test('a day without a known return is a zero, hides in the return of several day
 
 test('the list has other returns than the performance page, or an order that its reader refuses', () => {
   const choice = choose(sample.portfolio, []);
-  const { list } = dailyReturns(choice);
+  const { list } = dailyReturns(
+    choice,
+    (sample.market.indexHistory ?? []).map(({ day }) => day),
+  );
   const page = new Map(calculate({ ...sample, ...choice }).evenings.map(({ day, change }) => [day, change?.return]));
   let compared = 0;
   for (const [i, one] of list.returns.entries()) {
