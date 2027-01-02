@@ -9,6 +9,7 @@ export type EnteredCost = { account: string; symbol: string; date: string; acqui
 export type OpenLot = {
   account: string;
   symbol: string;
+  currency: string;
   acquired: string | null;
   quantity: number;
   costPerShare: number | null;
@@ -48,7 +49,7 @@ export type Position = {
   meanDaysHeld: number | null;
 };
 
-type Lot = { acquired: string | null; quantity: number; costPerShare: number | null };
+type Lot = Pick<OpenLot, 'currency' | 'acquired' | 'quantity' | 'costPerShare'>;
 type Holding = { account: string; symbol: string; lots: Lot[]; complete: boolean };
 type CashMove = { account: string; currency: string; value: number; holding: Holding | undefined };
 
@@ -125,6 +126,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
         // Without a price the amount is the cost, and the fees are already in it.
         const cost = one.price ? one.quantity * one.price + fees : (one.amount ?? 0);
         add(holdingOf(account, one.symbol).lots, {
+          currency,
           acquired: date,
           quantity: one.quantity,
           costPerShare: cost / one.quantity,
@@ -138,9 +140,10 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
         const perShare = one.price - (one.fees ?? 0) / one.quantity;
         const parts = take(sold.lots, one.quantity);
         if (parts === undefined) sold.complete = false;
-        for (const { acquired, quantity, costPerShare } of parts ?? []) {
+        for (const { acquired, quantity, costPerShare, currency: paid } of parts ?? []) {
           const proceeds = quantity * perShare;
-          const cost = costPerShare === null ? null : quantity * costPerShare;
+          // A cost in another currency than the sale can't be taken from it.
+          const cost = costPerShare === null || paid !== currency ? null : quantity * costPerShare;
           const gain = cost === null ? null : proceeds - cost;
           const part = {
             account,
@@ -175,6 +178,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
             ? { acquired: one.acquired ?? date, costPerShare }
             : enteredCosts.find((it) => it.account === account && it.symbol === symbol && it.date === date);
         add(holdingOf(account, symbol).lots, {
+          currency,
           acquired: known?.acquired ?? null,
           quantity,
           costPerShare: known?.costPerShare ?? null,
@@ -223,9 +227,9 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
       incomplete.push({ account, symbol });
       continue;
     }
-    for (const { acquired, quantity, costPerShare } of held) {
+    for (const { currency, acquired, quantity, costPerShare } of held) {
       const cost = costPerShare === null ? null : quantity * costPerShare;
-      open.push({ account, symbol, acquired, quantity, costPerShare, cost });
+      open.push({ account, symbol, currency, acquired, quantity, costPerShare, cost });
     }
   }
 
@@ -256,14 +260,15 @@ export function positions(result: Pick<Lots, 'open'>, day: string): Position[] {
   }
 
   return [...groups.values()].map((group) => {
-    const [{ account, symbol }] = group;
+    const [{ account, symbol, currency }] = group;
     let shares = 0;
     let cost: number | null = 0;
     let firstDay: string | null = group[0].acquired;
     let shareDays: number | null = 0;
     for (const lot of group) {
       shares += lot.quantity;
-      cost = cost === null || lot.cost === null ? null : cost + lot.cost;
+      // Costs in two currencies have no sum.
+      cost = cost === null || lot.cost === null || lot.currency !== currency ? null : cost + lot.cost;
       if (lot.acquired === null || firstDay === null || shareDays === null) {
         firstDay = null;
         shareDays = null;
