@@ -10,6 +10,7 @@ Everything in tests and samples is invented. Invented symbols start with `ZQ` an
 ## Working here
 
 - Use a branch and a pull request. Run `npm run check` before pushing.
+- A review goes by [these 14 checks](https://github.com/nousergon/nousergon-lib/blob/main/src/nousergon_lib/review-rubric.md). Go through them before you open a pull request.
 - `ARCHITECTURE.md` says what each module owns. Prefer deleting code to adding it.
 - Add a feature in one folder under `src/features/` and one line in `src/features/list.ts`. Keep the description in `feature.ts` and load `page.tsx` lazily.
 - A feature never uses another feature's folder. What two need moves to a shared folder.
