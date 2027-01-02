@@ -14,10 +14,10 @@ import type { Data } from '../src/features/types.ts';
 import type { StoredAccount } from '../src/store/portfolio.ts';
 import { same } from './same.ts';
 
-const days = ['2030-01-02', '2030-01-03'];
+const days: [string, string] = ['2030-01-02', '2030-01-03'];
 const now = '2030-01-03T20:00:00-05:00';
 
-function prices(folder: string, path: string, closes: readonly number[], currency = 'USD', on = days) {
+function prices(folder: string, path: string, closes: readonly number[], currency = 'USD', on: string[] = days) {
   const nothing = closes.map(() => null);
   const bytes = parquetWriteBuffer({
     columnData: [
@@ -72,10 +72,9 @@ function account(id: string, name: string, rows: Row[], transactions: Statement[
       closedLots: [],
     },
     holdingsDay: '2030-01-03',
-    counted: transactions.map((one) => ({ ...one, date: '2030-01-03' })),
     evenings: [
-      { day: '2030-01-02', holdings: 90, cash: 10, shares: {} },
-      { day: '2030-01-03', holdings: null, cash: 20, shares: null },
+      { day: '2030-01-02', holdings: 90, cash: 10, shares: {}, onlyDollars: true },
+      { day: '2030-01-03', holdings: null, cash: 20, shares: null, onlyDollars: true },
     ],
   };
 }
@@ -120,7 +119,6 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
   same(sections[0]?.rows[1], { description: 'ZQ Fund', kind: 'fund', note: 'Broker price' });
   assert.equal(data.market.histories?.ZQOLD?.at(-1)?.close, 8);
   assert.deepEqual(data.portfolio.accounts['ZQ Two']?.[0]?.cash, { USD: 10 });
-  assert.equal(data.history.transactions[0]?.date, '2030-01-03');
   assert.equal(data.portfolio.transactions[0]?.date, '2030-01-02');
   assert.equal(data.portfolio.members, null);
   assert.deepEqual({ ...data.reports }, { ZQA: null, ZQC: null });
@@ -174,7 +172,7 @@ test('a list of transactions goes back in time where the next account begins', a
   const paid = { account: 'ZQ1', kind: 'deposit', currency: 'USD', amount: 5 } as const;
   const stored = ['ZQ1', 'ZQ2'].map((id) => {
     const rows = ['2030-01-02', '2030-01-03'].map((date) => ({ ...paid, key: `${id} ${date}`, date }));
-    return { ...account(id, id, [], rows), counted: rows };
+    return account(id, id, [], rows);
   });
   const { portfolio } = await source(stored, { market: market(t), now });
   const order = ['ZQ1 2030-01-02', 'ZQ2 2030-01-02', 'ZQ1 2030-01-03', 'ZQ2 2030-01-03'];
@@ -183,6 +181,22 @@ test('a list of transactions goes back in time where the next account begins', a
       list,
       order.map((key) => ({ key })),
     );
+});
+
+test('a purchase counts before the evening that has it, or later than that for what was known then', async (t) => {
+  const buy = { account: 'ZQ1', key: 'ZQT1', date: days[0], currency: 'USD', symbol: 'ZQA', quantity: 1, price: 5 };
+  const one = account('ZQ1', 'ZQ One', [row('ZQA', 1)], [{ ...buy, kind: 'buy' }]);
+  const evening = { holdings: 90, cash: 9, shares: {}, onlyDollars: true };
+  const evenings = [
+    { ...evening, day: '2030-01-01' },
+    { ...evening, day: days[0] },
+    { ...evening, day: days[1], cash: 4, shares: { ZQA: 1 } },
+  ];
+  const folder = market(t);
+  for (const moment of [{ now }, {}]) {
+    const { history, portfolio } = await source([{ ...one, evenings }], { market: folder, ...moment });
+    assert.deepEqual([history.transactions[0]?.date, portfolio.transactions[0]?.date], [days[1], days[0]]);
+  }
 });
 
 test('the file of a symbol that nobody holds keeps the portfolio from loading', async (t) => {
@@ -216,7 +230,7 @@ test('a dividend is taxed in the year in which it counts for returns, or at a ra
     { ...paid, key: 'ZQT2', date: '2030-01-03', currency: 'SEK' },
   ];
   const one = account('ZQ1', 'ZQ One', [], dividends);
-  const stored = [{ ...one, counted: one.counted.slice(0, 1) }];
+  const stored = [one];
   async function income() {
     const data = await source(stored, { market: folder, now });
     const { years, leftOut } = tax(data);
@@ -264,8 +278,7 @@ test('figures of an evening use a later price, rate, trade or evening, or holdin
   const grown = {
     ...stored,
     statement: { ...statement, transactions },
-    counted: [...stored.counted, ...transactions.slice(1)],
-    evenings: [...stored.evenings, { day: later, holdings: 90, cash: 50, shares: {} }],
+    evenings: [...stored.evenings, { day: later, holdings: 90, cash: 50, shares: {}, onlyDollars: true }],
   };
   assert.deepEqual(await source([grown], { market: folder }), before);
   for (const wrong of [

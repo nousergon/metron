@@ -81,7 +81,6 @@ async function snapshot(db: PGlite) {
   return {
     evenings: (await db.query<{ day: string; value: number | null }>('select * from evening order by day, account'))
       .rows,
-    transactions: (await db.query('select key, counted_on from "transaction" order by key')).rows,
   };
 }
 
@@ -89,10 +88,9 @@ function equal(actual: unknown, expected: unknown, diagnostic: string) {
   assert.ok(isDeepStrictEqual(actual, expected), diagnostic);
 }
 
-test('a Sunday run takes Friday closes and ignores later prices and transactions', async (t) => {
+test('a Sunday run takes Friday closes and ignores later prices', async (t) => {
   const db = await database(t);
   await takeIn(db, statement());
-  await takeIn(db, statement(account, [holding], [deposit, { ...deposit, key: 'ZQLATER', date: tuesday }]));
   const folder = market(t);
   parquet(folder, 'portfolio/SPY', 'USD', [thursday, friday], [250, 252]);
   parquet(folder, `portfolio/${holding.symbol}`, holding.currency, [friday, tuesday], [100, 140]);
@@ -116,19 +114,16 @@ test('a Sunday run takes Friday closes and ignores later prices and transactions
           cash: 5,
           shares: { [holding.symbol]: 2 },
           without_price: [],
+          only_dollars: false,
           origin: 'own',
         },
       ],
-      transactions: [
-        { key: deposit.key, counted_on: friday },
-        { key: 'ZQLATER', counted_on: null },
-      ],
     },
-    'wrong Friday valuation or transaction day',
+    'wrong Friday valuation',
   );
 });
 
-test('reruns preserve counted dates, replace the current row, and never fill a missed evening', async (t) => {
+test('reruns replace the current row, and never fill a missed evening', async (t) => {
   const db = await database(t);
   const brought = JSON.stringify({
     type: 'evening',
@@ -140,7 +135,6 @@ test('reruns preserve counted dates, replace the current row, and never fill a m
     shares: null,
   });
   await takeIn(db, `${statement()}\n${brought}`);
-  await takeIn(db, statement(account, [holding], [deposit]));
   const folder = market(t);
   const benchmark = (days: string[]) =>
     parquet(
@@ -178,14 +172,13 @@ test('reruns preserve counted dates, replace the current row, and never fill a m
     'the missed evening was filled',
   );
   equal(later.evenings.slice(0, 2), replaced.evenings, 'an earlier evening changed');
-  equal(later.transactions, first.transactions, 'a counted date moved');
 
   benchmark([friday]);
   await assert.rejects(recordEvening(db, folder), /evening checking recorded day$/);
   equal(await snapshot(db), later, 'an older market snapshot rewrote historical data');
 });
 
-test('later shares cannot replace an earlier evening or count pending transactions', async (t) => {
+test('later shares cannot replace an earlier evening', async (t) => {
   const db = await database(t);
   const folder = market(t);
   parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
@@ -196,7 +189,24 @@ test('later shares cannot replace an earlier evening or count pending transactio
   await takeIn(db, statement(account, [{ ...holding, quantity: 3 }], [deposit], tuesday));
   const before = await snapshot(db);
   await assert.rejects(recordEvening(db, folder), /evening reading account snapshots$/);
-  equal(await snapshot(db), before, 'a later snapshot changed an earlier evening or counted date');
+  equal(await snapshot(db), before, 'a later snapshot changed an earlier evening');
+});
+
+test('an evening with cash in another currency, or unknown cash, passes for one in dollars', async (t) => {
+  const db = await database(t);
+  const folder = market(t);
+  parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);
+  parquet(folder, 'rates/SEK', 'USD', [friday], [0.1]);
+  const dollars = { currency: 'USD', amount: 5 };
+  const noted = [];
+  const krona = { currency: 'SEK', amount: 5 };
+  for (const cash of [null, [dollars], [dollars, { ...krona, amount: 0 }], [], [krona]]) {
+    await takeIn(db, JSON.stringify({ ...JSON.parse(statement(account, [])), cash }));
+    await recordEvening(db, folder);
+    const { rows } = await db.query<{ only_dollars: boolean | null }>('select only_dollars from evening');
+    noted.push(rows[0]?.only_dollars);
+  }
+  assert.deepEqual(noted, [null, true, true, true, false]);
 });
 
 test('broker values cover missing closes only on the statement day', async (t) => {
@@ -375,10 +385,9 @@ test('the broker’s value is added for other shares, from another day, or in pl
   assert.deepEqual(await run(), [1, 137.6], 'the broker’s value was taken although there is a close');
 });
 
-test('a failed write for the second account rolls back the first evening and its counted dates', async (t) => {
+test('a failed write for the second account rolls back the first evening', async (t) => {
   const db = await database(t);
   await takeIn(db, `${statement()}\n${statement(second)}`);
-  await takeIn(db, statement(account, [holding], [deposit]));
   await db.query("alter table evening add check (account <> 'ZQSECOND')");
   const folder = market(t);
   parquet(folder, 'portfolio/SPY', 'USD', [friday], [250]);

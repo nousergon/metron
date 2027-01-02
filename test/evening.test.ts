@@ -1,77 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { accountReturn } from '../src/core/account-return.ts';
 import { evening } from '../src/core/evening.ts';
-import type { Transaction } from '../src/core/transactions.ts';
 import { same } from './same.ts';
 
 const friday = '2030-01-04';
 const monday = '2030-01-07';
 const tuesday = '2030-01-08';
-const empty = { day: monday, holdings: [], cash: [], transactions: [], closes: {}, rates: {} } as const;
-
-test('a late purchase counts with its shares and cash, not on the trade date', () => {
-  const purchase = {
-    key: 'buy',
-    date: monday,
-    countedOn: null,
-    account: 'one',
-    currency: 'USD',
-    kind: 'buy',
-    symbol: 'ZQBB',
-    quantity: 5,
-    price: 10,
-  } satisfies Transaction & { key: string; countedOn: null };
-  const snapshots = [
-    { day: friday, price: 9, cash: 100, transactions: [] },
-    { day: monday, price: 10, cash: 100, transactions: [] },
-    { day: tuesday, price: 12, cash: 50, transactions: [purchase] },
-  ].map(({ day, price, cash, transactions }) => {
-    const holdings = [{ symbol: 'ZQAA', quantity: 10, cost: 90, currency: 'USD' }];
-    if (transactions.length) holdings.push({ symbol: 'ZQBB', quantity: 5, cost: 50, currency: 'USD' });
-    return {
-      day,
-      ...evening({
-        day,
-        holdings,
-        cash,
-        transactions,
-        closes: { ZQAA: { close: price, day }, ZQBB: { close: purchase.price, day } },
-        rates: {},
-      }),
-    };
-  });
-  assert.deepEqual(
-    snapshots.slice(1).map(({ cash, shares, counted }) => ({ cash, shares, counted })),
-    [
-      { cash: 100, shares: { ZQAA: 10 }, counted: [] },
-      { cash: 50, shares: { ZQAA: 10, ZQBB: 5 }, counted: [purchase.key] },
-    ],
-  );
-
-  const observations = snapshots.map(({ day, value, cash, shares }) => {
-    assert.ok(value !== null);
-    return { day, holdings: value, cash, shares };
-  });
-  const transactions = snapshots.flatMap(({ day, counted }) =>
-    counted.includes(purchase.key) ? [{ ...purchase, date: day }] : [],
-  );
-  same(accountReturn({ observations, transactions }), {
-    reason: null,
-    afterCosts: 220 / 190 - 1,
-    days: [
-      { to: monday, price: 10, return: 200 / 190 - 1, addsUp: true },
-      { to: tuesday, price: 20, return: 220 / 200 - 1, addsUp: true },
-    ],
-  });
-  same(accountReturn({ observations, transactions: [purchase] }), {
-    afterCosts: null,
-    days: [
-      { to: monday, return: null, addsUp: false },
-      { to: tuesday, return: null, addsUp: false },
-    ],
-  });
-});
+const empty = { day: monday, holdings: [], cash: [], closes: {}, rates: {} } as const;
 
 test('SEK holdings and cash use the evening rate without rounding or changing the input', () => {
   const input = {
@@ -83,7 +18,6 @@ test('SEK holdings and cash use the evening rate without rounding or changing th
       { currency: 'SEK', amount: -2.5 },
     ],
     rates: { SEK: 0.0987654321 },
-    transactions: [{ key: 'buy', date: monday, countedOn: null }],
   };
   const before = structuredClone(input);
   const [holding] = input.holdings;
@@ -94,7 +28,6 @@ test('SEK holdings and cash use the evening rate without rounding or changing th
     cash: 10 - 2.5 * input.rates.SEK,
     shares: { ZQSE: holding.quantity },
     withoutPrice: [],
-    counted: ['buy'],
   });
   assert.deepEqual(input, before);
 });
@@ -116,7 +49,6 @@ test('neither a close nor a broker value from another day prices a holding', () 
     cash: 0,
     shares: { [symbol]: 10, ZQBB: 4, ZQCC: 1 },
     withoutPrice: ['ZQBB'],
-    counted: [],
   });
 });
 
@@ -160,14 +92,5 @@ test('missing cash or FX never looks like a known cash balance', () => {
 });
 
 test('an explicitly empty account does not have unknown value or cash', () => {
-  assert.deepEqual(evening(empty), { value: 0, cost: 0, cash: 0, shares: {}, withoutPrice: [], counted: [] });
-});
-
-test('future transactions wait and previously counted transactions do not count again', () => {
-  const transactions = [
-    { key: 'future', date: tuesday, countedOn: null },
-    { key: 'already', date: friday, countedOn: monday },
-    { key: 'today', date: monday },
-  ];
-  assert.deepEqual(evening({ ...empty, transactions }).counted, ['today']);
+  assert.deepEqual(evening(empty), { value: 0, cost: 0, cash: 0, shares: {}, withoutPrice: [] });
 });

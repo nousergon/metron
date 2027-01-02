@@ -7,7 +7,6 @@ import { lockAccountInput } from '../store/take-in.ts';
 
 type Account = { id: string; cash: Statement['cash']; holdings_complete: boolean | null; holdings_day: string | null };
 type Holding = Statement['holdings']['rows'][number];
-type Transaction = { key: string; date: string };
 
 const benchmark = 'SPY';
 /** A price that is still missing after this many days isn't expected any more. */
@@ -112,17 +111,13 @@ export async function recordEvening(db: Db, market: string) {
       [benchmark, { currency: spy.currency, close: last }],
     ]);
     const rates = new Map<string, number | undefined>();
-    const results: { id: string; result: ReturnType<typeof evening> }[] = [];
+    const results: { id: string; onlyDollars: boolean | null; result: ReturnType<typeof evening> }[] = [];
     let holdings = 0;
     let withoutPrice = 0;
     for (const { id, cash, holdings_day } of accounts) {
       at = 'reading account snapshots';
       const { rows } = await db.query<Holding>(
         'select symbol, quantity, cost, currency, value from holding where account = $1 order by symbol',
-        [id],
-      );
-      const { rows: transactions } = await db.query<Transaction>(
-        'select key, date from "transaction" where account = $1 and counted_on is null',
         [id],
       );
       at = 'reading market closes';
@@ -149,13 +144,13 @@ export async function recordEvening(db: Db, market: string) {
             : { ...holding, brokerValue: value, brokerDay: holdings_day },
         ),
         cash,
-        transactions,
         closes: Object.fromEntries(closes),
         rates: Object.fromEntries(rates),
       });
       holdings += rows.length;
       withoutPrice += result.withoutPrice.length;
-      results.push({ id, result });
+      const onlyDollars = cash === null ? null : cash.every((one) => one.currency === 'USD' || one.amount === 0);
+      results.push({ id, onlyDollars, result });
     }
     at = 'waiting for market closes';
     if (withoutPrice > holdings / 2) throw new Error();
@@ -163,21 +158,16 @@ export async function recordEvening(db: Db, market: string) {
     at = 'writing evenings';
     for (const {
       id,
-      result: { value, cost, cash, shares, withoutPrice, counted },
+      onlyDollars,
+      result: { value, cost, cash, shares, withoutPrice },
     } of results) {
-      if (counted.length) {
-        await db.query('update "transaction" set counted_on = $2 where account = $1 and key = any($3::text[])', [
-          id,
-          day,
-          counted,
-        ]);
-      }
       await db.query(
-        `insert into evening (account, day, value, cost, cash, shares, without_price, origin)
-         values ($1, $2, $3, $4, $5, $6, $7, 'own')
+        `insert into evening (account, day, value, cost, cash, shares, without_price, only_dollars, origin)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, 'own')
          on conflict (account, day) do update set value = excluded.value, cost = excluded.cost, cash = excluded.cash,
-           shares = excluded.shares, without_price = excluded.without_price, origin = excluded.origin`,
-        [id, day, value, cost, cash, JSON.stringify(shares), withoutPrice],
+           shares = excluded.shares, without_price = excluded.without_price,
+           only_dollars = excluded.only_dollars, origin = excluded.origin`,
+        [id, day, value, cost, cash, JSON.stringify(shares), withoutPrice, onlyDollars],
       );
     }
     at = 'completing evenings';
