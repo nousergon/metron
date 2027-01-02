@@ -18,6 +18,11 @@ export type Row = {
   dayShare?: Figure;
   overnight?: Figure;
   sinceOpen?: Figure;
+  /** The day's change in its two parts, in dollars. A row has both or none. */
+  overnightDollars?: Figure;
+  sinceOpenDollars?: Figure;
+  /** Its value at the close before, if it has both parts. */
+  before?: number | undefined;
   gain?: Figure;
   share?: Figure;
   shares?: Figure;
@@ -54,7 +59,7 @@ export function figure(value: number | null | undefined, unavailable: string, pa
 }
 
 /** What is added up over rows. */
-const summed = ['value', 'gain', 'cost', 'dayChange', 'shares'] as const;
+const summed = ['value', 'gain', 'cost', 'dayChange', 'overnightDollars', 'sinceOpenDollars', 'shares'] as const;
 
 /** A row of which no sum has anything, so that each of them names it as left out. */
 export function missingRow(name: string, reason: string): Row {

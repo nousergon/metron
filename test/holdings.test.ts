@@ -284,15 +284,49 @@ test('sample account values include the last evening cash and reconcile to Total
   const change = sections.reduce((sum, { heading }) => sum + measured(heading.dayChange), 0);
   same(measured(total.dayChange), change);
   same(measured(total.dayShare), change / previous);
-  for (const row of [...sections.map(({ heading }) => heading), total]) {
-    assert.equal(row.overnight, undefined);
-    assert.equal(row.sinceOpen, undefined);
-  }
   assert.equal(
     cents(amount(total.value)),
     cents(sections.reduce((sum, { heading }) => sum + amount(heading.value), 0)),
   );
   assert.match(render(), /<tfoot><tr><th scope="row">.*?<span class="wide-only">Total<\/span><\/th>/);
+});
+
+test('a holding without an opening price is in neither part of the day nor in their base', () => {
+  const { quotes } = sample.market;
+  assert.ok(quotes?.ZQB);
+  const data = {
+    ...sample,
+    market: { ...sample.market, quotes: { ...quotes, ZQB: { ...quotes.ZQB, open: null } } },
+  };
+  const { sections, total } = calculate(data);
+  const held = sections.flatMap(({ heading, rows }) => rows.map((row) => ({ ...row, account: heading.name })));
+  const sums: [Row, typeof held, string][] = [
+    [total, held, 'ZQ1: ZQB, ZQ2: ZQE'],
+    ...sections
+      .slice(0, 2)
+      .map(({ heading, rows }, i): [Row, typeof held, string] => [
+        heading,
+        rows.map((row) => ({ ...row, account: heading.name })),
+        i ? 'ZQE' : 'ZQB',
+      ]),
+  ];
+  for (const [sum, rows, omitted] of sums) {
+    const both = rows.filter((row) => typeof row.overnight === 'number' && typeof row.dayChange === 'number');
+    assert.ok(both.length);
+    const before = both.reduce((all, row) => all + amount(row.value) - amount(row.dayChange), 0);
+    const overnight = both.reduce(
+      (all, row) => all + amount(row.overnight) * (amount(row.value) - amount(row.dayChange)),
+      0,
+    );
+    const rest = both.reduce((all, row) => all + amount(row.dayChange), 0) - overnight;
+    const reason = `Omitted: ${omitted}.`;
+    same(sum, {
+      overnightDollars: { value: overnight, reason },
+      sinceOpenDollars: { value: rest, reason },
+      overnight: { value: overnight / before, reason },
+      sinceOpen: { value: rest / before, reason },
+    });
+  }
 });
 
 test('a cash-only account counts toward Total and a missing evening leaves it marked partial', () => {
@@ -365,7 +399,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
   assert.match(
     html,
-    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){7}<\/tr>(?!<tr[^>]*row-more)/,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){9}<\/tr>(?!<tr[^>]*row-more)/,
   );
 });
 
@@ -525,7 +559,9 @@ test('the root feature shows column headings and only an empty message when noth
       ['Price', true],
       ['Day ($)', true],
       ['Day (%)', false],
+      ['Before open ($)', true],
       ['Before open (%)', true],
+      ['Since open ($)', true],
       ['Since open (%)', true],
       ['Gain ($)', true],
       ['Gain (%)', false],
@@ -533,7 +569,7 @@ test('the root feature shows column headings and only an empty message when noth
   );
   assert.match(
     html,
-    /<td class="wide-only" colSpan="9">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
+    /<td class="wide-only" colSpan="11">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
   );
 });
 

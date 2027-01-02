@@ -123,6 +123,12 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         groups={all ? groups : undefined}
         empty={unknown.length ? 'No known holdings.' : 'No holdings.'}
       />
+      {held && (all || group === groups[0]) && (
+        <p>
+          In a sum, the day is a percent of holdings and cash, and the parts before and since the open are a percent of
+          the holdings that have them.
+        </p>
+      )}
       {held && (
         <section>
           <h2>What moved today?</h2>
