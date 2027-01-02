@@ -1,4 +1,5 @@
 /** Makes the object that the pages take from a stored portfolio and the folder with the market's files. */
+import { fromStatement } from '../core/broker-lots.ts';
 import { choose } from '../core/choice.ts';
 import { rateOf } from '../core/values.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
@@ -88,6 +89,11 @@ export async function source(stored: readonly StoredAccount[], { market, now }: 
       ]),
     ),
     transactions,
+    lots: record(
+      accounts.flatMap(([name, { statement }]) =>
+        statement ? [[name, fromStatement({ ...statement, account: { id: name } })] as const] : [],
+      ),
+    ),
     counted: inOrder(of(({ counted }) => counted)),
     ratesByDay: record(rates.map(([currency, closes]) => [currency, record(closes)])),
     taxTypes: record(accounts.map(([name, { account }]) => [name, account.taxType])),
