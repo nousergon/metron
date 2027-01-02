@@ -1,22 +1,24 @@
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
-import type { ValuesInput } from '../../core/values.ts';
+import { own, type ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
 import { betweenEvenings } from '../../parts/between-evenings.ts';
-import { amount, figure, missingRow, type Row, sumFigure } from '../../parts/figures.ts';
+import { amount, figure, missingRow, type Row, ratio, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
 import { type Reports, reportOf } from '../../parts/report.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import type { Figure } from '../../parts/table.tsx';
 import { groups } from './groups/list.ts';
+import { movedSince } from './late.ts';
 
 export type { Row };
 
-type Input = {
+export type Input = {
   holdings: readonly (Security & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: History;
   reports?: Reports;
+  portfolio?: { securities: Readonly<Record<string, { sector: string | null } | undefined>> };
   freshness?: undefined | { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
@@ -69,7 +71,24 @@ function accountReturns({ history, market, freshness }: Input, accounts: Readonl
   ];
 }
 
-export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
+export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind', sector: 'By sector' };
+const noSector = 'No sector';
+
+/** How much of the value comes from a quote of today, and why the rest doesn't. Null while nothing is live. */
+function liveShare(held: readonly Row[], at: string | null) {
+  if (at === null || !held.length) return null;
+  // A short position has a value below zero, and covers as much as a long one.
+  const worth = (rows: readonly Row[]) => rows.reduce((sum, row) => sum + Math.abs(amount(row.value) ?? 0), 0);
+  // One line for each symbol. Two accounts can have different reasons, as the broker's value is that of the account.
+  const reasons = new Map<string, Set<string>>();
+  for (const { name, notLive } of held) {
+    if (notLive) reasons.set(name, (reasons.get(name) ?? new Set()).add(notLive));
+  }
+  return {
+    share: ratio(worth(held.filter((row) => !row.notLive)), worth(held)),
+    others: [...reasons].map(([name, all]) => ({ name, reason: [...all].join(' ') })),
+  };
+}
 
 function movers(symbols: readonly Row[]) {
   const known = symbols.filter((row): row is Row & { dayChange: number } => typeof row.dayChange === 'number');
@@ -82,7 +101,7 @@ function movers(symbols: readonly Row[]) {
 }
 
 export function calculate(
-  { holdings, market, history, freshness, reports }: Input,
+  { holdings, market, history, freshness, reports, portfolio }: Input,
   mode: keyof typeof modes = 'account',
 ) {
   const current = pricesNow(market);
@@ -146,11 +165,17 @@ export function calculate(
     total.note = sections.flatMap(({ heading: { name, note } }) => (note ? [`${name}: ${note}`] : [])).join(', ');
     if (mode === 'symbol') sections = [{ heading: { ...total, name: modes.symbol }, rows: [...symbols, cash] }];
     else {
-      const kinds = Map.groupBy(symbols, (row) => row.kind || 'Unknown');
-      sections = Array.from(kinds, ([kind, rows]) => {
+      const groupOf = (row: Row) =>
+        mode === 'kind' ? row.kind || 'Unknown' : own(portfolio?.securities, row.name)?.sector || noSector;
+      sections = Array.from(Map.groupBy(symbols, groupOf), ([name, rows]) => {
         const positions = rows.flatMap((row) => bySymbol.get(row.name) ?? [row]);
-        return { heading: heading(kind, positions, null), rows };
+        return { heading: heading(name, positions, null), rows };
       });
+      if (mode === 'sector') {
+        // The largest first, then those without a known value, and what has no sector last.
+        const rank = ({ name, value }: Row) => (name === noSector ? -Infinity : (amount(value) ?? -Number.MAX_VALUE));
+        sections.sort((a, b) => rank(b.heading) - rank(a.heading));
+      }
       sections.push({ heading: { ...cash, name: 'Cash balances' }, rows: [cash] });
     }
   }
@@ -168,6 +193,8 @@ export function calculate(
     funds,
     sections,
     total,
+    live: liveShare(held, status.at),
+    moved: movedSince(held, { market, history }, status.at),
     movers: movers(symbols),
     day: {
       label: 'Day',

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { PricesNowResult } from '../../core/prices-now.ts';
-import { column, figure } from '../../parts/figures.ts';
+import { column, figure, ratio } from '../../parts/figures.ts';
 import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
@@ -35,6 +35,52 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
   return `Closing prices of ${date}`;
 }
 
+function Live({ share, others }: NonNullable<ReturnType<typeof calculate>['live']>) {
+  const line =
+    share === null ? (
+      'No holding has a value.'
+    ) : (
+      <>Quotes of today for {writeFigure(share, 'share')} of the value of the holdings.</>
+    );
+  if (!others.length) return <p>{line}</p>;
+  return (
+    <details className="metron-table">
+      <summary>{line}</summary>
+      <p>Not for these. One without a value in dollars is not in the percentage.</p>
+      <ul>
+        {others.map(({ name, reason }) => (
+          <li key={name}>
+            {name}: {reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+type MovedProps = NonNullable<ReturnType<typeof calculate>['moved']> & { total: Row['value'] };
+
+function Moved({ minutes, dollars, withoutTime, withoutPrices, total }: MovedProps) {
+  const ofTotal = ratio(dollars, total);
+  return (
+    <p>
+      {minutes !== null && `The quotes are up to ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} old. `}
+      {dollars === null ? (
+        'How far the change of the day can have moved since the quotes is not known.'
+      ) : (
+        <>
+          Since then the change of the day, and the one since the open, can have moved by ±
+          {writeFigure(dollars, 'dollars')}
+          {ofTotal !== null && ofTotal >= 0.0005 && <>, or ±{writeFigure(ofTotal, 'share')} of holdings and cash</>}, 19
+          times in 20.
+        </>
+      )}
+      {withoutTime.length > 0 && ` Not counted, because their quotes have no time: ${withoutTime.join(', ')}.`}
+      {withoutPrices.length > 0 && ` Not counted, for lack of 60 days of prices: ${withoutPrices.join(', ')}.`}
+    </p>
+  );
+}
+
 const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
@@ -42,7 +88,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
+  const { status, live, moved, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
   const without = [query.without ?? []].flat();
   const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
@@ -61,6 +107,8 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
+      {live && <Live {...live} />}
+      {moved && <Moved {...moved} total={total.value} />}
       {unknown.length > 0 && (
         <p>
           Nobody knows yet what {unknown.join(', ')} {unknown.length > 1 ? 'hold' : 'holds'}, so the figures of today
@@ -132,7 +180,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         sections={held ? sections : []}
         total={held ? total : null}
         query={query}
-        pinLast={mode !== 'kind'}
+        pinLast={mode === 'account' || mode === 'symbol'}
         columns={[
           {
             key: 'symbol',

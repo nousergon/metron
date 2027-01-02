@@ -45,7 +45,7 @@ async function addHistory(
 }
 
 async function takeStatement(db: Db, statement: Statement, counts: Counts) {
-  const { account, day, cash, holdings, openLots } = statement;
+  const { account, day, cash, total, holdings, openLots } = statement;
   const id = account.id;
   const {
     rows: [current],
@@ -79,14 +79,14 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   );
   if (!keeps) {
     await db.query(
-      `insert into statement (account, day, cash, holdings_complete, lots_complete, holdings_day, lots_day)
-       values ($1, $2::date, $3, $4, $5, case when $4 then $2::date end, case when $5 then $2::date end)
-       on conflict (account) do update set day = excluded.day, cash = excluded.cash,
+      `insert into statement (account, day, cash, holdings_complete, lots_complete, holdings_day, lots_day, total)
+       values ($1, $2::date, $3, $4, $5, case when $4 then $2::date end, case when $5 then $2::date end, $6)
+       on conflict (account) do update set day = excluded.day, cash = excluded.cash, total = excluded.total,
          received_at = case when statement.day < excluded.day then now() else statement.received_at end,
          holdings_complete = excluded.holdings_complete, lots_complete = excluded.lots_complete,
          holdings_day = coalesce(excluded.holdings_day, statement.holdings_day),
          lots_day = coalesce(excluded.lots_day, statement.lots_day)`,
-      [id, day, cash === null ? null : JSON.stringify(cash), holdings.complete, openLots.complete],
+      [id, day, cash && JSON.stringify(cash), holdings.complete, openLots.complete, total && JSON.stringify(total)],
     );
     if (holdings.complete) {
       await db.query('delete from holding where account = $1', [id]);

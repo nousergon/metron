@@ -6,6 +6,8 @@ export type Row = {
   name: string;
   value: Figure;
   note?: string;
+  /** Why its value has no quote of today, or null if it has one. */
+  notLive?: string | null;
   description?: string | undefined;
   kind?: string | undefined;
   company?: ReturnType<typeof company>;
@@ -13,6 +15,7 @@ export type Row = {
   closeDay?: string | undefined;
   price?: Figure;
   localPrice?: number | null;
+  currency?: string;
   weight?: Figure;
   dayChange?: Figure;
   dayShare?: Figure;

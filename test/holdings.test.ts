@@ -214,6 +214,112 @@ test('a lead counts the dividend of its fund, and one missing close takes only t
   assert.deepEqual(follow(shown), { without: 'ZQX' });
 });
 
+test('a holding without a quote of today passes for live, or nobody can see which one and why', () => {
+  const day = '2030-01-02';
+  const quote = { day, last: 10, previous: 10 };
+  const held = (symbol: string, more = {}) => ({
+    account: 'ZQ1',
+    symbol,
+    cost: null,
+    kind: 'Stock',
+    name: undefined,
+    currency: 'USD',
+    quantity: 1,
+    ...more,
+  });
+  const data = {
+    ...sample,
+    holdings: [
+      held('ZQA', { quantity: 12 }),
+      held('ZQA', { account: 'ZQ2', quantity: -4 }),
+      held('ZQB'),
+      held('ZQB', { account: 'ZQ2' }),
+      held('ZQC'),
+      held('ZQD'),
+      held('ZQE', { brokerValue: 50, brokerDay: '2029-12-31' }),
+      held('ZQE', { account: 'ZQ2', quantity: -1, brokerValue: -50, brokerDay: '2029-12-28' }),
+      held('ZQF', { currency: 'ZQX' }),
+      held('ZQG'),
+    ],
+    market: {
+      ...sample.market,
+      quotes: {
+        ZQA: quote,
+        ZQB: { ...quote, suspect: true },
+        ZQC: { ...quote, day: '2029-12-31' },
+        ZQE: quote,
+        ZQF: quote,
+      },
+      histories: { ZQD: [{ day: '2029-12-31', close: 10 }] },
+    },
+  };
+  // 120 and -40 of these and 10, 10, 10, 10, 50 and -50, each without its sign.
+  assert.deepEqual(calculate(data).live, {
+    share: 160 / 300,
+    others: [
+      { name: 'ZQB', reason: 'The quote is doubtful.' },
+      { name: 'ZQC', reason: 'The quote is of 2029-12-31.' },
+      { name: 'ZQD', reason: 'No quote, so the close of 2029-12-31.' },
+      { name: 'ZQE', reason: 'The broker’s value of 2029-12-31. The broker’s value of 2029-12-28.' },
+      { name: 'ZQF', reason: 'No exchange rate, so no value in dollars.' },
+      { name: 'ZQG', reason: 'No price.' },
+    ],
+  });
+  assert.match(whole(data), /<summary>Quotes of today for <span>53\.3%<\/span> of the value of the holdings\.</);
+  assert.equal(calculate({ ...data, market: { ...data.market, now: '2030-01-02T17:00:00-05:00' } }).live, null);
+});
+
+test('the range of the change adds up the holdings as if they moved together, or ignores the age of the quotes', () => {
+  const days = Array.from({ length: 61 }, (_, i) => new Date(Date.UTC(2029, 9, 1 + i)).toISOString().slice(0, 10));
+  // It gains and loses a tenth in turn, or the other way round.
+  const closes = (first: number) =>
+    days.map((day, i) => ({ day, close: 10 * (1 + first) ** Math.ceil(i / 2) * (1 - first) ** Math.floor(i / 2) }));
+  const histories = { ZQA: closes(0.1), ZQB: closes(-0.1), ZQC: closes(0.1).slice(1), ZQD: closes(0.1) };
+  const at = '2030-01-02T10:58:00-05:00';
+  const quote = { day: '2030-01-02', last: 10, previous: 10, at };
+  const early = { ...quote, at: '2030-01-02T10:13:00-05:00' };
+  const range = (symbols: string[], now = '11:13') =>
+    calculate({
+      holdings: symbols.map((symbol) => ({ account: 'ZQ1', symbol, currency: 'USD', quantity: 1 })),
+      history: { accounts: {}, transactions: [] },
+      market: {
+        now: `2030-01-02T${now}:00-05:00`,
+        indexQuote: quote,
+        indexHistory: histories.ZQA,
+        quotes: {
+          ZQA: quote,
+          ZQB: quote,
+          ZQC: quote,
+          ZQD: early,
+          ZQE: { ...quote, at: null },
+          ZQF: { ...quote, at: 'soon' },
+        },
+        histories,
+        closes: {},
+        rates: {},
+      },
+    }).moved;
+  const one = {
+    minutes: 15,
+    dollars: 1.96 * Math.sqrt(60 / 59) * Math.sqrt(15 / 390),
+    withoutTime: [],
+    withoutPrices: [],
+  };
+  same(range(['ZQA']), one);
+  same(range(['ZQA'], '11:58'), { ...one, minutes: 60, dollars: 2 * one.dollars });
+  same(range(['ZQA', 'ZQB']), { ...one, dollars: 0 });
+  same(range(['ZQA', 'ZQC']), { ...one, withoutPrices: ['ZQC'] });
+  same(range(['ZQA', 'ZQD']), { ...one, minutes: 60, dollars: one.dollars * (1 + 2) });
+  // The oldest quote is that of a holding that isn't counted.
+  histories.ZQD = histories.ZQD.slice(1);
+  same(range(['ZQA', 'ZQD']), { ...one, minutes: 60, withoutPrices: ['ZQD'] });
+  same(range(['ZQA', 'ZQE', 'ZQF']), { ...one, withoutTime: ['ZQE', 'ZQF'] });
+  same(range(['ZQC']), { minutes: 15, dollars: null, withoutPrices: ['ZQC'] });
+  same(range(['ZQE']), { minutes: null, dollars: null, withoutTime: ['ZQE'] });
+  assert.equal(range(['ZQA'], '17:00'), null);
+  assert.match(whole(), /The quotes are up to 2 minutes old\..* can have moved by ±<span>\$[\d.]+<\/span>/);
+});
+
 test('the lead over the S&P 500 is the difference to SPY that the page Performance shows', () => {
   const [, year] = calculate(sample).returns;
   const { difference } = performance(sample, 'year');
@@ -802,7 +908,7 @@ test('combined views neither duplicate symbols nor drop cash or position value',
   const data = { ...sample, holdings: [...sample.holdings, { ...first, account: other.account, quantity: 2 }] };
   const cents = (value: number) => Math.round(value * 100);
   const expected = cents(amount(calculate(data).total?.value));
-  for (const mode of ['account', 'symbol', 'kind'] as const) {
+  for (const mode of ['account', 'symbol', 'kind', 'sector'] as const) {
     const { sections, total } = calculate(data, mode);
     const rows = sections.flatMap((section) => section.rows);
     assert.equal(cents(rows.reduce((sum, row) => sum + amount(row.value), 0)), expected);
@@ -822,11 +928,51 @@ test('combined views neither duplicate symbols nor drop cash or position value',
     const matching: Row[] = rows.filter(({ name }) => name === first.symbol);
     assert.equal(matching.length, mode === 'account' ? 2 : 1);
     if (mode !== 'account') assert.equal(matching[0]?.shares, first.quantity + 2);
-    if (mode === 'kind')
-      assert.ok(
-        sections.find(({ heading }) => heading.name === first.kind)?.rows.some((row) => row.name === first.symbol),
-      );
+    const named: string | undefined = { kind: first.kind, sector: 'Technology', account: '', symbol: '' }[mode];
+    if (named)
+      assert.ok(sections.find(({ heading }) => heading.name === named)?.rows.some((row) => row.name === first.symbol));
   }
+});
+
+test('the largest sector is first, one without a value comes after them, and no sector is last before the cash', () => {
+  const [holding] = sample.holdings;
+  const quote = sample.market.quotes?.ZQA;
+  assert.ok(holding && quote);
+  const values = { ZQX: 30, ZQY: 50, ZQZ: 20, ZQN: 90, ZQM: 0 };
+  const data = {
+    ...sample,
+    holdings: Object.entries(values).map(([symbol, quantity]) => ({ ...holding, symbol, quantity: quantity || 1 })),
+    market: {
+      ...sample.market,
+      closes: {},
+      quotes: Object.fromEntries(
+        Object.entries(values).flatMap(([symbol, value]) =>
+          value ? [[symbol, { ...quote, previous: 1, last: 1 }]] : [],
+        ),
+      ),
+    },
+    portfolio: {
+      ...sample.portfolio,
+      securities: {
+        ZQM: { kind: 'stock', sector: 'Energy' },
+        ZQZ: { kind: 'stock', sector: 'Industrials' },
+        ZQX: { kind: 'stock', sector: 'Technology' },
+        ZQY: { kind: 'stock', sector: 'Technology' },
+        ZQN: { kind: 'fund', sector: null },
+      },
+    },
+  };
+  const names = calculate(data, 'sector').sections.map(({ heading }) => heading.name);
+  assert.deepEqual(names, ['Technology', 'Industrials', 'Energy', 'No sector', 'Cash balances']);
+  // A sort is inside a sector, and the sectors stay where they are.
+  const rows = (direction: string) => {
+    const html = render(data, { rows: 'sector', sort: 'value', direction }).split('<table')[1] ?? '';
+    return [...html.matchAll(/>(Technology|Industrials|ZQ[XYZ])</g)]
+      .map(([, name]) => name)
+      .filter((name, i, all) => all.indexOf(name) === i);
+  };
+  assert.deepEqual(rows('asc'), ['Technology', 'ZQX', 'ZQY', 'Industrials', 'ZQZ']);
+  assert.deepEqual(rows('desc'), ['Technology', 'ZQY', 'ZQX', 'Industrials', 'ZQZ']);
 });
 
 test('a registered group renders its total and switching links retain grouping and sorting', () => {
@@ -890,7 +1036,7 @@ test('each view shows one combined move and counts a partial symbol once', () =>
     holdings: [{ ...first, quantity: 2 }, second],
     market: { ...sample.market, quotes: { [first.symbol]: { ...quote, previous: 10, last: 11 } } },
   };
-  for (const rows of ['account', 'symbol', 'kind']) {
+  for (const rows of ['account', 'symbol', 'kind', 'sector']) {
     const moves = render(data, { rows }).split('</table>')[1]?.split('</section>')[0];
     assert.ok(moves);
     assert.deepEqual(moves.match(/<dt>.*?<\/dt>/g), [`<dt>${first.symbol}</dt>`]);

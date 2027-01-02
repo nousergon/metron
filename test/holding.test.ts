@@ -44,6 +44,48 @@ test('a stock has the figures of its row on Holdings, also in two accounts, and 
   }
 });
 
+test('the others of the sector are those of another one, stand there twice, or a stock is alone in a table', () => {
+  const [one] = sample.holdings;
+  assert.ok(one);
+  const held = (account: string, symbol: string, quantity: number) => ({ ...one, account, symbol, quantity });
+  const quote = { day: '2030-01-02', last: 10, previous: 10 };
+  const technology = { kind: 'stock', sector: 'Technology' };
+  const data = {
+    ...sample,
+    holdings: [
+      held('ZQ1', 'ZQA', 1),
+      held('ZQ1', 'ZQG', 2),
+      held('ZQ1', 'ZQH', 2),
+      held('ZQ2', 'ZQH', 3),
+      held('ZQ1', 'ZQI', 9),
+      held('ZQ1', 'ZQC', 9),
+    ],
+    market: { ...sample.market, quotes: { ZQG: quote, ZQH: quote, ZQI: quote } },
+    portfolio: {
+      ...sample.portfolio,
+      securities: {
+        ...sample.portfolio.securities,
+        ZQG: technology,
+        ZQH: technology,
+        ZQI: { kind: 'fund', sector: 'Technology' },
+      },
+    },
+  };
+  const sector = (symbol: string) => calculate(data, { symbol })?.sector;
+  assert.equal(sector('ZQA')?.name, 'Technology');
+  assert.deepEqual(
+    sector('ZQA')?.rows.map(({ name, value }) => [name, name === 'ZQA' ? null : value]),
+    [
+      ['ZQA', null],
+      ['ZQH', 50],
+      ['ZQG', 20],
+    ],
+  );
+  const row = holdings(data).sections[0]?.rows[0];
+  assert.deepEqual(sector('ZQH')?.rows[1]?.company, row?.company);
+  assert.deepEqual([sector('ZQI'), sector('ZQC')], [null, null]);
+});
+
 test('a sold position keeps its history only in the selling account', () => {
   const held = sample.holdings.find((one) => one.symbol === 'ZQA');
   assert.ok(held);
