@@ -71,8 +71,7 @@ export function openInDollars({
       continue;
     }
     const price = Object.hasOwn(prices, lot.symbol) ? prices[lot.symbol] : undefined;
-    const costRate =
-      lot.acquired === null ? (lot.currency === 'USD' ? 1 : null) : rateOn(ratesByDay, lot.currency, lot.acquired);
+    const costRate = rateOn(ratesByDay, lot.currency, lot.acquired);
     const valueRate = rateOn(ratesByDay, lot.currency, day);
     const costPerShare = lot.costPerShare === null || costRate === null ? null : lot.costPerShare * costRate;
     const priceInDollars = price === undefined || valueRate === null ? null : price * valueRate;

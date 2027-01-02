@@ -88,7 +88,8 @@ function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function newestRows(rows: readonly PriceRow[] | undefined) {
+/** The newest row and the one before it, whatever the order. */
+export function newestRows(rows: readonly PriceRow[] | undefined) {
   let newest: PriceRow | undefined;
   for (const row of rows ?? []) {
     if (!newest || row.day > newest.day) newest = row;

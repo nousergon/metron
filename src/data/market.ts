@@ -4,6 +4,7 @@ import { zstdDecompressSync } from 'node:zlib';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
 import { newYorkDay } from '../core/prices-now.ts';
 import type { TradingPrice } from '../core/trading.ts';
+import { isDay } from '../core/trading-days.ts';
 
 export { dayReturns } from '../core/growth.ts';
 
@@ -88,9 +89,15 @@ async function prices(path: string, type: 'portfolio' | 'rates'): Promise<Histor
     if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`Invalid ${type} column ${column}`);
     return value;
   }
+  /** What a price is divided by. */
+  function factor(value: unknown, column: string): number {
+    const one = number(value, column);
+    if (one <= 0) throw new Error(`Invalid ${type} column ${column}`);
+    return one;
+  }
   const rows = data.map(({ day, close, high, low, volume, dividend, split, spin_off, source }) => {
     if (day instanceof Date && Number.isFinite(day.getTime())) day = day.toISOString().slice(0, 10);
-    if (typeof day !== 'string' || !day) throw new Error(`Invalid ${type} day`);
+    if (typeof day !== 'string' || !isDay(day)) throw new Error(`Invalid ${type} day`);
     if (typeof source !== 'string' || !source) throw new Error(`Invalid ${type} source`);
     return {
       day,
@@ -99,8 +106,8 @@ async function prices(path: string, type: 'portfolio' | 'rates'): Promise<Histor
       low: low == null ? null : number(low, 'low'),
       volume: volume == null ? null : number(volume, 'volume'),
       dividend: dividend == null ? null : number(dividend, 'dividend'),
-      split: split == null ? null : number(split, 'split'),
-      spin_off: spin_off == null ? null : number(spin_off, 'spin_off'),
+      split: split == null ? null : factor(split, 'split'),
+      spin_off: spin_off == null ? null : factor(spin_off, 'spin_off'),
       source,
     };
   });
