@@ -328,6 +328,53 @@ test('a price that comes late is added twice, at the rate of another day, or nev
   assert.deepEqual(kept.rows, rows, 'a brought evening or one of long ago changed');
 });
 
+test('the broker’s value is added for other shares, from another day, or in place of a close', async (t) => {
+  const db = await database(t);
+  const folder = market(t);
+  const spy = (...days: string[]) =>
+    parquet(
+      folder,
+      'portfolio/SPY',
+      'USD',
+      days,
+      days.map(() => 250),
+    );
+  spy(friday);
+  parquet(folder, 'rates/SEK', 'USD', [friday, tuesday], [0.1, 0.2]);
+  parquet(folder, 'portfolio/ZQUSD', 'USD', [friday, tuesday], [10, 10]);
+  const priced = ['ZQUSD', 'ZQUSD2', 'ZQUSD3'].map((symbol) => ({ ...holding, symbol, currency: 'USD', quantity: 1 }));
+  for (const { symbol } of priced) parquet(folder, `portfolio/${symbol}`, 'USD', [friday, tuesday], [10, 10]);
+  const bond = { ...holding, symbol: 'ZQ/BOND', currency: 'USD', quantity: 5 };
+  const foreign = { ...holding, quantity: 4 };
+  await takeIn(db, statement(account, [...priced, bond, foreign], [], thursday));
+  await recordEvening(db, folder);
+
+  const report = (day: string, value: number | null, quantity = 4) =>
+    takeIn(db, statement(account, [...priced, { ...bond, quantity, value }, { ...foreign, value: 80 }], [], day));
+  const run = async () => {
+    const { completed } = await recordEvening(db, folder);
+    const [row] = (await db.query<{ value: number; without_price: string[] }>('select * from evening order by day'))
+      .rows;
+    return [completed, row?.value, ...(row?.without_price ?? [])];
+  };
+  spy(friday, tuesday);
+  await report(thursday, 80);
+  assert.deepEqual(await run(), [0, 30, 'ZQ/BOND', 'ZQAA']);
+  const before = (await db.query('select * from evening order by day')).rows[0];
+  await report(friday, null);
+  assert.deepEqual(await run(), [0, 38, 'ZQ/BOND']);
+  await report(friday, 80, 0);
+  assert.deepEqual(await run(), [0, 38, 'ZQ/BOND']);
+  await report(friday, 80);
+  assert.deepEqual(await run(), [1, 138]);
+  assert.deepEqual(await run(), [0, 138]);
+
+  await db.query('update evening set value = $1, without_price = $2 where day = $3', [30, ['ZQ/BOND', 'ZQAA'], friday]);
+  assert.deepEqual((await db.query('select * from evening order by day')).rows[0], before);
+  parquet(folder, 'portfolio/ZQAA', 'SEK', [friday, tuesday], [19, 30]);
+  assert.deepEqual(await run(), [1, 137.6], 'the broker’s value was taken although there is a close');
+});
+
 test('a failed write for the second account rolls back the first evening and its counted dates', async (t) => {
   const db = await database(t);
   await takeIn(db, `${statement()}\n${statement(second)}`);
