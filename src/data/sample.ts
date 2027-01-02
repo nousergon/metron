@@ -1,4 +1,5 @@
 import type { Observation } from '../core/account-return.ts';
+import { fromStatement } from '../core/broker-lots.ts';
 import type { Facts } from '../core/company.ts';
 import { dayReturn, type PriceRow } from '../core/growth.ts';
 import { lots, positions } from '../core/lots.ts';
@@ -47,6 +48,23 @@ function report(shares: number, earnings: number): Facts {
     { ...year, concept: 'us-gaap:NetCashProvidedByUsedInOperatingActivities', value: 300_000_000 },
     { ...year, concept: 'us-gaap:PaymentsToAcquirePropertyPlantAndEquipment', value: 100_000_000 },
   ];
+}
+
+/** The lots of each account whose broker lists none. */
+export function ownLots(
+  accounts: readonly string[],
+  transactions: readonly Transaction[],
+  holdings: readonly { account: string; symbol: string; quantity: number; currency: string }[],
+) {
+  const of = <T extends { account: string }>(rows: readonly T[], id: string) =>
+    rows.filter((one) => one.account === id);
+  return Object.fromEntries(
+    accounts.map((id) => {
+      const rows = of(holdings, id).map((one) => ({ ...one, cost: null, value: null }));
+      const lists = { holdings: { complete: true, rows }, openLots: { complete: false, rows: [] }, closedLots: [] };
+      return [id, fromStatement({ ...lists, account: { id }, transactions: of(transactions, id) })];
+    }),
+  );
 }
 
 function portfolio(seed: number) {
@@ -196,6 +214,7 @@ function portfolio(seed: number) {
     portfolio: {
       accounts: observations,
       transactions: statement,
+      lots: ownLots(Object.keys(taxTypes), statement, all),
       ratesByDay,
       taxTypes,
       holdings: all,
