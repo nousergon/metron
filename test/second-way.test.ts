@@ -74,9 +74,12 @@ test('a split of a day is taken back before the purchases of that day', () => {
 
 test('a small part of a share is lost, or sums and a split leave one that nobody has', () => {
   const small = statement({ ZQA: 1.000001, ZQB: 0.0000001 }, { USD: 0 }, deposit, buy(friday, 1));
-  assert.deepEqual(held(small)[1]?.[0], { ZQA: 0.000001, ZQB: 0.0000001 });
-  const sums = statement({ ZQA: 0.3 }, { USD: 0 }, deposit, buy(friday, 0.1), buy(friday, 0.2));
-  assert.deepEqual(held(sums)[1]?.[0], {});
+  const { ZQA = 0, ...others } = held(small)[1]?.[0] ?? {};
+  assert.ok(Math.abs(ZQA - 0.000001) < 1e-12);
+  assert.deepEqual(others, { ZQB: 0.0000001 });
+  const paid = [0.1, 0.2].map((amount) => on(friday, { kind: 'deposit', currency: 'SEK', amount }));
+  const sums = statement({ ZQA: 0.3 }, { SEK: 0.3 }, deposit, buy(friday, 0.1), buy(friday, 0.2), ...paid);
+  assert.deepEqual(held(sums)[1], [{}, { SEK: 0, USD: 3 }]);
   // Ten shares came from 3.333333, as the broker wrote it.
   const split = on(friday, { kind: 'split', symbol: 'ZQA', ratio: 3 });
   assert.deepEqual(held(statement({ ZQA: 10 }, { USD: 0 }, deposit, buy(thursday, 3.333333), split))[0]?.[0], {});

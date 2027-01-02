@@ -12,18 +12,25 @@ type Statement = {
 };
 type Amounts = Map<string, number>;
 type Held = { shares: Amounts; cash: Amounts };
+/** What is left after taking back, and how much of it can be there although nothing is. */
+type Left = Map<string, { sum: number; rest: number }>;
 
-/** No broker lists finer parts of a share. Rounding to them takes away what sums of binary fractions leave. */
-const exact = (amount: number) => Math.round(amount * 1e9) / 1e9;
-/** A broker rounds what a split gives, so what is left of a divided share is less than this. */
-const REST = 1e-6;
+/** The rounding error of a sum is less than this part of what went through it. */
+const ERROR = 1e-12;
+/** A broker rounds what a split gives, so what is left of divided shares can be this much. */
+const DIVIDED = 1e-6;
 
-function add(amounts: Amounts, name: string, amount: number) {
-  amounts.set(name, exact((amounts.get(name) ?? 0) + amount));
+function add(left: Left, name: string, amount: number) {
+  const { sum, rest } = left.get(name) ?? { sum: 0, rest: 0 };
+  left.set(name, { sum: sum + amount, rest: rest + ERROR * Math.abs(amount) });
 }
 
-/** Takes back what a transaction did, and notes whose shares a split divided. An amount that nobody knows makes the cash no number from there on. */
-function undo(one: Transaction, { shares, cash }: Held, divided: Set<string>) {
+/** The amounts, where no more than a rest is nothing. */
+const known = (left: Left) =>
+  new Map(Array.from(left, ([name, { sum, rest }]) => [name, Math.abs(sum) <= rest ? 0 : sum] as const));
+
+/** Takes back what a transaction did. An amount that nobody knows makes the cash no number from there on. */
+function undo(one: Transaction, shares: Left, cash: Left) {
   switch (one.kind) {
     case 'buy':
     case 'reinvest':
@@ -48,10 +55,11 @@ function undo(one: Transaction, { shares, cash }: Held, divided: Set<string>) {
       add(cash, one.currency, one.amount);
       add(cash, one.toCurrency, -one.toAmount);
       break;
-    case 'split':
-      shares.set(one.symbol, (shares.get(one.symbol) ?? 0) / one.ratio);
-      divided.add(one.symbol);
+    case 'split': {
+      const { sum, rest } = shares.get(one.symbol) ?? { sum: 0, rest: 0 };
+      shares.set(one.symbol, { sum: sum / one.ratio, rest: rest / one.ratio + DIVIDED });
       break;
+    }
     case 'transfer-in':
       add(shares, one.symbol, -one.quantity);
       break;
@@ -70,23 +78,20 @@ export function heldOn({ day: last, holdings, cash, transactions }: Statement, d
     .sort((a, b) => b.date.localeCompare(a.date) || first(b) - first(a));
   // What came before the first transaction isn't in the list, also if nothing is left when all are taken back.
   const since = past.at(-1)?.date ?? last;
-  const held: Held = { shares: new Map(), cash: new Map() };
-  const divided = new Set<string>();
-  for (const { symbol, quantity } of holdings.rows) add(held.shares, symbol, quantity);
-  for (const { currency, amount } of cash ?? []) add(held.cash, currency, amount);
+  const shares: Left = new Map();
+  const money: Left = new Map();
+  for (const { symbol, quantity } of holdings.rows) add(shares, symbol, quantity);
+  for (const { currency, amount } of cash ?? []) add(money, currency, amount);
 
   const result = new Map<string, Held | null>(days.map((day) => [day, null]));
   if (!holdings.complete || cash === null) return result;
   let next = 0;
   for (const day of days.filter((one) => one >= since && one <= last).sort((a, b) => b.localeCompare(a))) {
-    for (let one = past[next]; one && one.date > day; one = past[++next]) undo(one, held, divided);
+    for (let one = past[next]; one && one.date > day; one = past[++next]) undo(one, shares, money);
+    const held = { shares: known(shares), cash: known(money) };
     if (![...held.cash.values(), ...held.shares.values()].every(Number.isFinite)) break;
-    result.set(day, {
-      shares: new Map(
-        [...held.shares].filter(([symbol, quantity]) => Math.abs(quantity) >= (divided.has(symbol) ? REST : 1e-9)),
-      ),
-      cash: new Map(held.cash),
-    });
+    for (const [symbol, quantity] of held.shares) if (quantity === 0) held.shares.delete(symbol);
+    result.set(day, held);
   }
   return result;
 }
