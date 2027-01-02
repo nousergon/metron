@@ -68,6 +68,7 @@ test('missing shares close the oldest lot and only the missing part of the next'
       { quantity: 1, cost: 10 },
     ],
     unexplained: [{ symbol: 'ZQAA', quantity: -5 }],
+    incomplete: ['ZQAA'],
   });
   assert.deepEqual(input, before);
 });
@@ -79,4 +80,68 @@ test('a complete empty list counts and a millionth of a share needs no explanati
     rows: [{ symbol: 'ZQAA', currency: 'USD', quantity: 0.000001, cost: null, value: null }],
   };
   same(fromStatement(input), { from: 'broker', open: [], closed: [], unexplained: [] });
+});
+
+const sale = {
+  key: 'first',
+  account: 'one',
+  kind: 'sell' as const,
+  symbol: 'ZQA',
+  currency: 'USD',
+  date: '2030-03-01',
+  quantity: 3,
+  price: 10,
+};
+const buy = { ...sale, key: 'buy', kind: 'buy' as const, date: '2030-01-01', quantity: 5 };
+const open = {
+  symbol: sale.symbol,
+  currency: sale.currency,
+  quantity: sale.quantity,
+  acquired: null,
+  cost: null,
+};
+const sold = { ...open, key: 'lot', closed: sale.date, proceeds: null };
+
+for (const symbol of ['ZQA', 'ZQB']) {
+  test(`a missing sale of ${symbol} is flagged without adding a lot`, () => {
+    const input = emptyStatement();
+    const second = { ...sale, key: 'second', symbol, date: '2030-04-01' };
+    input.openLots.rows = [open];
+    input.transactions = [sale, second];
+    input.closedLots = [sold];
+    same(fromStatement(input), { from: 'broker', closed: [{ symbol: 'ZQA', quantity: 3 }], incomplete: [symbol] });
+
+    input.closedLots.push({ ...sold, key: 'other', symbol, closed: second.date });
+    same(fromStatement(input), { closed: [{ quantity: 3 }, { quantity: 3 }], incomplete: [] });
+  });
+}
+
+test('a broker sale without a transaction is flagged only above the rounding limit', () => {
+  const input = emptyStatement();
+  input.closedLots = [sold];
+  same(fromStatement(input), { incomplete: ['ZQA'] });
+  input.transactions = [{ ...sale, quantity: 3.000001 }];
+  same(fromStatement(input), { incomplete: [] });
+});
+
+test('partial broker lists flag each symbol once and leave the transaction lots in place', () => {
+  const input = emptyStatement();
+  input.openLots.complete = false;
+  input.transactions = [buy, sale];
+  input.closedLots = [sold];
+  same(fromStatement(input), {
+    from: 'transactions',
+    open: [{ quantity: 2 }],
+    closed: [{ quantity: 3, cost: 30 }],
+    incomplete: ['ZQA'],
+  });
+  input.openLots.rows = [{ ...open, symbol: 'ZQB' }, open];
+  same(fromStatement(input), { incomplete: ['ZQA', 'ZQB'] });
+});
+
+test('selling more than was bought is flagged even without broker lots', () => {
+  const input = emptyStatement();
+  input.openLots.complete = false;
+  input.transactions = [{ ...buy, quantity: 2 }, sale];
+  same(fromStatement(input), { incomplete: ['ZQA'] });
 });
