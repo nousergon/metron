@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { accountReturn } from '../src/core/account-return.ts';
 import { choose } from '../src/core/choice.ts';
+import { lots } from '../src/core/lots.ts';
 import { sample } from '../src/data/sample.ts';
 import type { Evening, Statement } from '../src/data/statement.ts';
 import { parsers } from '../src/store/db.ts';
@@ -150,4 +151,64 @@ test('a price that comes late is a loss of one day and a gain of the next', asyn
     days.map((one) => one.return),
     [0],
   );
+});
+
+test('an entered cost is ignored, goes to other shares, or wins over that of the broker', async (t) => {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  const on = { ...at, date: '2030-01-10', symbol: 'ZQA' };
+  const arrived = { ...on, key: 'ZQT1', kind: 'transfer-in', quantity: 4, costPerShare: null };
+  const sold = { ...on, key: 'ZQT2', kind: 'sell', date: '2030-02-09', quantity: 4, price: 10 };
+  const others = [
+    { ...on, key: 'ZQT3', kind: 'buy', quantity: 1, price: 5 },
+    { ...on, key: 'ZQT4', kind: 'transfer-in', symbol: 'ZQB', quantity: 1 },
+    { ...on, key: 'ZQT5', kind: 'transfer-in', date: '2030-01-11', quantity: 1 },
+  ];
+  const take = (...rows: object[]) => takeIn(db, rows.map((row) => JSON.stringify(row)).join('\n'));
+  const entered = { type: 'cost', account: 'ZQ2', symbol: 'ZQA', date: '2030-01-10', costPerShare: 7 };
+  const read = async () => {
+    const [stored] = await load(db, 'ZQMAIN');
+    assert.ok(stored?.statement);
+    return [lots(stored.statement.transactions), lots(stored.counted)];
+  };
+  const first = (await take({ ...statement, transactions: [arrived, sold, ...others], closedLots: [] })).transactions;
+  assert.equal(first, 5);
+  const [before] = await read();
+  await take({ ...entered, acquired: '2029-12-10' });
+  for (const { open, closed } of await read()) {
+    // The sale takes the oldest lots: these are the shares that arrived.
+    assert.deepEqual(
+      closed.map(({ acquired, quantity, cost, gain }) => [acquired, quantity, cost, gain]),
+      [['2029-12-10', 4, 28, 12]],
+    );
+    const kept = open.map(({ symbol, acquired, cost }) => [symbol, acquired, cost]);
+    assert.deepEqual(kept, [
+      ['ZQA', '2030-01-10', 5],
+      ['ZQA', null, null],
+      ['ZQB', null, null],
+    ]);
+  }
+  assert.ok(before?.closed.some(({ gain }) => gain === null));
+
+  await take({ ...entered, acquired: '2029-12-10', costPerShare: 0 });
+  for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.gain], [0, 40]);
+
+  // The broker gives a cost after all. What isn't the same transfer stays as it is.
+  const give = async (...rows: object[]) => (await take({ ...statement, transactions: rows, closedLots: [] })).differed;
+  const row = async () => (await db.query(`select * from "transaction" where key in ('ZQT1', 'ZQT3')`)).rows;
+  const stored = await row();
+  const costs = { kind: 'transfer-in', costPerShare: 9 };
+  assert.equal(await give({ ...arrived, ...costs, currency: 'USD' }, { ...others[0], price: undefined, ...costs }), 2);
+  assert.deepEqual(await row(), stored);
+  assert.equal(await give({ ...arrived, ...costs }), 0);
+  for (const { closed } of await read()) {
+    assert.deepEqual(
+      closed.map(({ quantity, cost }) => [quantity, cost]),
+      [[4, 36]],
+    );
+  }
+  await db.exec(`update "transaction" set cost_per_share = null, acquired = '2029-12-20' where key = 'ZQT1'`);
+  await give({ ...arrived, ...costs });
+  for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.acquired], [36, '2029-12-20']);
 });

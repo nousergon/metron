@@ -102,7 +102,17 @@ export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof t
     bySectors: result.bySectors,
     byStocks: result.byStocks,
   };
-  return { members, period, ...rest, result, sectors, total };
+  const { missing, held } = rest;
+  let reason: string | null = null;
+  if (!members) reason = "There are no figures, because there is no list of the index's members.";
+  else if (!period) reason = 'There are no figures, because there are no two evenings after days of trading.';
+  else if (missing.length) {
+    reason = `There are no figures, because these have no price for each day from ${period.from} to ${period.to}: ${missing.join(', ')}.`;
+  } else if (!held) reason = `No holdings on ${period.from}.`;
+  else if (!result) {
+    reason = `There are no figures from ${period.from} to ${period.to}. They need a stock with a sector and prices, no share that was sold short, and a sector for each member of the index.`;
+  }
+  return { period, ...rest, result, reason, sectors, total };
 }
 
 export type Sector = ReturnType<typeof calculate>['sectors'][number];

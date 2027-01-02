@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { EnteredCost } from '../core/lots.ts';
 import { readTransactions, type Transaction } from '../core/transactions.ts';
 
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
@@ -30,6 +31,8 @@ export type Evening = {
   cash: number | null;
   shares: Record<string, number> | null;
 };
+
+export type Cost = EnteredCost & { type: 'cost' };
 
 type Row = Record<string, unknown>;
 type Reader<T> = (row: Row, at: string) => T;
@@ -153,7 +156,7 @@ function shares(value: unknown): Evening['shares'] {
 }
 
 /** Reads one source's account statement or a previously recorded evening. */
-export function readLine(value: unknown): Statement | Evening {
+export function readLine(value: unknown): Statement | Evening | Cost {
   const row = record(value, 'line');
   const { type } = row;
   if (type === 'evening') {
@@ -167,7 +170,23 @@ export function readLine(value: unknown): Statement | Evening {
       shares: shares(row.shares),
     };
   }
-  if (type !== 'statement') throw new Error('type must be statement or evening');
+  if (type === 'cost') {
+    const date = day(row.date, 'date');
+    const acquired = day(row.acquired, 'acquired');
+    const costPerShare = finite(row.costPerShare, 'costPerShare');
+    if (acquired > date) throw new Error('acquired must not be after date');
+    // A gift can have cost nothing.
+    if (costPerShare < 0) throw new Error('costPerShare must not be below zero');
+    return {
+      type,
+      account: text(row.account, 'account'),
+      symbol: text(row.symbol, 'symbol'),
+      date,
+      acquired,
+      costPerShare,
+    };
+  }
+  if (type !== 'statement') throw new Error('type must be statement, evening or cost');
   const account = record(row.account, 'account');
   const id = text(account.id, 'account.id');
   const { taxType } = account;

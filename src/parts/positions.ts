@@ -1,3 +1,4 @@
+import { stale } from '../core/old.ts';
 import type { PricesNowInput, PricesNowResult } from '../core/prices-now.ts';
 import { trading } from '../core/trading.ts';
 import { type Holding, own, rateOf, type ValuesInput, values } from '../core/values.ts';
@@ -34,10 +35,10 @@ export function staleShares(
   { tradingDays, sharesAsOf }: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> },
   today: string,
 ) {
-  const through = [...new Set(tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
+  const days = tradingDays.filter(isDay);
   return (account: string) => {
     const day = own(sharesAsOf, account);
-    return isDay(day) && through && day < through ? day : undefined;
+    return isDay(day) && stale(day, days, today) ? day : undefined;
   };
 }
 

@@ -228,7 +228,7 @@ function readOne(value: unknown, index: number): Transaction {
       let costPerShare: number | null | undefined;
       if (raw.costPerShare === undefined) costPerShare = undefined;
       else if (raw.costPerShare === null) costPerShare = null;
-      else costPerShare = requiredNumber(raw.costPerShare, index, 'costPerShare');
+      else costPerShare = requiredNumber(raw.costPerShare, index, 'costPerShare', true);
       const marketValue = optionalNumber(raw.marketValue, index, 'marketValue');
       const acquired = optionalDay(raw.acquired, index, 'acquired');
       return {

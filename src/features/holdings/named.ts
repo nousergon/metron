@@ -1,4 +1,4 @@
-import { line } from '../../parts/named.ts';
+import { named as line } from '../../parts/named.ts';
 import type { Data } from '../types.ts';
 import { calculate, type Row } from './calculate.ts';
 import { stockGroups } from './groups/list.ts';
