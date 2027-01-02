@@ -22,7 +22,7 @@ const statement: Statement = {
   holdings: {
     complete: true,
     rows: [
-      { ...position, value: 1e-7 },
+      { ...position, value: 1e-7, name: 'ZQ Bond 5% 2035', kind: 'bond' },
       { ...position, symbol: 'ZQB', cost: null, value: null },
     ],
   },

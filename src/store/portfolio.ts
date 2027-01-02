@@ -56,7 +56,7 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
     if (!accounts.length) throw new Error('The portfolio has no accounts');
     const ours = 'account in (select id from account where portfolio = $1)';
     const holdings = await rows<Of<Record<string, unknown>>>(
-      `select account, symbol, quantity, cost, currency, value from holding where ${ours} order by symbol`,
+      `select account, symbol, quantity, cost, currency, value, name, kind from holding where ${ours} order by symbol`,
     );
     // What the owner entered stands in only for a cost that the broker didn't give.
     // The order within a day isn't stored. A split comes before the trades of its day, and shares arrive before they

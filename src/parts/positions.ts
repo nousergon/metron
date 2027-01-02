@@ -6,7 +6,7 @@ import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './fig
 
 /** The evenings of each account: those that all share, and all that were recorded where that is more. */
 export type Evenings<T> = { accounts: Record<string, readonly T[]>; recorded?: Record<string, readonly T[]> };
-export type Security = Holding & { kind?: string; name?: string | undefined };
+export type Security = Holding & { kind?: string | undefined; name?: string | undefined };
 
 export const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 

@@ -93,8 +93,9 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       await db.query('delete from holding where account = $1', [id]);
       for (const row of holdings.rows) {
         await db.query(
-          'insert into holding (account, symbol, quantity, cost, currency, value) values ($1, $2, $3, $4, $5, $6)',
-          [id, row.symbol, row.quantity, row.cost, row.currency, row.value],
+          `insert into holding (account, symbol, quantity, cost, currency, value, name, kind)
+           values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [id, row.symbol, row.quantity, row.cost, row.currency, row.value, row.name, row.kind],
         );
       }
     }

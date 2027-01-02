@@ -46,6 +46,20 @@ test('summary positions with and without a level exclude individual lots', () =>
   });
 });
 
+test('a bond stands there as a number, or a fund passes for a stock', () => {
+  const kind = (categories: string) => {
+    const position = `<OpenPosition ${stock} ${categories} description=" ZQ Bank 5% 2035 " position="1"/>`;
+    const [row] = read(`<OpenPositions>${position}</OpenPositions>`).holdings.rows;
+    assert.equal(row?.name, 'ZQ Bank 5% 2035');
+    return row.kind;
+  };
+  assert.equal(kind('assetCategory="BOND"'), 'bond');
+  assert.equal(kind('assetCategory="STK" subCategory="COMMON"'), 'stock');
+  assert.equal(kind('assetCategory="STK" subCategory="ETF"'), 'fund');
+  for (const unsure of ['', 'assetCategory="STK"', 'assetCategory="WAR"'])
+    assert.equal(kind(unsure), undefined, unsure);
+});
+
 test('a late listing exchange names every row for the same stock, even a dividend in another currency', () => {
   const instrument = 'symbol="ZQAB" conid="1"';
   const equity = `${instrument} assetCategory="STK" currency="USD"`;

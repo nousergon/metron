@@ -3,7 +3,11 @@ import type { EnteredCost } from '../core/lots.ts';
 import { readTransactions, type Transaction } from '../core/transactions.ts';
 
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
-type Holding = Position & { value: number | null };
+/** `several` says that rows of one symbol disagree. It is stored too, so that it isn't taken for no answer. */
+const kinds = ['stock', 'fund', 'bond', 'option', 'crypto', 'several'] as const;
+/** What the broker says, for a holding that the price files don't know. */
+type Said = { name?: string; kind?: (typeof kinds)[number] };
+type Holding = Position & Said & { value: number | null };
 type OpenLot = Position & { acquired: string | null };
 type ClosedLot = OpenLot & { key: string; closed: string; proceeds: number | null };
 
@@ -120,6 +124,20 @@ function lot(row: Row, at: string): OpenLot {
   return { ...position(row, at), acquired: row.acquired === null ? null : day(row.acquired, `${at}.acquired`) };
 }
 
+/** What the broker doesn't say is left out, so that a holding looks the same before and after it was stored. */
+function said(row: Row, at: string): Said {
+  // A kind that we have no word for is unknown, and no reason to refuse the holding.
+  const kind = kinds.find((one) => one === row.kind);
+  return { ...(row.name != null && { name: text(row.name, `${at}.name`) }), ...(kind && { kind }) };
+}
+
+/** What two rows of one symbol say together. Once they disagreed on the kind, no third row brings one back. */
+export function together(a: Said, b: Said): Said {
+  const name = a.name ?? b.name;
+  const kind = a.kind && b.kind && a.kind !== b.kind ? 'several' : (a.kind ?? b.kind);
+  return { ...(name && { name }), ...(kind && { kind }) };
+}
+
 function sum(a: number | null, b: number | null, at: string): number | null {
   return a === null || b === null ? null : finite(a + b, at);
 }
@@ -128,6 +146,7 @@ function holdings(value: unknown): Snapshot<Holding> {
   const { complete, rows } = snapshot(value, 'holdings', (row, at) => ({
     ...position(row, at),
     value: amount(row.value, `${at}.value`),
+    ...said(row, at),
   }));
   const bySymbol = new Map<string, Holding>();
   for (const [index, row] of rows.entries()) {
@@ -142,6 +161,7 @@ function holdings(value: unknown): Snapshot<Holding> {
     previous.quantity = finite(previous.quantity + row.quantity, `${at}.quantity`);
     previous.cost = sum(previous.cost, row.cost, `${at}.cost`);
     previous.value = sum(previous.value, row.value, `${at}.value`);
+    Object.assign(previous, together(previous, row));
   }
   return { complete, rows: [...bySymbol.values()].filter((row) => row.quantity !== 0) };
 }

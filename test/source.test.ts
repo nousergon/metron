@@ -128,6 +128,28 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
   assert.deepEqual({ ...data.freshness.sharesAsOf }, { 'ZQ One  old': '2030-01-03', 'ZQ Two': '2030-01-03' });
 });
 
+test("a broker's name replaces that of the price file, or a kind on which brokers disagree is shown", async (t) => {
+  const bond = { name: 'ZQ Bank 5% 2035', kind: 'bond' as const, value: 5 };
+  const stored = [
+    account('ZQ1', 'ZQ One', [row('ZQ 5/35', 1), row('ZQA', 1, bond), row('ZQTWO', 1, { ...bond, kind: 'fund' })]),
+    account('ZQ2', 'ZQ Two', [row('ZQ 5/35', 1, bond), row('ZQTWO', 1, bond), row('ZQSIX', 1, bond)]),
+    account('ZQ3', 'ZQ Three', [row('ZQSIX', 1, { ...bond, kind: 'several' })]),
+  ];
+  const { portfolio } = await source(stored, { market: market(t), now });
+  assert.deepEqual(
+    portfolio.holdings.map(({ symbol, name, kind }) => [symbol, name, kind]),
+    [
+      ['ZQ 5/35', bond.name, 'bond'],
+      ['ZQA', 'ZQ Alpha', 'stock'],
+      ['ZQTWO', bond.name, undefined],
+      ['ZQ 5/35', bond.name, 'bond'],
+      ['ZQTWO', bond.name, undefined],
+      ['ZQSIX', bond.name, undefined],
+      ['ZQSIX', bond.name, undefined],
+    ],
+  );
+});
+
 test('two listings of one symbol are valued at the price of one', async (t) => {
   const folder = market(t);
   const quote = { last: 400, at: now, day: '2030-01-03', previous: 300, previous_day: days[0], currency: 'SEK' };

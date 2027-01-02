@@ -7,6 +7,7 @@ import { facts } from './filings.ts';
 import { about, canNameFile, history, quotes, rate, type SavedQuotes } from './market.ts';
 import { members, sectorMembers } from './members.ts';
 import { factorFunds, indexFunds, sectorFunds } from './sample.ts';
+import { together } from './statement.ts';
 
 export const index = 'SPY';
 
@@ -129,6 +130,9 @@ export async function source(
     accounts.flatMap(([name, { holdingsDay }]) => (holdingsDay === null ? [] : [[name, holdingsDay] as const])),
   );
   const details = new Map(Object.entries((await about(market))?.symbols ?? {}));
+  // A holding has one name and kind in all accounts, or its rows could not be one. Brokers that disagree say nothing.
+  const said = new Map<string, ReturnType<typeof together>>();
+  for (const row of held) said.set(row.symbol, together(said.get(row.symbol) ?? {}, row));
   const portfolio = {
     accounts: record(
       accounts.map(([name, { evenings }]) => [
@@ -141,11 +145,12 @@ export async function source(
     ratesByDay: record(rates.map(([currency, closes]) => [currency, record(closes)])),
     taxTypes: record(accounts.map(([name, { account }]) => [name, account.taxType])),
     holdings: held.map(({ value, ...holding }) => {
-      const security = details.get(holding.symbol);
+      const security = details.get(holding.symbol) ?? said.get(holding.symbol);
       const brokerDay = days.get(holding.account);
       return {
         ...holding,
-        ...(security && { name: security.name, kind: security.kind }),
+        name: security?.name,
+        kind: security?.kind === 'several' ? undefined : security?.kind,
         ...(value !== null && brokerDay && { brokerValue: value, brokerDay }),
       };
     }),
