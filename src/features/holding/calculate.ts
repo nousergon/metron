@@ -15,6 +15,8 @@ import { income } from '../../tax/income.ts';
 import { openInDollars } from '../../tax/open-lots.ts';
 import type { HoldingProps } from './feature.ts';
 
+/** The only row of the performance that is no percent. */
+export const sharpeRow = 'Sharpe ratio (one year)';
 export const ranges = { year: 'One year', five: 'Five years', all: 'All' };
 
 // indexLine carries forward the last close on holidays. A malformed row is not a holiday.
@@ -46,8 +48,11 @@ function performance(rows: readonly PriceRow[], end: string) {
     'This year': rows.at(-1)?.day.startsWith(end.slice(0, 4)) ? returnThisYear(rows) : null,
     'One year': compounded(rows, year),
     'Three years': compounded(rows, base(monthsBefore(end, 36))),
+    'Five years': compounded(rows, base(monthsBefore(end, 60))),
+    'Ten years': compounded(rows, base(monthsBefore(end, 120))),
     'Worst fall (one year)': risk?.worstFall,
     'Volatility (one year)': risk?.volatility,
+    [sharpeRow]: risk?.sharpe,
   };
 }
 
@@ -139,6 +144,9 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     const label = above ? 'Sale' : 'Purchase';
     events.set(date + label, { day: date, label, above });
   }
+  const own = performance(rows, end);
+  const index = performance(spy, end);
+  const [year, indexYear] = [own['One year'], index['One year']];
   return {
     symbol,
     position: current,
@@ -153,8 +161,12 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     events: [...events.values()],
     lines: days.length ? [line(symbol, rows), line('SPY', spy)] : [],
     end,
-    performance: performance(rows, end),
+    performance: own,
     spyEnd,
-    spy: performance(spy, end),
+    spy: index,
+    lead:
+      spyEnd !== end
+        ? figure(null, `SPY has no close of ${end}.`)
+        : figure(year !== null && indexYear !== null ? year - indexYear : null, 'Insufficient price history.'),
   };
 }
