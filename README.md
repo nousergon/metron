@@ -10,6 +10,16 @@ Being built. Needs Node 24 or newer.
 | `npm run check` | Checks boundaries, lint, types, tests and the build  |
 | `npm run fix`   | Corrects the format, and what the linter can correct |
 
+## Add an account of a broker
+
+`sync` takes only accounts that were added before. Save this as `account.json`, with your own values:
+
+```json
+{ "source": "flex", "number": "ZQ0001", "portfolio": "main", "name": "One", "taxType": "taxable" }
+```
+
+Then run `node src/main.ts account < account.json` with `METRON_DATABASE_URL` and `METRON_ACCOUNT_KEY`, and delete the file. The same command renames an account or corrects its tax type, which is `taxable`, `deferred`, `free` or `null` if you don't know it. The source is `flex` for Interactive Brokers. The number of the account is never stored, so keep the key: with another one, the same account would get another id.
+
 ## Add a feature
 
 1. Copy `src/features/about/` to `src/features/{name}/`.
