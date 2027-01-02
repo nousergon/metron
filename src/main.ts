@@ -1,6 +1,8 @@
 import { resourceUsage } from 'node:process';
 import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
+import { choose } from './core/choice.ts';
+import { dailyReturns } from './core/daily-returns.ts';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
 import { AccountError, addAccount } from './jobs/account.ts';
@@ -10,7 +12,7 @@ import { figures } from './jobs/figures.ts';
 import { countStreak } from './jobs/streak.ts';
 import { failed, sync } from './jobs/sync.ts';
 import { isDay } from './parts/positions.ts';
-import { open } from './store/db.ts';
+import { type Db, open } from './store/db.ts';
 import { load } from './store/portfolio.ts';
 import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
@@ -18,6 +20,7 @@ import { upgrade } from './store/upgrade.ts';
 const needs = {
   account: '',
   compare: 'market,portfolio',
+  'daily-returns': 'market,portfolio',
   evening: 'market',
   explain: 'from,name,reason',
   figures: 'market,portfolio',
@@ -25,6 +28,7 @@ const needs = {
   sync: '',
   'take-in': '',
 };
+const readsOnly = ['daily-returns', 'figures', 'streak'];
 const verb = process.argv[2] ?? '';
 const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
 const started = performance.now();
@@ -33,6 +37,14 @@ let at = 'arguments';
 async function standardInput() {
   at = 'standard input';
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await arrayBuffer(process.stdin));
+}
+
+/** What the pages take, as of the index's last close. */
+async function closed(db: Db, portfolio: string, market: string) {
+  at = 'reading the portfolio';
+  const stored = await load(db, portfolio);
+  at = 'reading the market';
+  return source(stored, { market });
 }
 
 try {
@@ -59,17 +71,15 @@ try {
   if (!url) throw new Error();
   const db = await open(url);
   let lines: object[];
+  let counted: object | undefined;
   try {
-    if (command !== 'figures' && command !== 'streak') {
+    if (!readsOnly.includes(command)) {
       at = 'database upgrade';
       if ((await upgrade(db)).unknown.length) throw new Error();
     }
     if (command === 'figures' || command === 'compare') {
       const other = command === 'compare' ? readFigures(await standardInput(), portfolio) : null;
-      at = 'reading the portfolio';
-      const stored = await load(db, portfolio);
-      at = 'reading the market';
-      const data = await source(stored, { market });
+      const data = await closed(db, portfolio, market);
       at = 'calculating';
       const ours = await figures(features, portfolio, data);
       if (other) {
@@ -79,7 +89,17 @@ try {
         if (!day || !evenings.every((some) => some.some((one) => one.day === day))) throw new Error();
         at = 'comparing';
         lines = [await storeComparison(db, { day, portfolio, other, ours })];
-      } else lines = ours;
+      } else {
+        lines = ours;
+        counted = { figures: ours.length, unknown: ours.filter((one) => one.value === null).length };
+      }
+    } else if (command === 'daily-returns') {
+      const data = await closed(db, portfolio, market);
+      at = 'finding a known return';
+      const { list, counts } = dailyReturns(choose(data.portfolio, []));
+      if (!counts.returns) throw new Error();
+      lines = [list];
+      counted = counts;
     } else if (command === 'evening') {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);
@@ -109,10 +129,7 @@ try {
     await db.end();
   }
   console.log(lines.map((line) => JSON.stringify(line)).join('\n'));
-  if (command === 'figures') {
-    const unknown = lines.filter((line) => 'value' in line && line.value === null).length;
-    console.error(JSON.stringify({ figures: lines.length, unknown }));
-  }
+  if (counted) console.error(JSON.stringify(counted));
 } catch (error) {
   if (command === 'sync') console.log(JSON.stringify(failed(at)));
   else {
