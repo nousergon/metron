@@ -32,6 +32,60 @@ test('the position agrees exactly with Holdings and its accounts', () => {
   }
 });
 
+test('a stock has the figures of its row on Holdings, also in two accounts, and a fund has no report', () => {
+  const [one] = sample.holdings;
+  assert.ok(one);
+  const data = { ...sample, holdings: [...sample.holdings, { ...one, account: 'ZQ2' }] };
+  for (const row of holdings(data, 'symbol').sections.flatMap((one) => one.rows)) {
+    if (row.price === undefined) continue;
+    const position = calculate(data, { symbol: row.name })?.position;
+    assert.deepEqual(position?.company, row.kind === 'fund' ? undefined : row.company);
+    assert.deepEqual([position?.trading, position?.closeDay], [row.trading, row.closeDay]);
+  }
+});
+
+test('the others of the sector are those of another one, stand there twice, or a stock is alone in a table', () => {
+  const [one] = sample.holdings;
+  assert.ok(one);
+  const held = (account: string, symbol: string, quantity: number) => ({ ...one, account, symbol, quantity });
+  const quote = { day: '2030-01-02', last: 10, previous: 10 };
+  const technology = { kind: 'stock', sector: 'Technology' };
+  const data = {
+    ...sample,
+    holdings: [
+      held('ZQ1', 'ZQA', 1),
+      held('ZQ1', 'ZQG', 2),
+      held('ZQ1', 'ZQH', 2),
+      held('ZQ2', 'ZQH', 3),
+      held('ZQ1', 'ZQI', 9),
+      held('ZQ1', 'ZQC', 9),
+    ],
+    market: { ...sample.market, quotes: { ZQG: quote, ZQH: quote, ZQI: quote } },
+    portfolio: {
+      ...sample.portfolio,
+      securities: {
+        ...sample.portfolio.securities,
+        ZQG: technology,
+        ZQH: technology,
+        ZQI: { kind: 'fund', sector: 'Technology' },
+      },
+    },
+  };
+  const sector = (symbol: string) => calculate(data, { symbol })?.sector;
+  assert.equal(sector('ZQA')?.name, 'Technology');
+  assert.deepEqual(
+    sector('ZQA')?.rows.map(({ name, value }) => [name, name === 'ZQA' ? null : value]),
+    [
+      ['ZQA', null],
+      ['ZQH', 50],
+      ['ZQG', 20],
+    ],
+  );
+  const row = holdings(data).sections[0]?.rows[0];
+  assert.deepEqual(sector('ZQH')?.rows[1]?.company, row?.company);
+  assert.deepEqual([sector('ZQI'), sector('ZQC')], [null, null]);
+});
+
 test('a sold position keeps its history only in the selling account', () => {
   const held = sample.holdings.find((one) => one.symbol === 'ZQA');
   assert.ok(held);
@@ -128,8 +182,28 @@ test('a December SPY close cannot move January comparisons into the previous yea
   assert.equal(result.spy['One month'], 1);
   assert.equal(result.spy['One year'], 7);
   assert.equal(result.spy['Three years'], 15);
+  assert.deepEqual(result.lead, { value: null, reason: 'SPY has no close of 2031-01-03.' });
   assert.equal(result.spy['Worst fall (one year)'], 0);
   assert.equal(result.spy['Volatility (one year)'], 0);
+});
+
+test('a return over years begins at its first day and is unknown one day short of it', () => {
+  const rows = (first: string, close: number) => [
+    { day: first, close: 5 },
+    { day: '2035-01-02', close: 10 },
+    { day: '2038-12-31', close: 20 },
+    { day: '2039-01-02', close: 20 },
+    { day: '2039-07-01', close: 30 },
+    { day: '2040-01-02', close },
+  ];
+  const of = (first: string) => {
+    const histories = { ...sample.market.histories, ZQA: rows(first, 40), SPY: rows(first, 25) };
+    return calculate({ ...sample, market: { ...sample.market, histories } }, { symbol: 'ZQA' });
+  };
+  const result = of('2030-01-02');
+  assert.deepEqual([result?.performance['Five years'], result?.performance['Ten years']], [3, 7]);
+  assert.deepEqual([result?.spy['Ten years'], result?.lead], [4, 0.75]);
+  assert.equal(of('2030-01-03')?.performance['Ten years'], null);
 });
 
 test('a US holiday carries the last SPY close forward without using the next one', () => {

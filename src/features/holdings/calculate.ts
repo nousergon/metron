@@ -1,38 +1,67 @@
-import { company, type Facts } from '../../core/company.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
-import type { ValuesInput } from '../../core/values.ts';
+import { own, type ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
-import { figure, missingRow, type Row, sumFigure } from '../../parts/figures.ts';
+import { betweenEvenings } from '../../parts/between-evenings.ts';
+import { amount, figure, missingRow, type Row, ratio, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
+import { type Reports, reportOf } from '../../parts/report.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
+import type { Figure } from '../../parts/table.tsx';
 import { groups } from './groups/list.ts';
+import { movedSince } from './late.ts';
 
 export type { Row };
 
-type Input = {
+export type Input = {
   holdings: readonly (Security & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: History;
-  reports?: Readonly<Record<string, Facts | null>>;
-  freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
+  reports?: Reports;
+  portfolio?: { securities: Readonly<Record<string, { sector: string | null } | undefined>> };
+  freshness?: undefined | { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
 const heading = aggregate.bind(null, groups);
 
-function accountReturns(history: History, accounts: ReadonlySet<string>, today: string) {
+/** The funds that the returns are compared with. */
+export const rivals = indexFunds.filter(({ symbol }) => ['SPY', 'QQQ', 'IWM'].includes(symbol));
+
+/** Our return less that of each fund. What ours lacks or leaves out, the lead does too. */
+function leads(ours: Figure, fund: (symbol: string) => number | null | undefined) {
+  const own = amount(ours);
+  const partial = typeof ours === 'number' ? undefined : ours.reason;
+  return Object.fromEntries(
+    rivals.map(({ symbol, name }): [string, Figure] => {
+      const theirs = fund(symbol);
+      if (own === null) return [symbol, ours];
+      const lead = theirs == null ? null : own - theirs;
+      return [symbol, figure(lead, `${name}: no price for a day of this span.`, partial)];
+    }),
+  );
+}
+
+function accountReturns({ history, market, freshness }: Input, accounts: ReadonlySet<string>, today: string) {
   const { month, year, twelveMonths } = spans(history, accounts, today);
   const titles = spanTitles(history, today);
   function result(span: 'month' | 'year' | 'twelve-months', title: string, period: PeriodResult | null) {
-    const account = figure(period?.afterCosts, period?.reason ?? incompleteHistory);
+    const reason = period?.reason ?? incompleteHistory;
+    const account = figure(period?.afterCosts, reason);
     const holdings = period?.holdingsAlone;
     const alone = typeof account !== 'number' && Number.isFinite(holdings) ? holdings : null;
+    const value = alone ?? account;
     return {
       span,
       label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
-      value: alone ?? account,
+      value,
+      leads: leads(value, (symbol) => {
+        const own = symbol === 'SPY' ? market.indexHistory : null;
+        const rows = own ?? market.histories?.[symbol] ?? [];
+        return period && betweenEvenings(rows, freshness?.tradingDays ?? [])(period)?.change;
+      }),
       account,
       alone,
+      gain: figure(period?.gain, reason),
     };
   }
   return [
@@ -42,7 +71,25 @@ function accountReturns(history: History, accounts: ReadonlySet<string>, today: 
   ];
 }
 
-export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
+export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind', sector: 'By sector' };
+const noSector = 'No sector';
+const kindOf = (row: Row) => row.kind || 'Unknown';
+
+/** How much of the value comes from a quote of today, and why the rest doesn't. Null while nothing is live. */
+function liveShare(held: readonly Row[], at: string | null) {
+  if (at === null || !held.length) return null;
+  // A short position has a value below zero, and covers as much as a long one.
+  const worth = (rows: readonly Row[]) => rows.reduce((sum, row) => sum + Math.abs(amount(row.value) ?? 0), 0);
+  // One line for each symbol. Two accounts can have different reasons, as the broker's value is that of the account.
+  const reasons = new Map<string, Set<string>>();
+  for (const { name, notLive } of held) {
+    if (notLive) reasons.set(name, (reasons.get(name) ?? new Set()).add(notLive));
+  }
+  return {
+    share: ratio(worth(held.filter((row) => !row.notLive)), worth(held)),
+    others: [...reasons].map(([name, all]) => ({ name, reason: [...all].join(' ') })),
+  };
+}
 
 function movers(symbols: readonly Row[]) {
   const known = symbols.filter((row): row is Row & { dayChange: number } => typeof row.dayChange === 'number');
@@ -55,8 +102,9 @@ function movers(symbols: readonly Row[]) {
 }
 
 export function calculate(
-  { holdings, market, history, freshness, reports }: Input,
+  { holdings, market, history, freshness, reports, portfolio }: Input,
   mode: keyof typeof modes = 'account',
+  hide: readonly string[] = [],
 ) {
   const current = pricesNow(market);
   const { prices, ...status } = current;
@@ -72,7 +120,14 @@ export function calculate(
 
   // The prices and the evenings can both lag the actual market date.
   const chosen = byAccountRows(holdings, history, freshness);
-  const valued = chosen.filter((one) => one.sharesKnown);
+  const known = chosen.filter((one) => one.sharesKnown);
+  const kinds = [...new Set(known.flatMap(({ rows }) => rows.slice(0, -1).map(kindOf)))];
+  const hidden = kinds.filter((kind) => hide.includes(kind));
+  // The last row is the cash, which can't be hidden.
+  const valued = known.map((one) => ({
+    ...one,
+    rows: one.rows.filter((row, index) => index === one.rows.length - 1 || !hidden.includes(kindOf(row))),
+  }));
   const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
   const accounts = new Set(chosen.map((one) => one.account));
   const { recorded = history.accounts } = history;
@@ -82,7 +137,9 @@ export function calculate(
     const evening = evenings?.findLast(
       ({ day, holdings }) => holdings != null && !!day && !!status.day && day < status.day,
     );
-    const previous = evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
+    // An evening has one value for all holdings, so nothing can be left out of it.
+    const previous =
+      !hidden.length && evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
     const title = heading(account, rows, previous);
     if (stale) title.note = stale;
@@ -119,38 +176,46 @@ export function calculate(
     total.note = sections.flatMap(({ heading: { name, note } }) => (note ? [`${name}: ${note}`] : [])).join(', ');
     if (mode === 'symbol') sections = [{ heading: { ...total, name: modes.symbol }, rows: [...symbols, cash] }];
     else {
-      const kinds = Map.groupBy(symbols, (row) => row.kind || 'Unknown');
-      sections = Array.from(kinds, ([kind, rows]) => {
+      const groupOf = (row: Row) =>
+        mode === 'kind' ? kindOf(row) : own(portfolio?.securities, row.name)?.sector || noSector;
+      sections = Array.from(Map.groupBy(symbols, groupOf), ([name, rows]) => {
         const positions = rows.flatMap((row) => bySymbol.get(row.name) ?? [row]);
-        return { heading: heading(kind, positions, null), rows };
+        return { heading: heading(name, positions, null), rows };
       });
+      if (mode === 'sector') {
+        // The largest first, then those without a known value, and what has no sector last.
+        const rank = ({ name, value }: Row) => (name === noSector ? -Infinity : (amount(value) ?? -Number.MAX_VALUE));
+        sections.sort((a, b) => rank(b.heading) - rank(a.heading));
+      }
       sections.push({ heading: { ...cash, name: 'Cash balances' }, rows: [cash] });
     }
   }
   for (const row of [total, ...sections.flatMap(({ heading, rows }) => [heading, ...rows])]) {
     // Use the displayed dollar price, including when accounts have no common price.
-    if (row.price !== undefined) {
-      const facts = reports && Object.hasOwn(reports, row.name) ? reports[row.name] : undefined;
-      const splits = market.histories?.[row.name]?.flatMap(({ day, split }) =>
-        split != null && split !== 1 && day <= today ? [{ day, ratio: split }] : [],
-      );
-      row.company = company({
-        facts: facts ?? (row.kind === 'fund' ? null : []),
-        price: typeof row.price === 'number' ? row.price : null,
-        splits: splits ?? [],
-        today,
-      });
-    }
+    if (row.price !== undefined) row.company = reportOf(row, reports, market, today);
     row.weight = weight(row, total);
   }
+  const funds = marketFunds(symbols);
+  const change = total.dayShare ?? figure(null, 'Day change unavailable.');
   return {
     status,
     /** The accounts that nothing here counts, except the returns, which come from the evenings. */
     unknown,
-    funds: marketFunds(symbols),
+    /** The kinds that are held, and those of them that no figure here counts. */
+    kinds,
+    hidden,
+    funds,
     sections,
     total,
+    live: liveShare(held, status.at),
+    moved: movedSince(held, { market, history }, status.at),
     movers: movers(symbols),
-    returns: accountReturns(history, accounts, today),
+    day: {
+      label: 'Day',
+      value: change,
+      gain: total.dayChange,
+      leads: leads(change, (symbol) => amount(funds.find(({ name }) => name === symbol)?.dayShare)),
+    },
+    returns: accountReturns({ holdings, history, market, freshness }, accounts, today),
   };
 }

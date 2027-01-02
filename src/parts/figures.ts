@@ -6,6 +6,8 @@ export type Row = {
   name: string;
   value: Figure;
   note?: string;
+  /** Why its value has no quote of today, or null if it has one. */
+  notLive?: string | null;
   description?: string | undefined;
   kind?: string | undefined;
   company?: ReturnType<typeof company>;
@@ -13,11 +15,17 @@ export type Row = {
   closeDay?: string | undefined;
   price?: Figure;
   localPrice?: number | null;
+  currency?: string;
   weight?: Figure;
   dayChange?: Figure;
   dayShare?: Figure;
   overnight?: Figure;
   sinceOpen?: Figure;
+  /** The day's change in its two parts, in dollars. A row has both or none. */
+  overnightDollars?: Figure;
+  sinceOpenDollars?: Figure;
+  /** Its value at the close before, if it has both parts. */
+  before?: number | undefined;
   gain?: Figure;
   share?: Figure;
   shares?: Figure;
@@ -39,7 +47,7 @@ export function column(
 }
 
 /** The number of a figure, without the reason for what it lacks. */
-export const amount = (value: Figure) => (typeof value === 'number' ? value : value.value);
+export const amount = (value: Figure | undefined) => (typeof value === 'object' ? value.value : (value ?? null));
 
 /** The number of a figure that lacks nothing. A sum that leaves something out is as unknown as what it leaves out. */
 export const complete = (value: Figure) => (typeof value === 'number' || value.reported ? amount(value) : null);
@@ -54,7 +62,7 @@ export function figure(value: number | null | undefined, unavailable: string, pa
 }
 
 /** What is added up over rows. */
-const summed = ['value', 'gain', 'cost', 'dayChange', 'shares'] as const;
+const summed = ['value', 'gain', 'cost', 'dayChange', 'overnightDollars', 'sinceOpenDollars', 'shares'] as const;
 
 /** A row of which no sum has anything, so that each of them names it as left out. */
 export function missingRow(name: string, reason: string): Row {

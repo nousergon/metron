@@ -1,11 +1,12 @@
 import { oneDay } from '../../attribution/one-day.ts';
 import { accountReturn, type Observation, rateOn, together } from '../../core/account-return.ts';
-import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
-import { type Period, periods } from '../../core/periods.ts';
+import { dayReturn, type LinePoint } from '../../core/growth.ts';
+import { periods } from '../../core/periods.ts';
 import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
 import { byYear, overPeriod, since } from '../../core/results.ts';
+import { betweenEvenings } from '../../parts/between-evenings.ts';
 import { figure } from '../../parts/figures.ts';
-import { marketDate } from '../../parts/positions.ts';
+import { isDay, marketDate } from '../../parts/positions.ts';
 import type { PerformanceProps } from './feature.ts';
 
 export const spans = {
@@ -25,11 +26,6 @@ type Input = Omit<PerformanceProps, 'query' | 'history' | 'portfolio'> & {
   portfolio: { members?: Members | null };
   history: Omit<PerformanceProps['history'], 'accounts'> & { accounts: Record<string, Observation[]> };
 };
-
-function isDay(day: string) {
-  const time = Date.parse(day);
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
-}
 
 function combined({ history, holdings }: Input, today: string) {
   const accounts = new Set([...Object.keys(history.accounts), ...holdings.map((one) => one.account)]);
@@ -198,42 +194,7 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
   const reason = previous && cut ? overPeriod({ ...input, from: previous, to: cut })?.reason : null;
 
   const index = market.indexHistory ?? market.histories?.SPY ?? [];
-  const tradingDays = freshness.tradingDays.toSorted();
-  const calendarEnd = tradingDays.every(isDay) ? tradingDays.at(-1) : undefined;
-  function benchmark({ from, to }: Period, days = [from, to]) {
-    // Use the preceding close on a non-trading evening, but not past the calendar's coverage.
-    const opening = tradingDays.findLast((day) => day <= from);
-    if (!opening || !calendarEnd || calendarEnd < to) return null;
-    const missing = new Set(tradingDays.filter((day) => day >= opening && day <= to));
-    const rows = index.filter(({ day }) => day >= opening && day <= to);
-    for (const { day, close } of rows) {
-      if (!missing.delete(day) || !Number.isFinite(close) || close <= 0) return null;
-    }
-    if (missing.size) return null;
-    let line: LinePoint[];
-    try {
-      line = indexLine({ index: rows, days }).line;
-    } catch {
-      // A broken price adjustment rules out SPY, but the account is still measurable.
-      return null;
-    }
-    const first = line[0]?.value;
-    const last = line.at(-1)?.value;
-    if (first == null || last == null || !Number.isFinite(last)) return null;
-    return {
-      line,
-      first,
-      last,
-      change: dayReturn(
-        [
-          { day: from, close: first },
-          { day: to, close: last },
-        ],
-        1,
-        false,
-      ),
-    };
-  }
+  const benchmark = betweenEvenings(index, freshness.tradingDays);
 
   const years = byYear(input).years.map((year) => ({ ...year, index: benchmark(year)?.change ?? null }));
   const within = ({ day }: { day: string }) => result && day >= result.from && day <= result.to;
@@ -303,6 +264,6 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
     difference: measured?.figures.overIndex ?? null,
     risk: measured && !measured.short ? measured.figures : null,
     reason,
-    why: why(data, input, tradingDays),
+    why: why(data, input, freshness.tradingDays.toSorted()),
   };
 }

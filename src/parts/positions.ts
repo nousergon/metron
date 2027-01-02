@@ -1,7 +1,7 @@
 import { stale } from '../core/old.ts';
 import type { PricesNowInput, PricesNowResult } from '../core/prices-now.ts';
 import { trading } from '../core/trading.ts';
-import { type Holding, own, rateOf, type ValuesInput, values } from '../core/values.ts';
+import { type Holding, type HoldingValue, own, rateOf, type ValuesInput, values } from '../core/values.ts';
 import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './figures.ts';
 
 /** The evenings of each account: those that all share, and all that were recorded where that is more. */
@@ -52,6 +52,16 @@ export function valuation(
   const bySecurity = new Map<string, ReturnType<typeof trading>>();
   const benchmark = market.indexHistory ?? market.histories?.SPY ?? [];
 
+  /** Why the value of a holding doesn't come from a quote of the day of the prices, or null if it does. */
+  function whyNotLive({ symbol, price, priceDay, priceFrom }: HoldingValue, rate: number | null) {
+    if (price === null) return 'No price.';
+    if (rate === null) return 'No exchange rate, so no value in dollars.';
+    if (priceFrom === 'broker') return `The broker’s value${priceDay ? ` of ${priceDay}` : ''}.`;
+    if (priceFrom === 'close') return `No quote, so the close of ${priceDay}.`;
+    if (priceDay !== day) return `The quote is of ${priceDay}.`;
+    return own(market.quotes, symbol)?.suspect ? 'The quote is doubtful.' : null;
+  }
+
   function securityRows(held: readonly Security[], fallback = closes): Row[] {
     const { holdings: valued } = values({ holdings: held, closes: fallback, rates, quotes: prices });
     return held.map((holding, index) => {
@@ -62,6 +72,9 @@ export function valuation(
       const price = !broker && day && one.priceDay === day ? prices[one.symbol] : undefined;
       const rows = market.histories?.[one.symbol] ?? [];
       if (!bySecurity.has(one.symbol)) bySecurity.set(one.symbol, trading({ history: rows, index: benchmark }));
+      const before = one.value !== null && one.dayChange !== null ? one.value - one.dayChange : null;
+      const overnight =
+        before !== null && price?.sinceOpen != null && price.overnight !== null ? price.overnight * before : null;
       const notes = [];
       if (broker) notes.push('Broker price');
       if (day && one.priceFrom && one.priceDay !== day) notes.push(one.priceDay ?? 'Unknown price date');
@@ -75,12 +88,20 @@ export function valuation(
         description: holding.name,
         kind: holding.kind,
         localPrice: one.price,
+        currency: holding.currency,
         price: figure(one.price !== null && rate !== null ? one.price * rate : null, priceReason),
         note: notes.join(', '),
+        notLive: whyNotLive(one, rate),
         dayChange: figure(price ? one.dayChange : null, 'Day change unavailable.'),
         dayShare: figure(price ? one.dayShare : null, 'Day change unavailable.'),
         overnight: figure(price?.overnight, 'Change before opening unavailable.'),
         sinceOpen: figure(price?.sinceOpen, 'Change since opening unavailable.'),
+        overnightDollars: figure(overnight, 'Change before opening unavailable.'),
+        sinceOpenDollars: figure(
+          overnight !== null && one.dayChange !== null ? one.dayChange - overnight : null,
+          'Change since opening unavailable.',
+        ),
+        before: overnight !== null && before !== null ? before : undefined,
         value: figure(one.value, priceReason),
         gain: figure(one.gain, gainReason),
         share: figure(one.gainShare, one.cost === 0 ? zeroCost : gainReason),

@@ -13,18 +13,37 @@ export const dayPercent = column('day-percent', 'Day (%)', 'percent', (row) => r
   },
 });
 
+/** A part of the day's change, in dollars and in percent. In percent, a sum is a share of the holdings that have it. */
+function part(
+  key: string,
+  name: string,
+  inDollars: 'overnightDollars' | 'sinceOpenDollars',
+  inPercent: 'overnight' | 'sinceOpen',
+  unavailable: string,
+) {
+  return [
+    column(`${key}-dollars`, `${name} ($)`, 'signed dollars', (row) => row[inDollars], {
+      aggregate: (rows) => ({ [inDollars]: sumFigure(rows, inDollars, unavailable) }),
+    }),
+    column(key, `${name} (%)`, 'percent', (row) => row[inPercent], {
+      aggregate(rows, _, sameSymbol) {
+        if (sameSymbol) return { [inPercent]: common(rows, (row) => row[inPercent]) };
+        const { amount, partial } = sum(rows, inDollars);
+        const before = rows.reduce((total, row) => total + (row.before ?? 0), 0);
+        return { [inPercent]: figure(ratio(amount, before), unavailable, partial) };
+      },
+    }),
+  ];
+}
+
 export default {
   name: 'Today',
   columns: [
     price,
     day,
     dayPercent,
-    column('overnight', 'Before open (%)', 'percent', (row) => row.overnight, {
-      aggregate: (rows, _, sameSymbol) => (sameSymbol ? { overnight: common(rows, (row) => row.overnight) } : {}),
-    }),
-    column('since-open', 'Since open (%)', 'percent', (row) => row.sinceOpen, {
-      aggregate: (rows, _, sameSymbol) => (sameSymbol ? { sinceOpen: common(rows, (row) => row.sinceOpen) } : {}),
-    }),
+    ...part('overnight', 'Before open', 'overnightDollars', 'overnight', 'Change before opening unavailable.'),
+    ...part('since-open', 'Since open', 'sinceOpenDollars', 'sinceOpen', 'Change since opening unavailable.'),
     ...gains,
   ],
 };

@@ -8,7 +8,7 @@ import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
 import { AccountError, addAccount } from './jobs/account.ts';
 import { addsUp } from './jobs/adds-up.ts';
-import { againstBrokers, everyAccount } from './jobs/against-broker.ts';
+import { compareWithBrokers } from './jobs/against-broker.ts';
 import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures, liveFigures } from './jobs/figures.ts';
@@ -33,7 +33,7 @@ const needs = {
   sync: '',
   'take-in': '',
 };
-const readsOnly = ['adds-up', 'against-broker', 'daily-returns', 'figures', 'streak'];
+const readsOnly = ['adds-up', 'daily-returns', 'figures', 'streak'];
 /** The one option of a command that can be left out. */
 const optional: Partial<Record<keyof typeof needs, string>> = {
   compare: 'quotes',
@@ -123,10 +123,10 @@ try {
       lines = [list];
       counted = counts;
     } else if (command === 'against-broker') {
-      at = 'reading the portfolios';
-      const accounts = await everyAccount(db);
-      at = 'reading the market';
-      lines = [await againstBrokers(accounts, market)];
+      const step = (next: string) => {
+        at = next;
+      };
+      lines = [await compareWithBrokers(db, market, step)];
     } else if (command === 'evening') {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);

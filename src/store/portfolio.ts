@@ -10,6 +10,7 @@ type Account = {
   source: string;
   day: string | null;
   cash: unknown;
+  total: unknown;
   holdings_complete: boolean;
   lots_complete: boolean;
   holdings_day: string | null;
@@ -49,7 +50,7 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
   await db.query('begin isolation level repeatable read read only');
   try {
     const accounts = await rows<Account>(
-      `select id, name, tax_type, source, day, cash, holdings_complete, lots_complete, holdings_day
+      `select id, name, tax_type, source, day, cash, total, holdings_complete, lots_complete, holdings_day
        from account left join statement on statement.account = account.id where portfolio = $1 order by name, id`,
     );
     if (!accounts.length) throw new Error('The portfolio has no accounts');
@@ -87,7 +88,8 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
     );
     await db.query('commit');
 
-    return accounts.map(({ id, name, tax_type, source, day, cash, holdings_complete, lots_complete, holdings_day }) => {
+    return accounts.map((one) => {
+      const { id, name, tax_type, source, day, cash, total, holdings_complete, lots_complete, holdings_day } = one;
       const account = { id, portfolio, name, taxType: tax_type };
       const own = <Row>(all: Of<Row>[]) => all.filter((row) => row.account === id);
       const kept = own(transactions);
@@ -102,6 +104,7 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
               account,
               holdings: { complete: holdings_complete, rows: own(holdings) },
               cash,
+              total,
               transactions: kept.map(transaction),
               openLots: { complete: lots_complete, rows: own(open) },
               closedLots: own(closed),

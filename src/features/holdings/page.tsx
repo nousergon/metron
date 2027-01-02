@@ -1,15 +1,15 @@
 import Link from 'next/link';
 import type { PricesNowResult } from '../../core/prices-now.ts';
-import { column, figure } from '../../parts/figures.ts';
+import { column, figure, ratio } from '../../parts/figures.ts';
 import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
-import { calculate, modes, type Row } from './calculate.ts';
+import { atClose } from '../../parts/trading.ts';
+import { calculate, modes, type Row, rivals } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { groups } from './groups/list.ts';
-import { atClose } from './groups/trading.ts';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
   return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
@@ -35,6 +35,52 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
   return `Closing prices of ${date}`;
 }
 
+function Live({ share, others }: NonNullable<ReturnType<typeof calculate>['live']>) {
+  const line =
+    share === null ? (
+      'No holding has a value.'
+    ) : (
+      <>Quotes of today for {writeFigure(share, 'share')} of the value of the holdings.</>
+    );
+  if (!others.length) return <p>{line}</p>;
+  return (
+    <details className="metron-table">
+      <summary>{line}</summary>
+      <p>Not for these. One without a value in dollars is not in the percentage.</p>
+      <ul>
+        {others.map(({ name, reason }) => (
+          <li key={name}>
+            {name}: {reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+type MovedProps = NonNullable<ReturnType<typeof calculate>['moved']> & { total: Row['value'] };
+
+function Moved({ minutes, dollars, withoutTime, withoutPrices, total }: MovedProps) {
+  const ofTotal = ratio(dollars, total);
+  return (
+    <p>
+      {minutes !== null && `The quotes are up to ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} old. `}
+      {dollars === null ? (
+        'How far the change of the day can have moved since the quotes is not known.'
+      ) : (
+        <>
+          Since then the change of the day, and the one since the open, can have moved by ±
+          {writeFigure(dollars, 'dollars')}
+          {ofTotal !== null && ofTotal >= 0.0005 && <>, or ±{writeFigure(ofTotal, 'share')} of holdings and cash</>}, 19
+          times in 20.
+        </>
+      )}
+      {withoutTime.length > 0 && ` Not counted, because their quotes have no time: ${withoutTime.join(', ')}.`}
+      {withoutPrices.length > 0 && ` Not counted, for lack of 60 days of prices: ${withoutPrices.join(', ')}.`}
+    </p>
+  );
+}
+
 const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
@@ -42,23 +88,48 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, unknown, returns, movers, funds, sections, total } = calculate(data, mode);
+  const {
+    kinds,
+    hidden,
+    status,
+    live,
+    moved,
+    unknown,
+    day: today,
+    returns,
+    movers,
+    funds,
+    sections,
+    total,
+  } = calculate(data, mode, [query.hide ?? []].flat());
+  const without = [query.without ?? []].flat();
+  const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
 
-  function link(field: string, key: string, name: string, active: boolean, className?: string) {
-    const params = queryParams(query);
-    params.set(field, key);
+  function anchor(params: URLSearchParams, name: string, active: boolean, className?: string) {
     return (
-      <a className={className} key={key} href={`?${params}`} aria-current={active ? 'true' : undefined}>
+      <a className={className} key={name} href={`?${params}`} aria-current={active ? 'true' : undefined}>
         {active ? <strong>{name}</strong> : name}
       </a>
     );
+  }
+  function link(field: string, key: string, name: string, active: boolean, className?: string) {
+    return anchor(queryParams({ ...query, [field]: key }), name, active, className);
+  }
+  /** Adds the key to those of its field, or takes it out again. */
+  function toggle(field: string, key: string, name: string, active: boolean) {
+    const params = queryParams(query);
+    if (params.has(field, key)) params.delete(field, key);
+    else params.append(field, key);
+    return anchor(params, name, active);
   }
   return (
     <>
       <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
+      {live && <Live {...live} />}
+      {moved && <Moved {...moved} total={total.value} />}
       {unknown.length > 0 && (
         <p>
           Nobody knows yet what {unknown.join(', ')} {unknown.length > 1 ? 'hold' : 'holds'}, so the figures of today
@@ -72,10 +143,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               ['Holdings', writeFigure(total.holdings, 'dollars')],
               ['Cash', writeFigure(total.cash, 'dollars')],
               ['Total', writeFigure(value.get(total), value.format)],
-              ...[...gains, day, dayPercent].map(
-                (column) => [column.title, writeFigure(column.get(total), column.format)] as const,
-              ),
-              ...returns.map(({ label, value }) => [label, writeFigure(value, 'percent')] as const),
+              ...gains.map((column) => [column.title, writeFigure(column.get(total), column.format)] as const),
             ] as const
           ).map(([label, written]) => (
             <div key={label}>
@@ -85,6 +153,33 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           ))}
         </dl>
       )}
+      {held && !hidden.length && (
+        <section aria-label="Returns">
+          <h2>Returns</h2>
+          <p className="choices">
+            Compared with
+            {rivals.map((one) => toggle('without', one.symbol, one.name, compared.includes(one)))}
+          </p>
+          <Table<typeof today | (typeof returns)[number]>
+            fixed
+            query={query}
+            sections={[{ rows: [today, ...returns] }]}
+            total={null}
+            empty=""
+            columns={[
+              { key: 'span', title: 'Span', get: ({ label }) => label },
+              { key: 'return', title: 'Return', format: 'percent', get: ({ value }) => value, phone: true },
+              { key: 'gain', title: 'Gain ($)', format: 'signed dollars', get: ({ gain }) => gain, phone: true },
+              ...compared.map(({ symbol, name }) => ({
+                key: symbol,
+                title: `Lead over ${name}`,
+                format: 'percent' as const,
+                get: (row: typeof today) => row.leads[symbol],
+              })),
+            ]}
+          />
+        </section>
+      )}
       <nav aria-label="Columns" className="choices">
         {groups.map((one) => link('group', groupKey(one), one.name, !all && one === group))}
         {link('group', 'all', 'All', all, 'wide-only')}
@@ -92,11 +187,23 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <nav aria-label="Rows" className="choices">
         {Object.entries(modes).map(([key, name]) => link('rows', key, name, key === mode))}
       </nav>
+      {kinds.length > 0 && (
+        <p className="choices">
+          Hide
+          {kinds.map((kind) => toggle('hide', kind, kind, hidden.includes(kind)))}
+        </p>
+      )}
+      {hidden.length > 0 && (
+        <p>
+          Hidden: {hidden.join(', ')}. The figures leave {hidden.length > 1 ? 'these kinds' : 'this kind'} out
+          {hidden.length === kinds.length ? ', so only the cash is left' : ''}. The returns can’t, so they aren’t shown.
+        </p>
+      )}
       <Table<Row>
         sections={held ? sections : []}
         total={held ? total : null}
         query={query}
-        pinLast={mode !== 'kind'}
+        pinLast={mode === 'account' || mode === 'symbol'}
         columns={[
           {
             key: 'symbol',
@@ -123,6 +230,13 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         groups={all ? groups : undefined}
         empty={unknown.length ? 'No known holdings.' : 'No holdings.'}
       />
+      {held && (all || group === groups[0]) && (
+        <p>
+          In a sum, the day{' '}
+          {hidden.length ? 'has no percent while a kind is hidden' : 'is a percent of holdings and cash'}, and the parts
+          before and since the open are a percent of the holdings that have them.
+        </p>
+      )}
       {held && (
         <section>
           <h2>What moved today?</h2>
