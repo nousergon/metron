@@ -40,7 +40,7 @@ test('a sold position keeps its history only in the selling account', () => {
   const data = {
     ...sample,
     holdings: sample.holdings.filter((one) => one.symbol !== symbol),
-    history: { ...sample.history, transactions: [...sample.history.transactions, sale] },
+    portfolio: { ...sample.portfolio, transactions: [...sample.portfolio.transactions, sale] },
   };
   const result = calculate(data, { symbol });
   assert.ok(result && !result.position && result.sold.length);
@@ -49,13 +49,7 @@ test('a sold position keeps its history only in the selling account', () => {
     [100, 100],
   );
   assert.ok(result.events.some((event) => event.label === 'Sale' && event.day === sale.date));
-  assert.equal(
-    calculate(
-      { ...data, ...choose({ ...sample.portfolio, transactions: data.history.transactions }, ['ZQ2']) },
-      { symbol },
-    ),
-    null,
-  );
+  assert.equal(calculate({ ...data, ...choose(data.portfolio, ['ZQ2']) }, { symbol }), null);
 });
 
 test('a broker price keeps the lots without inventing price history', () => {
@@ -82,10 +76,20 @@ test('a dividend cannot establish a yield on an incomplete statement', () => {
     date: '2029-06-15',
     amount: 5,
   } as const;
-  const history = { ...sample.history, transactions: [...sample.history.transactions, dividend] };
-  const result = calculate({ ...sample, history }, { symbol: dividend.symbol });
+  const portfolio = { ...sample.portfolio, transactions: [...sample.portfolio.transactions, dividend] };
+  const result = calculate({ ...sample, portfolio }, { symbol: dividend.symbol });
   assert.ok(result?.incomplete);
   assert.equal(result.yieldShare, null);
+});
+
+test('a purchase or dividend that was reported late has the day on which it counts for returns', () => {
+  const counted = sample.portfolio.transactions.map((one) => ({ ...one, date: '2030-01-02' }));
+  const data = { ...sample, ...choose({ ...sample.portfolio, counted }, ['ZQ3']) };
+  assert.ok(data.history.transactions.every((one) => one.date === '2030-01-02'));
+  const late = calculate(data, { symbol: 'ZQF' });
+  const known = calculate({ ...sample, ...choose(sample.portfolio, ['ZQ3']) }, { symbol: 'ZQF' });
+  assert.ok(known?.open.length);
+  assert.deepEqual([late?.open, late?.annual, late?.events], [known.open, known.annual, known.events]);
 });
 
 test('dividends are measured against the selected position value', () => {
@@ -157,8 +161,8 @@ test('fractional purchases keep the dividend yield when shares differ only by ro
     price: 50,
   }));
   const dividend = { kind: 'dividend', account, currency, symbol, date: '2029-06-15', amount: 5 } as const;
-  const history = { ...sample.history, transactions: [...transactions, dividend] };
-  const result = calculate({ ...sample, holdings: [{ ...held, quantity: 0.3 }], history }, { symbol });
+  const portfolio = { ...sample.portfolio, transactions: [...transactions, dividend] };
+  const result = calculate({ ...sample, holdings: [{ ...held, quantity: 0.3 }], portfolio }, { symbol });
   assert.equal(result?.incomplete, false);
   assert.ok(typeof result.position?.value === 'number');
   assert.equal(result.yieldShare, dividend.amount / result.position.value);
@@ -175,8 +179,8 @@ test('open lots in an account missing from the position invalidate the dividend 
     quantity: 1,
     price: 40,
   } as const;
-  const history = { ...data.history, transactions: [...data.history.transactions, buy] };
-  const result = calculate({ ...data, history }, { symbol: buy.symbol });
+  const portfolio = { ...data.portfolio, transactions: [...data.portfolio.transactions, buy] };
+  const result = calculate({ ...data, portfolio }, { symbol: buy.symbol });
   assert.ok(result?.incomplete);
   assert.equal(result.yieldShare, null);
 });
@@ -201,8 +205,8 @@ test('stale shares in one account invalidate the combined dividend yield', () =>
   const account = 'ZQ2';
   const buy = { kind: 'buy', account, symbol, currency, quantity, date: '2029-01-02', price: 40 } as const;
   const holdings = [...data.holdings, { ...held, account }];
-  const history = { ...data.history, transactions: [...data.history.transactions, buy] };
-  const result = calculate({ ...data, holdings, history }, { symbol });
+  const portfolio = { ...data.portfolio, transactions: [...data.portfolio.transactions, buy] };
+  const result = calculate({ ...data, holdings, portfolio }, { symbol });
   assert.equal(result?.incomplete, false);
   assert.match(result.position?.note ?? '', /Stale shares/);
   assert.equal(result.yieldShare, null);

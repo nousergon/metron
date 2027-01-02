@@ -1,5 +1,6 @@
 import { pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
+import { own } from '../../core/values.ts';
 import { figure, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading, valuation } from '../../parts/positions.ts';
 import { incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
@@ -26,7 +27,7 @@ export function calculate({ holdings, market, history, freshness, portfolio }: O
     const held = rows.slice(0, -1);
     const cash = rows.at(-1)?.value ?? figure(null, 'Cash unavailable.');
     // No holdings are worth nothing only if a complete list said so.
-    const empty = freshness.sharesAsOf[account] === undefined ? figure(null, 'Shares unavailable.') : 0;
+    const empty = own(freshness.sharesAsOf, account) === undefined ? figure(null, 'Shares unavailable.') : 0;
     const value = held.length ? sumFigure(held) : empty;
     const unknown = [cash, value].find((one) => amount(one) === null);
     return { account, rows, held, stale, cash, value, together: unknown ?? sumFigure(rows) };
@@ -41,7 +42,7 @@ export function calculate({ holdings, market, history, freshness, portfolio }: O
     return {
       name: account,
       note: stale,
-      tax: taxWords[taxTypes[account] ?? ''] ?? 'Not known',
+      tax: taxWords[own(taxTypes, account) ?? ''] ?? 'Not known',
       value,
       cash,
       together,

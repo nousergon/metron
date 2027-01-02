@@ -110,6 +110,19 @@ test('the cash of an evening that another account missed is hidden behind older 
   assert.deepEqual(cashOf({ EUR: 5 }), unknown);
 });
 
+test('an evening of unknown value counts as zero in a sum, or hides its cash behind older cash', () => {
+  const { ZQ1, ZQ2 } = portfolio.accounts;
+  const last = ZQ1?.at(-1);
+  assert.ok(ZQ1 && ZQ2 && last);
+  for (const unknown of [{ holdings: null }, { shares: null }]) {
+    const accounts = { ...portfolio.accounts, ZQ1: [...ZQ1.slice(0, -1), { ...last, ...unknown, cash: { USD: 5 } }] };
+    const { portfolio: chosen, history } = choose({ ...portfolio, accounts }, ['ZQ1', 'ZQ2']);
+    assert.equal(chosen.observations.length, ZQ1.length - 1);
+    assert.equal(history.accounts.ZQ1?.length, ZQ1.length - 1);
+    assert.equal(history.recorded.ZQ1?.at(-1)?.cash, 5);
+  }
+});
+
 test('an account without evenings loses its holdings, or is left out of a sum that claims to be whole', () => {
   const choice = choose(gaps({ ZQ2: [] }), ['ZQ1', 'ZQ2']);
   assert.deepEqual(choice.holdings, sample.holdings);

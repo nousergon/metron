@@ -1,17 +1,31 @@
 import type { sample } from '../data/sample.ts';
 import { type Observation, rateOn, together } from './account-return.ts';
 import { cashInDollars } from './evening.ts';
+import type { RatesByDay } from './results.ts';
+import type { Holding } from './values.ts';
 
 type Sample = typeof sample.portfolio;
+type Valued = Observation<Record<string, number> | null>;
+type Evening = Omit<Valued, 'holdings' | 'shares'> & {
+  holdings: number | null;
+  shares: Record<string, number> | null;
+};
 /** The sample's form, with what a stored portfolio may not know. */
-type Portfolio = Omit<Sample, 'accounts' | 'taxTypes'> & {
+type Portfolio = Omit<Sample, 'accounts' | 'taxTypes' | 'holdings' | 'members' | 'ratesByDay'> & {
   /** An account without evenings has an empty list; one that is missing here is an error. */
-  accounts: Record<string, readonly Observation<Record<string, number> | null>[]>;
+  accounts: Record<string, readonly Evening[]>;
+  holdings: (Holding & { account: string; kind?: string; name?: string | undefined })[];
+  members: { day: string; rows: { symbol: string; weight: number; return: number | null }[] } | null;
+  ratesByDay: RatesByDay;
   taxTypes: Readonly<Record<string, string | null>>;
   /** The transactions with the day on which they count for returns, where that differs from their own day. */
   counted?: Sample['transactions'];
 };
 export type AccountRestriction = 'taxable';
+
+function valued(one: Evening): one is Valued {
+  return one.holdings !== null && one.shares !== null;
+}
 
 export function choose(
   { counted, ...portfolio }: Portfolio,
@@ -38,10 +52,11 @@ export function choose(
   const included = ({ account }: { account: string }) => chosen.includes(account);
 
   const histories = chosen.map((name) => {
-    const evenings = (portfolio.accounts[name] ?? []).toSorted((a, b) => a.day.localeCompare(b.day));
-    const days = new Set(evenings.map(({ day }) => day));
-    if (days.size !== evenings.length) throw new Error('Invalid account history');
-    return { name, evenings, days };
+    const all = (portfolio.accounts[name] ?? []).toSorted((a, b) => a.day.localeCompare(b.day));
+    if (new Set(all.map(({ day }) => day)).size !== all.length) throw new Error('Invalid account history');
+    // An evening of unknown value is a gap in what is added up, like one that was missed.
+    const evenings = all.filter(valued);
+    return { name, all, evenings, days: new Set(evenings.map(({ day }) => day)) };
   });
   const recorded = histories.filter(({ days }) => days.size);
   const shared = recorded
@@ -59,8 +74,8 @@ export function choose(
   const start = observations[0]?.day;
 
   /** Without a rate the cash is unknown, or an error if the evenings are to be added up. */
-  function inDollars(all: readonly { name: string; evenings: Portfolio['accounts'][string] }[], needed: boolean) {
-    function dollars({ day, cash }: { day: string; cash: Record<string, number> | null }) {
+  function inDollars<T extends Evening>(all: readonly { name: string; evenings: readonly T[] }[], needed: boolean) {
+    function dollars(day: string, cash: Evening['cash']) {
       if (cash === null) return null;
       const today = Object.fromEntries(
         Object.keys(cash).map((currency) => [currency, rateOn(ratesByDay, currency, day)]),
@@ -70,7 +85,10 @@ export function choose(
       return value;
     }
     return Object.fromEntries(
-      all.map(({ name, evenings }) => [name, evenings.map((one) => ({ ...one, cash: dollars(one) }))]),
+      all.map(({ name, evenings }) => [
+        name,
+        evenings.map(({ cash, ...one }) => ({ ...one, cash: dollars(one.day, cash) })),
+      ]),
     );
   }
 
@@ -97,10 +115,14 @@ export function choose(
     },
     history: {
       ratesByDay,
+      /** For returns only: each on the day on which it counts. Lots and income take the portfolio's. */
       transactions: counted?.filter(included) ?? transactions,
       accounts: inDollars(aligned, true),
       /** With the evenings that other accounts lack: what each account was worth last, not a history to add up. */
-      recorded: inDollars(histories, false),
+      recorded: inDollars(
+        histories.map(({ name, all }) => ({ name, evenings: all })),
+        false,
+      ),
     },
   };
 }

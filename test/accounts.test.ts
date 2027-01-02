@@ -82,6 +82,18 @@ test('an account without holdings is worth its cash only if a complete list said
   assert.equal(total.together.reason, 'Omitted: ZQ3.');
 });
 
+test('an account named constructor is worth nothing, though nobody knows what it holds', () => {
+  const portfolio = {
+    ...sample.portfolio,
+    holdings: [],
+    accounts: { constructor: [] },
+    taxTypes: { constructor: null },
+  };
+  const choice = choose({ ...portfolio, transactions: [] }, []);
+  const [account] = calculate({ ...sample, ...choice, freshness: { ...sample.freshness, sharesAsOf: {} } }).accounts;
+  assert.deepEqual([account?.name, account?.value], ['constructor', { value: null, reason: 'Shares unavailable.' }]);
+});
+
 test('an unknown tax type is shown as one of the known ones', () => {
   const input = data();
   Object.assign(input.portfolio.taxTypes, { ZQ1: null });

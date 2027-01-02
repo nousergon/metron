@@ -1,5 +1,7 @@
 /** Which prices a page shows, and what it says about them. */
 
+import { own } from './values.ts';
+
 export type QuoteNow = {
   last: number;
   at?: string | null;
@@ -74,11 +76,6 @@ function newYorkTime(ms: number): { day: string; weekday: number; seconds: numbe
     weekday: new Date(Date.UTC(year, month - 1, date)).getUTCDay(),
     seconds,
   };
-}
-
-function own<T>(map: Readonly<Record<string, T | undefined>> | null | undefined, key: string): T | undefined {
-  if (map == null || !Object.hasOwn(map, key)) return undefined;
-  return map[key];
 }
 
 function finiteOrNull(value: unknown): number | null {
