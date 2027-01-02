@@ -180,7 +180,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         sections={held ? sections : []}
         total={held ? total : null}
         query={query}
-        pinLast={mode !== 'kind'}
+        pinLast={mode === 'account' || mode === 'symbol'}
         columns={[
           {
             key: 'symbol',
