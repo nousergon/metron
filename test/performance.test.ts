@@ -346,3 +346,51 @@ test('an evening with unknown cash stops the page or leaves no reason for the mi
   ]);
   assert.match(render({ ...sample, history, holdings }), /<summary title="2029-12-28 cash unknown"/);
 });
+
+test('the names do not add up to the difference to the index, or a foreign one is not in dollars', () => {
+  const data = structuredClone(sample);
+  const day = data.portfolio.members.day;
+  data.history.ratesByDay.SEK[day] = 0.11;
+  const { names, others, difference, withoutReturn } = calculate(data).why;
+  assert.ok(names && others !== undefined && difference !== undefined);
+  const [before, after] = ['2029-12-28', day].map((one) =>
+    Object.values(data.history.accounts)
+      .map((rows) => rows.find((evening) => evening.day === one))
+      .reduce((sum, one) => sum + (one?.holdings ?? Number.NaN) + (one?.cash ?? Number.NaN), 0),
+  );
+  const index = data.market.indexHistory?.slice(-2).map((one) => one.close) ?? [];
+  const expected = (after ?? 0) / (before ?? 0) - (index[1] ?? 0) / (index[0] ?? 0);
+  assert.ok(Math.abs(difference - expected) < 1e-12);
+  assert.ok(Math.abs(names.reduce((sum, one) => sum + one.difference, others) - expected) < 1e-12);
+  assert.ok(names.length);
+  const closes = data.market.histories?.ZQC?.slice(-2).map((one) => one.close) ?? [];
+  const foreign = names.find((one) => one.symbol === 'ZQC');
+  same(
+    [foreign?.ourWeight, foreign?.return],
+    [((closes[0] ?? 0) * 0.1) / (before ?? 0), ((closes[1] ?? 0) * 0.11) / ((closes[0] ?? 0) * 0.1) - 1],
+  );
+  // The fund has only its broker's price.
+  assert.equal(withoutReturn, 1);
+});
+
+test('the names of another day explain the difference, or names that do not explain it are shown', () => {
+  const written = (data: typeof sample) => {
+    const html = render(data);
+    return html.slice(html.indexOf('<h2>Why'), html.indexOf('<h2>Calendar')).replace(/<[^>]+>/g, ' ');
+  };
+  assert.match(
+    written(sample),
+    /On 2029-12-31 the portfolio did 0\.47 points more than .*All others .*without a return.*: 1\./,
+  );
+  const data = structuredClone(sample);
+  const { members } = data.portfolio;
+  for (const row of members.rows) row.return += 0.01;
+  assert.match(written(data), /0\.47 points more than .*do not explain/);
+  assert.doesNotMatch(written(data), /All others/);
+  members.day = '2029-12-28';
+  const old = written(data);
+  assert.match(old, /members is of 2029-12-28\. The last closed day is 2029-12-31\./);
+  assert.doesNotMatch(old, /the portfolio did/);
+  members.rows = [];
+  assert.match(written(data), /There is no list/);
+});
