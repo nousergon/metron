@@ -4,6 +4,7 @@ import { choose } from '../../src/core/choice.ts';
 import { features, findFeature, menu, show } from '../../src/features/list.ts';
 import { Accounts, accountQuery, readAccounts } from '../../src/parts/accounts.tsx';
 import { Menu } from '../../src/parts/menu.tsx';
+import { Notices } from '../../src/parts/notices.tsx';
 import { type Query, queryParams } from '../../src/parts/table-address.ts';
 import { current } from '../../src/web/portfolio.ts';
 import FeatureError from '../feature-error.tsx';
@@ -54,6 +55,7 @@ export default async function Page({
         <strong>Metron</strong>
         {isSample && ' · Sample data'}
         <Menu links={menu(features)} current={`/${feature.name}`} search={search} />
+        <Notices now={all.market.now} freshness={all.freshness} accounts={all.portfolio.accounts} />
         <Accounts choice={choice} query={rest} />
       </header>
       <main>
