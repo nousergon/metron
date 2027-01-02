@@ -2,11 +2,19 @@ import { type AgainstBroker, againstBroker } from '../core/against-broker.ts';
 import { canNameFile, history } from '../data/market.ts';
 import type { Db } from '../store/db.ts';
 import { load } from '../store/portfolio.ts';
+import { holdAccountInput } from '../store/take-in.ts';
 
 type Closes = Parameters<typeof againstBroker>[1];
 
-/** Compares all accounts with what their brokers report, each with the closes of the day of its own holdings. */
-export async function countAgainstBroker(db: Db, market: string) {
+/**
+ * Compares all accounts with what their brokers report, each with the closes of the day of its own holdings. No import
+ * can move an account to another portfolio meanwhile, so each account counts once.
+ */
+export function countAgainstBroker(db: Db, market: string) {
+  return holdAccountInput(db, () => compareAll(db, market));
+}
+
+async function compareAll(db: Db, market: string) {
   const { rows } = await db.query<{ portfolio: string }>('select distinct portfolio from account order by portfolio');
   if (!rows.length) throw new Error('No account');
   // Without the index it is no market folder, and every value would only be unknown.

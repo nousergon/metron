@@ -2,14 +2,18 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
 import { parquetWriteBuffer } from 'hyparquet-writer';
+import { countAgainstBroker } from '../src/jobs/against-broker.ts';
+import { parsers } from '../src/store/db.ts';
+import { upgrade } from '../src/store/upgrade.ts';
 import { reading } from './command.ts';
 
 const thursday = '2030-01-03';
 const friday = '2030-01-04';
 
-test('an account is compared with the closes of another day, left out without a word, or named in the log', (t) => {
+function market(t: TestContext) {
   const folder = mkdtempSync(join(tmpdir(), 'against-broker-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   mkdirSync(join(folder, 'portfolio'));
@@ -24,7 +28,32 @@ test('an account is compared with the closes of another day, left out without a 
     const bytes = parquetWriteBuffer({ columnData, kvMetadata: [{ key: 'collector', value: collector }] });
     writeFileSync(join(folder, `portfolio/${symbol}.parquet`), new Uint8Array(bytes));
   }
+  return folder;
+}
 
+test('an import moves an account between two portfolios while they are read, and it counts twice', async (t) => {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  await db.query("insert into account (id, portfolio, name, source) values ('ZQ1', 'ZQMAIN', 'ZQ One', 'file')");
+  const locked = async () => (await db.query("select from pg_locks where locktype = 'advisory'")).rows.length > 0;
+  const held: boolean[] = [];
+  const counted = countAgainstBroker(
+    {
+      async query(text, values) {
+        if (!text.includes('advisory')) held.push(await locked());
+        return db.query(text, values);
+      },
+    },
+    market(t),
+  );
+  assert.deepEqual(await counted.then(({ accounts, leftOut }) => [accounts, leftOut]), [0, 1]);
+  assert.ok(held.length > 1 && held.every(Boolean));
+  assert.equal(await locked(), false);
+});
+
+test('an account is compared with the closes of another day, left out without a word, or named in the log', (t) => {
+  const folder = market(t);
   const held = (symbol: string, quantity: number, value: number | null) => {
     return { symbol, quantity, cost: 40, currency: 'USD', value };
   };
