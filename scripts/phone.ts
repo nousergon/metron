@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { type Browser, type ConsoleMessage, chromium, type Page } from 'playwright-core';
+import { features } from '../src/features/list.ts';
 
 export async function chrome() {
   try {
@@ -75,6 +76,57 @@ export async function measure(page: Page, address: string) {
   }
 }
 
+/** The addresses that no link of a menu leads to. A view that is only linked from elsewhere belongs here. */
+export const unlinked = ['/?hide=fund', '/?prices=close', '/?group=all', '/holding?symbol=ZQA'];
+
+function normal(address: string) {
+  const url = new URL(address);
+  // The mark for the next visit leads to the address without it.
+  url.searchParams.delete('keep');
+  // The same choices in another order are the same page.
+  url.searchParams.sort();
+  return url.href;
+}
+
+/**
+ * Measures the home page, the listed addresses and all that the menus lead to, each once. What is listed or is a page,
+ * and wasn't measured, is a failure too.
+ */
+export async function crawl(
+  home: string,
+  listed: readonly string[],
+  pages: readonly string[],
+  visit: (address: string) => Promise<{ failures: string[]; links: string[] }>,
+) {
+  const { origin } = new URL(home);
+  const failures: [string, string][] = [];
+  const measured = new Set<string>();
+  // The home page has no slash at its end when the app is mounted below another.
+  const full = (path: string) => normal(home + (/^\/(\?|$)/.test(path) || home.endsWith('/') ? path.slice(1) : path));
+  const addresses = new Set([normal(home), ...listed.map(full)]);
+  for (const address of addresses) {
+    const path = address.slice(origin.length);
+    const result = await visit(address).catch(() => null);
+    const links = result?.links ?? [];
+    const found = result?.failures ?? ['page measurement failed'];
+    if (!links.length && !found.length) found.push('missing navigation');
+    for (const failure of found) failures.push([path, failure]);
+    const { pathname, searchParams } = new URL(address);
+    if (result) measured.add(address).add(origin + pathname);
+    // Every mix of the other choices is opened for every account, but no mix of accounts: those alone are hundreds.
+    // What is hidden, or has no quotes, makes a page shorter, so one address of each is enough.
+    if (['accounts', 'hide', 'prices'].some((field) => searchParams.has(field))) continue;
+    for (const link of links) {
+      if (new URL(link).origin !== origin) throw new Error('Unexpected navigation');
+      addresses.add(normal(link));
+    }
+  }
+  for (const path of new Set([...listed, ...pages])) {
+    if (!measured.has(full(path))) failures.push([path, 'not measured']);
+  }
+  return failures;
+}
+
 async function check(browser: Browser) {
   const hostname = '127.0.0.1';
   await using server = createServer();
@@ -96,31 +148,10 @@ async function check(browser: Browser) {
     await using page = await phone(browser);
     const origin = `http://${hostname}:${port}`;
     const home = `${origin}${process.env.METRON_BASE_PATH || '/'}`;
-    // No link of a menu leads to the other two.
-    const addresses = new Set([home, `${home}?hide=fund`, `${home}?prices=close`]);
-    for (const url of addresses) {
-      const { failures, links } = await measure(page, url).catch(() => ({
-        failures: ['page measurement failed'],
-        links: [],
-      }));
-      if (!links.length && !failures.length) failures.push('missing navigation');
-      for (const failure of failures) {
-        console.error(url.slice(origin.length), failure);
-        process.exitCode = 1;
-      }
-      // Every mix of the other choices is opened for every account, but no mix of accounts: those alone are hundreds.
-      // What is hidden, or has no quotes, makes a page shorter, so one address of each is enough.
-      const { searchParams } = new URL(url);
-      if (['accounts', 'hide', 'prices'].some((field) => searchParams.has(field))) continue;
-      for (const link of links) {
-        const address = new URL(link);
-        if (address.origin !== origin) throw new Error('Unexpected navigation');
-        // The mark for the next visit leads to the address without it.
-        address.searchParams.delete('keep');
-        // The same choices in another order are the same page.
-        address.searchParams.sort();
-        addresses.add(address.href);
-      }
+    const names = features.map(({ name }, index) => (index ? `/${name}` : '/'));
+    for (const [path, failure] of await crawl(home, unlinked, names, (address) => measure(page, address))) {
+      console.error(path, failure);
+      process.exitCode = 1;
     }
   } finally {
     await app.close();

@@ -116,6 +116,33 @@ test('file errors identify the fault without disclosing the symbol', async (t) =
   await assert.rejects(quotes(folder, new Map()), { message: 'Invalid JSON in quotes.json' });
 });
 
+test('a split by nothing or a day that no calendar has reaches the calculations', async (t) => {
+  const folder = market(t);
+  for (const [type, path, read] of [
+    ['portfolio', 'portfolio/ZQAA.parquet', () => history(folder, 'ZQAA')],
+    ['rates', 'rates/EUR.parquet', () => rate(folder, 'EUR')],
+  ] as const) {
+    const use = (name: string, value: unknown) => {
+      const changed = columns.map((one) => (one.name === name ? { ...one, data: [value, one.data[1]] } : one));
+      parquet(folder, path, changed as ColumnSource[]);
+      return read();
+    };
+    for (const name of ['split', 'spin_off'])
+      for (const value of [0, -1, -0.5])
+        await assert.rejects(use(name, value), { message: `Invalid ${type} column ${name}` }, `${name} ${value}`);
+    for (const day of ['2030-02-30', '2029-02-29', '2030-1-02', '2030-01-02T00:00:00Z', 'soon', ''])
+      await assert.rejects(use('day', day), { message: `Invalid ${type} day` }, day);
+    // A part of a share for one, a leap day, and a split that the file lacks are possible.
+    for (const [name, value] of [
+      ['split', 0.1],
+      ['split', null],
+      ['spin_off', 1.25],
+      ['day', '2032-02-29'],
+    ] as const)
+      assert.equal((await use(name, value))?.rows.at(-1)?.[name], value, `${name} ${value}`);
+  }
+});
+
 test('a suspect quote is lost, or one in another currency than its file or of no interest survives', async (t) => {
   const folder = market(t);
   parquet(folder, 'portfolio/ZQAA.parquet');

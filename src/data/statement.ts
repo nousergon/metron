@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { EnteredCost } from '../core/lots.ts';
+import { isDay } from '../core/trading-days.ts';
 import { readTransactions, type Transaction } from '../core/transactions.ts';
 
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
@@ -59,10 +60,7 @@ function text(value: unknown, at: string): string {
 }
 
 function day(value: unknown, at: string): string {
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const date = new Date(value);
-    if (Number.isFinite(date.getTime()) && date.toISOString().startsWith(value)) return value;
-  }
+  if (typeof value === 'string' && isDay(value)) return value;
   throw new Error(`${at} must be a real day in YYYY-MM-DD form`);
 }
 
