@@ -6,13 +6,21 @@ import { features } from './features/list.ts';
 import { readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
+import { FilesError, writeFiles } from './jobs/files.ts';
 import { failed, sync } from './jobs/sync.ts';
 import { open } from './store/db.ts';
 import { load } from './store/portfolio.ts';
 import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
-const needs = { compare: 'market,portfolio', evening: 'market', figures: 'market,portfolio', sync: '', 'take-in': '' };
+const needs = {
+  compare: 'market,portfolio',
+  evening: 'market',
+  figures: 'market,portfolio',
+  files: 'folder',
+  sync: '',
+  'take-in': '',
+};
 const verb = process.argv[2] ?? '';
 const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
 const started = performance.now();
@@ -26,12 +34,12 @@ async function standardInput() {
 try {
   const { positionals, tokens, values } = parseArgs({
     allowPositionals: true,
-    options: { market: { type: 'string' }, portfolio: { type: 'string' } },
+    options: { folder: { type: 'string' }, market: { type: 'string' }, portfolio: { type: 'string' } },
     tokens: true,
   });
   // Each option once, and none that is empty or of another command.
   const given = tokens.flatMap((one) => (one.kind === 'option' ? [one.name] : []));
-  const { market = '', portfolio = '' } = values;
+  const { folder = '', market = '', portfolio = '' } = values;
   if (positionals.join() !== command || given.sort().join() !== needs[command]) throw new Error();
   if (Object.values(values).includes('')) throw new Error();
   at = 'database connection';
@@ -64,6 +72,8 @@ try {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);
       lines = [{ ...counts, milliseconds, peakMb: resourceUsage().maxRSS / 1024 }];
+    } else if (command === 'files') {
+      lines = [await writeFiles(db, folder)];
     } else if (command === 'sync') {
       const counts = await sync(db, process.env);
       if (counts.failure) process.exitCode = 1;
@@ -85,7 +95,7 @@ try {
 } catch (error) {
   if (command === 'sync') console.log(JSON.stringify(failed(at)));
   else {
-    const named = [TakeInError, EveningJobError, SnapshotError].some((kind) => error instanceof kind);
+    const named = [TakeInError, EveningJobError, SnapshotError, FilesError].some((kind) => error instanceof kind);
     console.error(named ? (error as Error).message : `Error: ${command} ${at}`);
   }
   process.exitCode = 1;
