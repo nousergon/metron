@@ -2,10 +2,12 @@ import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
 import type { ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
-import { figure, missingRow, type Row, sumFigure } from '../../parts/figures.ts';
+import { betweenEvenings } from '../../parts/between-evenings.ts';
+import { amount, figure, missingRow, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
 import { type Reports, reportOf } from '../../parts/report.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
+import type { Figure } from '../../parts/table.tsx';
 import { groups } from './groups/list.ts';
 
 export type { Row };
@@ -15,12 +17,29 @@ type Input = {
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: History;
   reports?: Reports;
-  freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
+  freshness?: undefined | { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
 const heading = aggregate.bind(null, groups);
 
-function accountReturns(history: History, accounts: ReadonlySet<string>, today: string) {
+/** The funds that the returns are compared with. */
+export const rivals = indexFunds.filter(({ symbol }) => ['SPY', 'QQQ', 'IWM'].includes(symbol));
+
+/** Our return less that of each fund. What ours lacks or leaves out, the lead does too. */
+function leads(ours: Figure, fund: (symbol: string) => number | null | undefined) {
+  const own = amount(ours);
+  const partial = typeof ours === 'number' ? undefined : ours.reason;
+  return Object.fromEntries(
+    rivals.map(({ symbol, name }): [string, Figure] => {
+      const theirs = fund(symbol);
+      if (own === null) return [symbol, ours];
+      const lead = theirs == null ? null : own - theirs;
+      return [symbol, figure(lead, `${name}: no price for a day of this span.`, partial)];
+    }),
+  );
+}
+
+function accountReturns({ history, market, freshness }: Input, accounts: ReadonlySet<string>, today: string) {
   const { month, year, twelveMonths } = spans(history, accounts, today);
   const titles = spanTitles(history, today);
   function result(span: 'month' | 'year' | 'twelve-months', title: string, period: PeriodResult | null) {
@@ -28,11 +47,16 @@ function accountReturns(history: History, accounts: ReadonlySet<string>, today: 
     const account = figure(period?.afterCosts, reason);
     const holdings = period?.holdingsAlone;
     const alone = typeof account !== 'number' && Number.isFinite(holdings) ? holdings : null;
+    const value = alone ?? account;
     return {
       span,
-      title,
       label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
-      value: alone ?? account,
+      value,
+      leads: leads(value, (symbol) => {
+        const own = symbol === 'SPY' ? market.indexHistory : null;
+        const rows = own ?? market.histories?.[symbol] ?? [];
+        return period && betweenEvenings(rows, freshness?.tradingDays ?? [])(period)?.change;
+      }),
       account,
       alone,
       gain: figure(period?.gain, reason),
@@ -135,14 +159,22 @@ export function calculate(
     if (row.price !== undefined) row.company = reportOf(row, reports, market, today);
     row.weight = weight(row, total);
   }
+  const funds = marketFunds(symbols);
+  const change = total.dayShare ?? figure(null, 'Day change unavailable.');
   return {
     status,
     /** The accounts that nothing here counts, except the returns, which come from the evenings. */
     unknown,
-    funds: marketFunds(symbols),
+    funds,
     sections,
     total,
     movers: movers(symbols),
-    returns: accountReturns(history, accounts, today),
+    day: {
+      label: 'Day',
+      value: change,
+      gain: total.dayChange,
+      leads: leads(change, (symbol) => amount(funds.find(({ name }) => name === symbol)?.dayShare)),
+    },
+    returns: accountReturns({ holdings, history, market, freshness }, accounts, today),
   };
 }

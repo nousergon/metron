@@ -44,7 +44,7 @@ export function column(
 }
 
 /** The number of a figure, without the reason for what it lacks. */
-export const amount = (value: Figure) => (typeof value === 'number' ? value : value.value);
+export const amount = (value: Figure | undefined) => (typeof value === 'object' ? value.value : (value ?? null));
 
 /** The number of a figure that lacks nothing. A sum that leaves something out is as unknown as what it leaves out. */
 export const complete = (value: Figure) => (typeof value === 'number' || value.reported ? amount(value) : null);
