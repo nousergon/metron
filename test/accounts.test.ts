@@ -11,9 +11,15 @@ import { calculate as holding } from '../src/features/holding/calculate.ts';
 import { calculate as calculateHoldings } from '../src/features/holdings/calculate.ts';
 import { same } from './same.ts';
 
-// Next loads JSX and CSS in production; bundle the page for Node as in holdings.test.ts.
+// Next loads JSX and CSS in production; bundle the pages for Node as in holdings.test.ts.
 const bundle = buildSync({
-  entryPoints: ['src/features/holdings/page.tsx'],
+  stdin: {
+    contents: `
+      export { default as Holdings } from './src/features/holdings/page.tsx';
+      export { default as Accounts } from './src/features/accounts/page.tsx';
+    `,
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   packages: 'external',
   platform: 'node',
@@ -27,12 +33,30 @@ const module = { exports: {} };
 new Function('module', 'require', bundle)(module, (name: string) =>
   name === 'next/navigation' ? { useRouter: () => ({}) } : load(name),
 );
-const { default: Holdings } = module.exports as typeof import('../src/features/holdings/page.tsx');
+const { Holdings, Accounts } = module.exports as {
+  Holdings: typeof import('../src/features/holdings/page.tsx').default;
+  Accounts: typeof import('../src/features/accounts/page.tsx').default;
+};
 
 function data(names = Object.keys(sample.portfolio.taxTypes)) {
   const { holdings, portfolio, history } = choose(sample.portfolio, names);
   return structuredClone({ ...sample, holdings, portfolio, history });
 }
+
+test('View opens the wrong accounts, is missing from phone details or appears on the total', () => {
+  const input = data();
+  const html = renderToStaticMarkup(createElement(Accounts, { ...input, query: {} }));
+  const link = '<a aria-label="View ZQ1" href="/?accounts=ZQ1">View ';
+  const [row, panel] = html.split('>ZQ1</summary></details>')[1]?.split('</tr>') ?? [];
+  assert.ok(row?.startsWith(`<span class="wide-only">${link}`));
+  assert.ok(panel?.includes('class="phone-only row-more"') && panel.includes(link));
+  const total = html.split('<tfoot>')[1];
+  assert.ok(total && !total.includes('aria-label="View '));
+
+  const query = { portfolio: 'ZQP', accounts: 'ZQ2' };
+  const selected = renderToStaticMarkup(createElement(Accounts, { ...input, query }));
+  assert.match(selected, /aria-label="View ZQ1" href="\/\?portfolio=ZQP&amp;accounts=ZQ1"/);
+});
 
 test('an account or the total has another figure than on the holdings page', () => {
   const input = data();

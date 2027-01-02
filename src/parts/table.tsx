@@ -162,6 +162,8 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     const more = cells.filter(({ className, written }) => className && written !== null);
     const panel = more.length ? `${id}-${++disclosures}` : undefined;
     const fold = expanded === undefined ? undefined : writeTableAddress(query, { section: sectionKey(row) });
+    const detail = !fold && label.detail?.(row);
+    const inPanel = panel && label.phone === 'details' && detail;
     return (
       <Fragment key={same ? `${name} ${same}` : name}>
         <tr>
@@ -171,7 +173,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
                 <summary aria-controls={panel}>{writtenName}</summary>
               </details>
             )}
-            {!fold && label.detail?.(row)}
+            {inPanel ? <span className="wide-only">{detail}</span> : detail}
             {fold ? (
               <a href={fold} aria-expanded={expanded} className={panel ? 'wide-only' : undefined}>
                 <span aria-hidden="true">{expanded ? '▾' : '▸'} </span>
@@ -203,6 +205,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
                   </div>
                 ))}
               </dl>
+              {inPanel}
               {fold && (
                 <a href={fold} aria-expanded={expanded}>
                   {expanded ? 'Hide' : 'Show'} holdings in {writtenName}
