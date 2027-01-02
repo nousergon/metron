@@ -1,5 +1,7 @@
-import { chmod, chown, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { heldSymbols } from '../core/held-symbols.ts';
 import type { Db } from '../store/db.ts';
 import { lockAccountInput } from '../store/take-in.ts';
@@ -17,11 +19,13 @@ async function replace(path: string, text: string, write: typeof writeFile) {
   // One that a broken run left may be open to others. No other run is at it: they wait for the lock.
   await rm(next, { force: true });
   try {
-    await write(next, text, { flag: 'wx', flush: true, mode: 0o600 });
     if (old) {
-      await chown(next, old.uid, old.gid);
-      await chmod(next, old.mode & 0o777);
+      // Node can't read the access list of a file, and `cp` keeps it. Without the right to, it says nothing of an owner.
+      await promisify(execFile)('cp', ['-p', '--', path, next]);
+      const copy = await stat(next);
+      if (copy.uid !== old.uid || copy.gid !== old.gid) throw new Error();
     }
+    await write(next, text, { flag: old ? 'w' : 'wx', flush: true, mode: 0o600 });
     await rename(next, path);
   } catch (error) {
     await rm(next, { force: true });

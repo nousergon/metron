@@ -136,7 +136,7 @@ test('everybody on the server can read the holdings, or a reader that the owner 
   writeFileSync(`${path}.new`, 'old', { mode: 0o644 });
   await writeFiles(db, folder, watched);
   modes.push(mode(path));
-  assert.deepEqual(modes, [0o600, 0o600, 0o600, 0o640]);
+  assert.deepEqual(modes, [0o600, 0o600, 0o640, 0o640]);
   assert.equal(statSync(path).gid, group);
   assert.deepEqual(readdirSync(folder), [name]);
 });
