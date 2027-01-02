@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
 import { parquetWriteBuffer } from 'hyparquet-writer';
+import { everyAccount } from '../src/jobs/against-broker.ts';
+import { type Db, parsers } from '../src/store/db.ts';
+import { takeIn } from '../src/store/take-in.ts';
+import { upgrade } from '../src/store/upgrade.ts';
 
 const thursday = '2030-01-03';
 const friday = '2030-01-04';
@@ -87,4 +92,21 @@ test('an account is compared with the closes of another day, is not counted, or 
 
   assert.deepEqual(run(two, join(folder, 'none')), [1, '', 'Error: against-broker reading the market\n']);
   assert.deepEqual(run([]), [1, '', 'Error: against-broker reading the portfolios\n']);
+});
+
+test('an account that moves to another portfolio meanwhile is counted twice or not at all', async (t) => {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  await takeIn(db, statement('ZQ1', 'ZQMAIN', thursday));
+  await takeIn(db, statement('ZQ2', 'ZQOTHER', thursday));
+  const locked = async () => (await db.query("select from pg_locks where locktype = 'advisory'")).rows.length > 0;
+  const reads: boolean[] = [];
+  const query: Db['query'] = async (text, values) => {
+    if (/from account/.test(text)) reads.push(await locked());
+    return db.query(text, values);
+  };
+  assert.equal((await everyAccount({ query })).length, 2);
+  assert.ok(reads.length > 2 && reads.every(Boolean), 'the lock of take-in is not held for all reads');
+  assert.equal(await locked(), false);
 });
