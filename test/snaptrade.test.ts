@@ -39,6 +39,24 @@ test('cash equivalents remain holdings but reduce only cash of their own currenc
   });
 });
 
+test('a bond stands there as a number, or an unknown kind passes for a known one', () => {
+  const named = (kind: 'bond' | 'other' | 'etf', description: string | null) => ({
+    instrument: { ...instrument, kind, symbol: `ZQ${kind}`, description },
+    units: '1',
+    currency: 'USD',
+  });
+  const positions = [named('bond', ' ZQ Bank 5% 2035 '), named('other', null), named('etf', '')];
+  const { rows } = readAccount({ ...answers, positions }, account).holdings;
+  assert.deepEqual(
+    rows.map(({ name, kind }) => [name, kind]),
+    [
+      ['ZQ Bank 5% 2035', 'bond'],
+      [undefined, undefined],
+      [undefined, 'fund'],
+    ],
+  );
+});
+
 test('the total of an account is missing, or without a currency', () => {
   const of = (total: { amount?: number; currency?: string } | null) =>
     readAccount({ ...answers, details: { ...details, balance: { total } } }, account).total;
