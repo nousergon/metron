@@ -58,6 +58,8 @@ export function valuation(
     if (rate === null) return 'No exchange rate, so no value in dollars.';
     if (priceFrom === 'broker') return `The broker’s value${priceDay ? ` of ${priceDay}` : ''}.`;
     if (priceFrom === 'close') return `No quote, so the close of ${priceDay}.`;
+    if (priceFrom === 'estimate')
+      return `One price a day, so estimated like ${own(market.follows, symbol)} until then.`;
     if (priceDay !== day) return `The quote is of ${priceDay}.`;
     return own(market.quotes, symbol)?.suspect ? 'The quote is doubtful.' : null;
   }
@@ -77,6 +79,7 @@ export function valuation(
         before !== null && price?.sinceOpen != null && price.overnight !== null ? price.overnight * before : null;
       const notes = [];
       if (broker) notes.push('Broker price');
+      if (one.priceFrom === 'estimate') notes.push(`Estimated like ${own(market.follows, one.symbol)}`);
       if (day && one.priceFrom && one.priceDay !== day) notes.push(one.priceDay ?? 'Unknown price date');
       if (one.priceFrom === 'quote' && market.quotes?.[one.symbol]?.suspect) notes.push('Suspect quote');
       const priceReason = Number.isFinite(one.price) ? 'Exchange rate unavailable.' : 'Price unavailable.';

@@ -240,6 +240,7 @@ test('a holding without a quote of today passes for live, or nobody can see whic
       held('ZQE', { account: 'ZQ2', quantity: -1, brokerValue: -50, brokerDay: '2029-12-28' }),
       held('ZQF', { currency: 'ZQX' }),
       held('ZQG'),
+      held('ZQH'),
     ],
     market: {
       ...sample.market,
@@ -249,13 +250,15 @@ test('a holding without a quote of today passes for live, or nobody can see whic
         ZQC: { ...quote, day: '2029-12-31' },
         ZQE: quote,
         ZQF: quote,
+        ZQI: { ...quote, previous_day: '2030-01-01' },
       },
-      histories: { ZQD: [{ day: '2029-12-31', close: 10 }] },
+      histories: { ZQD: [{ day: '2029-12-31', close: 10 }], ZQH: [{ day: '2030-01-01', close: 10 }] },
+      follows: { ZQH: 'ZQI' },
     },
   };
-  // 120 and -40 of these and 10, 10, 10, 10, 50 and -50, each without its sign.
+  // 120 and -40 of these and 10, 10, 10, 10, 50, -50 and 10, each without its sign.
   assert.deepEqual(calculate(data).live, {
-    share: 160 / 300,
+    share: 160 / 310,
     others: [
       { name: 'ZQB', reason: 'The quote is doubtful.' },
       { name: 'ZQC', reason: 'The quote is of 2029-12-31.' },
@@ -263,9 +266,10 @@ test('a holding without a quote of today passes for live, or nobody can see whic
       { name: 'ZQE', reason: 'The broker’s value of 2029-12-31. The broker’s value of 2029-12-28.' },
       { name: 'ZQF', reason: 'No exchange rate, so no value in dollars.' },
       { name: 'ZQG', reason: 'No price.' },
+      { name: 'ZQH', reason: 'One price a day, so estimated like ZQI until then.' },
     ],
   });
-  assert.match(whole(data), /<summary>Quotes of today for <span>53\.3%<\/span> of the value of the holdings\.</);
+  assert.match(whole(data), /<summary>Quotes of today for <span>51\.6%<\/span> of the value of the holdings\.</);
   assert.equal(calculate({ ...data, market: { ...data.market, now: '2030-01-02T17:00:00-05:00' } }).live, null);
 });
 

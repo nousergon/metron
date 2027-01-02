@@ -28,13 +28,15 @@ export type PricesNowInput = {
   quotes?: Readonly<Record<string, QuoteNow | undefined>> | null;
   histories?: Readonly<Record<string, readonly PriceRow[] | undefined>> | null;
   indexHistory?: readonly PriceRow[] | null;
+  /** For a fund with one price a day, the fund that it moves like until its own price of the day is there. */
+  follows?: Readonly<Record<string, string | undefined>>;
 };
 
 export type PriceNow = {
   last: number;
   previous: number | null;
   day: string;
-  from: 'quote' | 'close';
+  from: 'quote' | 'close' | 'estimate';
   overnight: number | null;
   sinceOpen: number | null;
 };
@@ -119,6 +121,27 @@ function stateOf(
   return { state: 'closed', at: null, quote };
 }
 
+/**
+ * The last recorded close of a fund, moved like the fund that it follows today. Undefined unless both are known to start
+ * from the close of the same day.
+ */
+function estimate(
+  input: PricesNowInput,
+  [symbol, like]: [string, string],
+  { today, prices }: { today: string; prices: ReadonlyMap<string, PriceNow> },
+) {
+  const fund = prices.get(symbol);
+  const other = prices.get(like);
+  // The days of the files and quotes can all be old, so the day is that of the clock.
+  if (fund?.from !== 'close' || other?.day !== today || fund.day >= today) return undefined;
+  const quote = own(input.quotes, like);
+  if (quote?.suspect || own(input.quotes, symbol)?.suspect) return undefined;
+  const start = other.from === 'quote' ? quote?.previous_day : newestRows(own(input.histories, like)).before?.day;
+  const known = [fund.last, other.last, other.previous].every((price) => Number.isFinite(price) && Number(price) > 0);
+  if (start !== fund.day || !other.previous || !known) return undefined;
+  return { ...other, last: fund.last * (other.last / other.previous), previous: fund.last, from: 'estimate' as const };
+}
+
 /** Which prices to show: live, late or closing, and the price of each symbol. */
 export function pricesNow(input: PricesNowInput): PricesNowResult {
   const nowMs = Date.parse(input.now);
@@ -167,7 +190,7 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
     let overnight: number | null = null;
     let sinceOpen: number | null = null;
     const open = finiteOrNull(quote?.open);
-    if (quote && quote.day === priceDay && open !== null && open !== 0) {
+    if (quote && quote.day === priceDay && open !== null && open > 0) {
       if (previous !== null && previous !== 0) {
         const value = open / previous - 1;
         if (Number.isFinite(value)) overnight = value;
@@ -179,5 +202,9 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
     prices.set(symbol, { last, previous, day: priceDay, from, overnight, sinceOpen });
   }
 
-  return { state, at, day, prices: Object.fromEntries(prices) };
+  const estimates = Object.entries(input.follows ?? {}).flatMap(([symbol, like]) => {
+    const price = like && estimate(input, [symbol, like], { today: newYorkTime(nowMs).day, prices });
+    return price ? [[symbol, price] as const] : [];
+  });
+  return { state, at, day, prices: Object.fromEntries([...prices, ...estimates]) };
 }

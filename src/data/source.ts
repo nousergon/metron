@@ -59,11 +59,17 @@ function until(day: string, one: StoredAccount): StoredAccount {
 
 /**
  * Without a time, it is the evening of the index's last close: no quotes, and nothing of a later day. With saved quotes,
- * it is their time, with the closes of the days before. The filings have no such limit.
+ * it is their time, with the closes of the days before. The filings have no such limit. Only the pages, which give a time,
+ * estimate the price of a fund by the one that it follows.
  */
 export async function source(
   all: readonly StoredAccount[],
-  { market, now, saved }: { market: string; now?: string; saved?: SavedQuotes | undefined },
+  {
+    market,
+    now,
+    saved,
+    follows = {},
+  }: { market: string; now?: string; saved?: SavedQuotes | undefined; follows?: Record<string, string> },
 ) {
   const indexFile = await history(market, index);
   const indexHistory = saved ? indexFile?.rows.filter(({ day }) => day < saved.day) : indexFile?.rows;
@@ -94,7 +100,8 @@ export async function source(
   ]);
 
   const uses = [...held, ...lots, ...traded, ...indexFunds, ...factorFunds, ...sectorFunds];
-  const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
+  const followed = held.flatMap(({ symbol }) => (Object.hasOwn(follows, symbol) ? (follows[symbol] ?? []) : []));
+  const files = await readAll([index, ...followed, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
     known(await history(market, symbol)),
   );
   const quoted = new Map(now || saved ? await quotes(market, files, saved) : []);
@@ -177,6 +184,7 @@ export async function source(
       indexHistory,
       indexQuote: quoted.get(index) ?? null,
       quotes: record([...quoted].filter(([symbol]) => !unlike.has(symbol))),
+      follows: record(now ? Object.entries(follows) : []),
     },
     freshness: {
       tradingDays: indexHistory.map(({ day }) => day),
