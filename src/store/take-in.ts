@@ -96,19 +96,15 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   for (const transaction of statement.transactions) {
     const { key, date, currency, kind } = transaction;
     if (kind === 'transfer-in' && typeof transaction.costPerShare === 'number') {
-      // A broker can learn the cost of shares after they arrived. Only then it fills what the stored transfer lacks.
+      // A broker can learn the cost of shares after they arrived. It fills what the stored transfer lacks, if it is the
+      // same one, and replaces nothing.
+      const { symbol, quantity, costPerShare, acquired = null } = transaction;
       await db.query(
-        `update "transaction" set cost_per_share = $3, cost_per_share_explicit_null = false, acquired = $4
-         where (account, key) = ($1, $2) and cost_per_share is null and (symbol, date, quantity) = ($5, $6, $7)`,
-        [
-          id,
-          key,
-          transaction.costPerShare,
-          transaction.acquired ?? null,
-          transaction.symbol,
-          date,
-          transaction.quantity,
-        ],
+        `update "transaction" set cost_per_share = $3, cost_per_share_explicit_null = false,
+           acquired = coalesce(acquired, $4)
+         where (account, key) = ($1, $2) and cost_per_share is null
+           and (kind, currency, symbol, date, quantity) = ('transfer-in', $5, $6, $7, $8)`,
+        [id, key, costPerShare, acquired, currency, symbol, date, quantity],
       );
     }
     const result = await addHistory(db, '"transaction"', {
@@ -151,7 +147,6 @@ async function takeEvening(db: Db, row: Evening) {
   return rows.length;
 }
 
-/** The table refuses a cost below zero and a purchase after the transfer. */
 async function takeCost(db: Db, { account, symbol, date, acquired, costPerShare }: Cost) {
   const { rows } = await db.query(
     `insert into entered_cost (account, symbol, date, acquired, cost_per_share) values ($1, $2, $3, $4, $5)

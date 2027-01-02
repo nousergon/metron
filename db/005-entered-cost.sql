@@ -3,7 +3,7 @@ create table entered_cost (
   account text references account(id),
   symbol text,
   date date,
-  acquired date not null check (acquired <= date),
-  cost_per_share numeric not null check (cost_per_share >= 0),
+  acquired date not null,
+  cost_per_share numeric not null,
   primary key (account, symbol, date)
 );

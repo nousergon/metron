@@ -191,11 +191,24 @@ test('an entered cost is ignored, goes to other shares, or wins over that of the
   }
   assert.ok(before?.closed.some(({ gain }) => gain === null));
 
-  // The broker gives a cost after all, without the day of the purchase.
-  const later = await take({ ...statement, transactions: [{ ...arrived, costPerShare: 9 }], closedLots: [] });
-  assert.deepEqual([later.transactions, later.differed], [0, 0]);
+  await take({ ...entered, acquired: '2029-12-10', costPerShare: 0 });
+  for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.gain], [0, 40]);
+
+  // The broker gives a cost after all. What isn't the same transfer stays as it is.
+  const give = async (...rows: object[]) => (await take({ ...statement, transactions: rows, closedLots: [] })).differed;
+  const row = async () => (await db.query(`select * from "transaction" where key in ('ZQT1', 'ZQT3')`)).rows;
+  const stored = await row();
+  const costs = { kind: 'transfer-in', costPerShare: 9 };
+  assert.equal(await give({ ...arrived, ...costs, currency: 'USD' }, { ...others[0], price: undefined, ...costs }), 2);
+  assert.deepEqual(await row(), stored);
+  assert.equal(await give({ ...arrived, ...costs }), 0);
   for (const { closed } of await read()) {
-    const arrivedLot = closed.find(({ quantity }) => quantity === 4) ?? closed[0];
-    assert.deepEqual([arrivedLot?.cost, arrivedLot?.acquired], [36, '2030-01-10']);
+    assert.deepEqual(
+      closed.map(({ quantity, cost }) => [quantity, cost]),
+      [[4, 36]],
+    );
   }
+  await db.exec(`update "transaction" set cost_per_share = null, acquired = '2029-12-20' where key = 'ZQT1'`);
+  await give({ ...arrived, ...costs });
+  for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.acquired], [36, '2029-12-20']);
 });

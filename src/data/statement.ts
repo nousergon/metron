@@ -171,13 +171,19 @@ export function readLine(value: unknown): Statement | Evening | Cost {
     };
   }
   if (type === 'cost') {
+    const date = day(row.date, 'date');
+    const acquired = day(row.acquired, 'acquired');
+    const costPerShare = finite(row.costPerShare, 'costPerShare');
+    if (acquired > date) throw new Error('acquired must not be after date');
+    // A gift can have cost nothing.
+    if (costPerShare < 0) throw new Error('costPerShare must not be below zero');
     return {
       type,
       account: text(row.account, 'account'),
       symbol: text(row.symbol, 'symbol'),
-      date: day(row.date, 'date'),
-      acquired: day(row.acquired, 'acquired'),
-      costPerShare: finite(row.costPerShare, 'costPerShare'),
+      date,
+      acquired,
+      costPerShare,
     };
   }
   if (type !== 'statement') throw new Error('type must be statement, evening or cost');

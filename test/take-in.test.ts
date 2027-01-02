@@ -262,7 +262,12 @@ test('an entered cost is stored twice, without its account, or with a cost or da
     { ...cost, costPerShare: 1, acquired: '2030-01-06' },
     { ...cost, costPerShare: 1, account: 'ZQNONE' },
   ]) {
-    await assert.rejects(takeIn(db, lines({ ...cost, costPerShare: 9 }, { ...evening, day: '2030-01-01' }, wrong)), {
+    // A right line for the same transfer doesn't make up for the wrong one.
+    const input = lines({ ...cost, costPerShare: 9 }, { ...evening, day: '2030-01-01' }, wrong, {
+      ...cost,
+      costPerShare: 9,
+    });
+    await assert.rejects(takeIn(db, input), {
       message: 'Error: take-in line 3',
     });
   }
