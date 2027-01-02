@@ -39,6 +39,16 @@ function leads(ours: Figure, fund: (symbol: string) => number | null | undefined
   );
 }
 
+/** The three days that moved most, up or down. One that doesn't add up has no return. */
+function largestDays(period: PeriodResult | null) {
+  return (period?.days ?? [])
+    .flatMap(({ to, return: change, price, income, costs }) =>
+      change === null ? [] : [{ to, return: change, gain: (price ?? 0) + (income ?? 0) - (costs ?? 0) }],
+    )
+    .sort((a, b) => Math.abs(b.return) - Math.abs(a.return))
+    .slice(0, 3);
+}
+
 function accountReturns({ history, market, freshness }: Input, accounts: ReadonlySet<string>, today: string) {
   const { month, year, twelveMonths } = spans(history, accounts, today);
   const titles = spanTitles(history, today);
@@ -48,15 +58,22 @@ function accountReturns({ history, market, freshness }: Input, accounts: Readonl
     const holdings = period?.holdingsAlone;
     const alone = typeof account !== 'number' && Number.isFinite(holdings) ? holdings : null;
     const value = alone ?? account;
-    return {
-      span,
-      label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
-      value,
-      leads: leads(value, (symbol) => {
+    const funds = Object.fromEntries(
+      rivals.map(({ symbol }) => {
         const own = symbol === 'SPY' ? market.indexHistory : null;
         const rows = own ?? market.histories?.[symbol] ?? [];
-        return period && betweenEvenings(rows, freshness?.tradingDays ?? [])(period)?.change;
+        return [symbol, period && betweenEvenings(rows, freshness?.tradingDays ?? [])(period)];
       }),
+    );
+    return {
+      span,
+      title,
+      period,
+      funds,
+      largest: largestDays(period),
+      label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
+      value,
+      leads: leads(value, (symbol) => funds[symbol]?.change),
       account,
       alone,
       gain: figure(period?.gain, reason),

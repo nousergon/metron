@@ -10,6 +10,7 @@ import { atClose } from '../../parts/trading.ts';
 import { calculate, modes, type Row, rivals } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { groups } from './groups/list.ts';
+import { Worked } from './worked.tsx';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
   return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
@@ -119,6 +120,9 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               })),
             ]}
           />
+          {returns.map((one) => (
+            <Worked key={one.span} span={one} compared={compared} />
+          ))}
         </section>
       )}
       <nav aria-label="Columns" className="choices">

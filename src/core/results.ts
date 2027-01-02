@@ -31,6 +31,7 @@ export type PeriodResult = {
   moneyWeightedPerYear: number | null;
   holdingsAlone: number | null;
   reason: string | null;
+  days: ReturnType<typeof accountReturn>['days'];
 };
 
 export type YearResult = PeriodResult & {
@@ -167,6 +168,7 @@ export function overPeriod(input: PeriodInput): PeriodResult | null {
     moneyWeightedPerYear: days < 30 ? null : rate,
     holdingsAlone: holdingsAlone(selected, input.transactions),
     reason: account.reason,
+    days: account.days,
   };
 }
 

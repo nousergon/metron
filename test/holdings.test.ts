@@ -10,6 +10,7 @@ import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
 import * as list from '../src/features/list.ts';
 import { calculate as performance } from '../src/features/performance/calculate.ts';
+import { betweenEvenings } from '../src/parts/between-evenings.ts';
 import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
@@ -212,6 +213,52 @@ test('a lead counts the dividend of its fund, and one missing close takes only t
   assert.ok(!html.includes('Lead over Nasdaq 100'));
   const shown = html.match(/<a href="([^"]*)">Nasdaq 100</)?.[1];
   assert.deepEqual(follow(shown), { without: 'ZQX' });
+});
+
+test('the parts of a span add up to its gain, and the day to look at is the one that moved most', () => {
+  for (const { period, gain, largest, funds } of calculate(sample).returns) {
+    assert.ok(period && period.start !== null && period.end !== null && period.outsideMoney !== 0);
+    same(period.end - period.start - period.outsideMoney, gain);
+    assert.equal(largest.length, 3);
+    const moves = period.days.map((day) => Math.abs(day.return ?? Number.NaN)).sort((a, b) => b - a);
+    assert.deepEqual(
+      largest.map((day) => Math.abs(day.return)),
+      moves.slice(0, 3),
+    );
+    const [first, last] = funds.QQQ?.closes ?? [];
+    assert.ok(first && last);
+    same(last.close / first.close - 1, funds.QQQ?.change);
+  }
+
+  const [from, to] = ['2029-12-28', '2029-12-31'];
+  const halved = [
+    { day: from, close: 80 },
+    { day: to, close: 40, split: 2 },
+  ];
+  assert.deepEqual(betweenEvenings(halved, [from, to])({ from, to })?.closes, [
+    { day: from, close: 40 },
+    { day: to, close: 40 },
+  ]);
+
+  // The values are 60, 70, 80, 90 and 100, so each evening moved by more than 8%. Then one doesn't add up.
+  const look = /Look at this day first/g;
+  const [, year] = calculate(returnData).returns;
+  same(
+    year?.largest.map(({ to, gain }) => [to, gain]),
+    [
+      ['2029-01-02', 10],
+      ['2029-01-03', 10],
+      ['2029-11-30', 10],
+    ],
+  );
+  assert.ok(whole(returnData).match(look)?.length);
+  assert.equal(whole().match(look), null);
+  const ZQ1 = returnHistory.accounts.ZQ1.map((one, i) => (i === 1 ? { ...one, shares: { ZQA: 2 } } : one));
+  const broken = calculate({ ...returnData, history: { ...returnHistory, accounts: { ZQ1 } } }).returns[1];
+  assert.deepEqual(
+    broken?.largest.map(({ to }) => to),
+    ['2029-11-30', '2029-12-31'],
+  );
 });
 
 test('the lead over the S&P 500 is the difference to SPY that the page Performance shows', () => {
