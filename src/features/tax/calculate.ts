@@ -2,6 +2,7 @@ import { lots } from '../../core/lots.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { valuation } from '../../parts/positions.ts';
 import { income } from '../../tax/income.ts';
+import { openInDollars } from '../../tax/open-lots.ts';
 import type { TaxProps } from './feature.ts';
 
 type Input = Omit<TaxProps, 'query'>;
@@ -22,10 +23,24 @@ export function transactionPage(
 /** The accounts are the taxable ones, which the frame has chosen. */
 export function calculate({ market, portfolio }: Input) {
   const { ratesByDay, deferredWithdrawals = [] } = portfolio;
-  const { today } = valuation(market, pricesNow(market));
+  const current = pricesNow(market);
+  const { today } = valuation(market, current);
   const past = ({ date }: { date: string }) => date <= today;
   const transactions = portfolio.transactions.filter(past);
-  const { closed, incomplete } = lots(transactions);
+  const { open, closed, incomplete } = lots(transactions);
+  // lots already orders by account and then by acquisition day.
+  const gains = openInDollars({
+    lots: open.sort((a, b) => a.symbol.localeCompare(b.symbol)),
+    taxableAccounts: Object.keys(portfolio.accounts),
+    prices: Object.fromEntries(
+      Object.entries(current.prices)
+        .filter(([, { last }]) => Number.isFinite(last) && last > 0)
+        .map(([symbol, { last }]) => [symbol, last]),
+    ),
+    ratesByDay,
+    day: today,
+    withoutHistory: [],
+  });
   const { years, leftOut } = income({
     transactions: [...transactions, ...deferredWithdrawals.filter(past)],
     ratesByDay,
@@ -41,6 +56,8 @@ export function calculate({ market, portfolio }: Input) {
     years: years.map((one) => ({ ...one, soFar: String(one.year) === today.slice(0, 4) })),
     leftOut: leftOut + unexplained.length,
     transactions,
+    open: { ...gains, losses: 0 - gains.losses },
+    incomplete,
   };
 }
 
