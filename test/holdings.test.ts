@@ -975,6 +975,37 @@ test('the largest sector is first, one without a value comes after them, and no 
   assert.deepEqual(rows('desc'), ['Technology', 'ZQY', 'ZQX', 'Industrials', 'ZQZ']);
 });
 
+test('no figure counts a kind that is hidden, and the returns, which would, are not shown', () => {
+  const everything = calculate(sample);
+  const rows = (result: typeof everything) => result.sections.flatMap((section) => section.rows);
+  const cents = (value: unknown) => Math.round(amount(value) * 100);
+  for (const mode of ['account', 'symbol', 'kind', 'sector'] as const) {
+    const result = calculate(sample, mode, ['bond', 'zqx']);
+    assert.deepEqual([result.kinds, result.hidden], [['stock', 'bond', 'fund'], ['bond']]);
+    assert.ok(!rows(result).some(({ name }) => name === 'ZQB'));
+    assert.ok(!result.movers.rows.some(({ name }) => name === 'ZQB'));
+    const bond = rows(everything).find(({ name }) => name === 'ZQB');
+    assert.equal(cents(result.total.value), cents(everything.total.value) - cents(bond?.value));
+    assert.equal(cents(result.total.cash), cents(everything.total.cash));
+    const share = rows(result).reduce((sum, row) => sum + amount(row.weight), 0);
+    assert.ok(Math.abs(share - 1) < 1e-9);
+    // The evening before has the bond in it, and no part of it can be taken out.
+    for (const { dayShare } of [result.total, ...result.sections.map(({ heading }) => heading)])
+      assert.equal((typeof dayShare === 'object' ? dayShare.value : dayShare) ?? null, null);
+  }
+  const all = calculate(sample, 'account', ['stock', 'bond', 'fund']);
+  assert.deepEqual([all.unknown, cents(all.total.value)], [[], cents(everything.total.cash)]);
+
+  const query = { rows: 'kind', group: 'valuation', sort: 'value', direction: 'desc', accounts: ['ZQ1', 'ZQ2'] };
+  const less = choice(whole(sample, query), 'bond');
+  assert.deepEqual(less, { ...query, hide: 'bond' });
+  const html = whole(sample, less);
+  assert.match(html, /Hidden: bond\. The figures leave this kind out\./);
+  assert.doesNotMatch(html, /aria-label="Returns"/);
+  assert.deepEqual(follow(html.match(/href="([^"]+)" aria-current="true"><strong>bond</)?.[1]), query);
+  assert.match(whole(sample, { hide: ['stock', 'bond', 'fund'] }), /so only the cash is left.*>Cash</);
+});
+
 test('a registered group renders its total and switching links retain grouping and sorting', () => {
   groups.push({
     name: 'ZQExtra',
