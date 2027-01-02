@@ -7,7 +7,7 @@ import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './fig
 export type Evenings<T> = { accounts: Record<string, readonly T[]>; recorded?: Record<string, readonly T[]> };
 export type Security = Holding & { kind?: string; name?: string | undefined };
 
-export const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
+const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
 export function heading(
   groups: readonly { columns: readonly Column[] }[],
@@ -27,18 +27,6 @@ export function isDay(day: string | undefined): day is string {
   if (!day) return false;
   const time = Date.parse(day);
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
-}
-
-/** The day of an account's shares, if the market has had more than one close since. */
-export function staleShares(
-  { tradingDays, sharesAsOf }: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> },
-  today: string,
-) {
-  const through = [...new Set(tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
-  return (account: string) => {
-    const day = own(sharesAsOf, account);
-    return isDay(day) && through && day < through ? day : undefined;
-  };
 }
 
 export function valuation(
@@ -92,9 +80,9 @@ export function valuation(
   function byAccountRows(
     holdings: readonly (Security & { account: string })[],
     { accounts: shared, recorded = shared }: Evenings<{ cash: number | null }>,
-    freshness?: Parameters<typeof staleShares>[0],
+    freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> },
   ) {
-    const staleDay = freshness && staleShares(freshness, today);
+    const staleThrough = [...new Set(freshness?.tradingDays.filter((day) => isDay(day) && day <= today))].sort().at(-2);
     const byAccount = Map.groupBy(holdings, (one) => one.account);
     const accounts = new Set([...Object.keys(recorded), ...byAccount.keys()]);
     return [...accounts].map((account) => {
@@ -102,8 +90,10 @@ export function valuation(
       const rows = securityRows(held);
       const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
       rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
-      const day = staleDay?.(account);
-      return { account, rows, stale: day && `Stale shares as of ${day}` };
+      const sharesDay = own(freshness?.sharesAsOf, account);
+      const stale =
+        isDay(sharesDay) && staleThrough && sharesDay < staleThrough ? `Stale shares as of ${sharesDay}` : undefined;
+      return { account, rows, stale };
     });
   }
   return { today, securityRows, byAccountRows };
