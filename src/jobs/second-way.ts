@@ -17,8 +17,10 @@ function compared(ours: number | null, theirs: number | null, limit: number): Re
 /** The recorded evenings, and the returns that the pages make of them, against the transactions alone. Only counts leave. */
 export function secondWay(stored: readonly StoredAccount[], data: Choosable) {
   const accounts = stored.map(({ statement, evenings }) => {
-    if (!statement) throw new Error('An account has no statement');
-    const { day, cash, transactions, holdings } = statement;
+    // Shares that are older than the cash, as after an incomplete list, don't belong to it.
+    const { day, cash, transactions, holdings } = statement?.holdings.complete
+      ? statement
+      : { day: '', cash: null, transactions: [], holdings: { rows: [] } };
     return {
       day,
       cash,
@@ -27,11 +29,8 @@ export function secondWay(stored: readonly StoredAccount[], data: Choosable) {
       evenings: new Map(evenings.map((one) => [one.day, one])),
     };
   });
-  const oldest = accounts.map(({ day }) => day).sort()[0] ?? '';
-  const days = [...new Set(accounts.flatMap(({ evenings }) => [...evenings.keys()]))]
-    .filter((day) => day <= oldest)
-    .sort();
-  const points = backwards({
+  const days = [...new Set(accounts.flatMap(({ evenings }) => [...evenings.keys()]))].sort();
+  const input = {
     accounts,
     closes: new Map(
       Object.entries(data.market.histories ?? {}).map(([symbol, rows]) => [
@@ -40,11 +39,10 @@ export function secondWay(stored: readonly StoredAccount[], data: Choosable) {
       ]),
     ),
     rates: data.portfolio.ratesByDay,
-    days,
-  });
+  };
 
   const evenings = { same: 0, different: 0, unknown: 0 };
-  for (const { day, value, loose } of points) {
+  for (const { day, value, loose } of backwards({ ...input, days })) {
     const recorded = accounts.reduce<number | null>((sum, account) => {
       const one = account.evenings.get(day);
       return sum === null || one?.holdings == null || one.cash === null ? null : sum + one.holdings + one.cash;
@@ -52,6 +50,12 @@ export function secondWay(stored: readonly StoredAccount[], data: Choosable) {
     evenings[compared(value, recorded, LIMIT * Math.abs(recorded ?? 0) + LOOSE * loose)]++;
   }
 
+  // The pages add up only what every account has an evening for. Across a gap, money from outside counts from its start,
+  // so the same days have to be left out here.
+  const shared = days.filter((day) =>
+    accounts.every(({ evenings: own }) => own.get(day)?.holdings != null && own.get(day)?.shares != null),
+  );
+  const points = backwards({ ...input, days: shared });
   const [all] = perChoice(data);
   if (!all) throw new Error('No accounts');
   const { history } = all.chosen;

@@ -10,7 +10,7 @@ import { same } from './same.ts';
 const days = ['2030-01-02', '2030-01-03', '2030-01-04', '2030-01-07'];
 const [wednesday = '', thursday = '', friday = '', monday = ''] = days;
 const closes = (...all: number[]) => new Map(all.map((close, i) => [days[i] ?? '', close]));
-const rates = { SEK: { [wednesday]: 0.1, [monday]: 0.2 } };
+const rates = { SEK: { [friday]: 0.1, [monday]: 0.2 } };
 
 const on = (date: string, one: object) => ({ account: 'ZQ1', currency: 'USD', date, ...one }) as Transaction;
 const account = (more: Partial<Reported> = {}): Reported => ({
@@ -66,6 +66,21 @@ test('a value that nobody can know is given as one', () => {
   // The broker lists the past only from Friday.
   const late = first.transactions.filter(({ date }) => date >= friday);
   assert.deepEqual(values({ ...first, transactions: late }).slice(0, 2), [null, null]);
+  // Nothing is left before the first deposit, and still nobody knows that nothing was there.
+  const empty = account({
+    cash: [{ currency: 'USD', amount: 5 }],
+    transactions: [on(friday, { kind: 'deposit', amount: 5 })],
+  });
+  assert.deepEqual(values(first, empty).slice(0, 2), [null, null]);
+  assert.deepEqual(values({ ...first, day: friday })[3], null);
+  // The rate of an earlier day is not that of this one.
+  const kronor = account({
+    cash: [{ currency: 'SEK', amount: 5 }],
+    transactions: [on(wednesday, { kind: 'fee', amount: 0 })],
+  });
+  assert.deepEqual(values(kronor), [null, null, 0.5, 1]);
+  const paid = on(thursday, { kind: 'deposit', amount: 5, currency: 'SEK' });
+  assert.equal(returned(way([{ ...first, transactions: [...first.transactions, paid] }]), wednesday, monday), null);
   const bought = on(friday, { kind: 'buy', symbol: 'ZQA', quantity: 1, amount: undefined });
   assert.equal(values({ ...first, transactions: [bought] })[1], null);
   const unpriced = on(monday, { kind: 'sell', symbol: 'ZQGONE', quantity: 1, price: 5 });
@@ -87,9 +102,9 @@ test('a wrong evening or a wrong return on the pages is the same as the transact
     { day: friday, holdings: 58, cash: 72, shares: { ZQA: 10 } },
     { day: monday, holdings: 64, cash: 80, shares: { ZQA: 8 } },
   ];
-  const run = (evenings: StoredAccount['evenings'], counted: object[] = transactions) => {
+  const run = (evenings: StoredAccount['evenings'], counted: object[] = transactions, more: object = {}) => {
     const holdings = { complete: true, rows: first.holdings };
-    const statement = { ...first, holdings, cash: [{ currency: 'USD', amount: 80 }], transactions };
+    const statement = { ...first, holdings, cash: [{ currency: 'USD', amount: 80 }], transactions, ...more };
     const histories = { ZQA: Array.from(prices.get('ZQA') ?? [], ([day, close]) => ({ day, close })) };
     const { evenings: counts, ...returns } = secondWay([{ statement, evenings }] as unknown as StoredAccount[], {
       ...sample,
@@ -113,6 +128,13 @@ test('a wrong evening or a wrong return on the pages is the same as the transact
   assert.deepEqual(run(but(monday, { holdings: 65 })), [[3, 1, 0], 'different']);
   // A gap is not a difference, and the return goes across it.
   assert.deepEqual(run(but(friday, { holdings: null })), [[3, 0, 1], 'same']);
+  // The money of the day after counts from the start of the gap on both ways.
+  assert.deepEqual(run(but(thursday, { holdings: null })), [[3, 0, 1], 'same']);
+  assert.deepEqual(run(but(thursday, { shares: null })), [[4, 0, 0], 'same']);
+  // An evening after the broker's last report is counted too, and older shares don't go with newer cash.
+  assert.deepEqual(run(right, transactions, { day: friday })[0]?.at(-1), 1);
+  const incomplete = { holdings: { complete: false, rows: first.holdings } };
+  assert.deepEqual(run(right, transactions, incomplete), [[0, 0, 4], 'unknown']);
   assert.deepEqual(run(but(monday, { cash: null })), [[3, 0, 1], 'unknown']);
   // The pages take the money from outside for a gain.
   const gains = transactions.map((one) => (one.kind === 'deposit' ? { ...one, kind: 'interest' } : one));

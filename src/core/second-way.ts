@@ -17,7 +17,7 @@ type Input = {
   /** The closes of each symbol that has a price file, and the rates of each currency. */
   closes: ReadonlyMap<string, ReadonlyMap<string, number>>;
   rates: Readonly<Record<string, ByDay>>;
-  /** The days to value, oldest first. None is later than what an account reports. */
+  /** The days to value, oldest first. */
   days: readonly string[];
 };
 export type Point = {
@@ -35,11 +35,9 @@ function add(amounts: Amounts, name: string, amount: number) {
   amounts.set(name, (amounts.get(name) ?? 0) + amount);
 }
 
+/** Only a rate of that very day, as with a close: an older one would pass a guess for a value. */
 function rateOn(rates: Input['rates'], currency: string, day: string) {
-  if (currency === 'USD') return 1;
-  const own = Object.hasOwn(rates, currency) ? rates[currency] : undefined;
-  const last = Object.keys(own ?? {}).reduce((best, one) => (one <= day && one > best ? one : best), '');
-  return own?.[last] ?? null;
+  return currency === 'USD' ? 1 : (rates[currency]?.[day] ?? null);
 }
 
 /** Takes back what a transaction did to shares and cash. Returns the money from outside, null if nobody knows it. */
@@ -98,17 +96,17 @@ export function backwards({ accounts, closes, rates, days }: Input): Point[] {
     }
     const money: Amounts = new Map();
     for (const { currency, amount } of cash ?? [{ currency: 'USD', amount: Number.NaN }]) add(money, currency, amount);
-    // Nobody knows what came before the first transaction that the broker still lists.
-    return { shares, money, newest, currencies, past: past.toReversed(), first: past[0]?.date ?? day, next: 0 };
+    const first = past[0]?.date ?? day;
+    return { shares, money, newest, currencies, past: past.toReversed(), first, last: day, next: 0 };
   });
 
   /** What all accounts are worth on a day, once everything after it is taken back. */
   function worth(day: string) {
     let value = 0;
     let loose = 0;
-    for (const { shares, money, newest, currencies, first } of books) {
-      const some = [...shares.values(), ...money.values()].some((one) => !(Math.abs(one) < NOTHING));
-      if (some && day < first) return { value: null, loose: 0 };
+    for (const { shares, money, newest, currencies, first, last } of books) {
+      // Nobody knows what came before the first transaction that the broker still lists, or after its last report.
+      if (day < first || day > last) return { value: null, loose: 0 };
       for (const [currency, amount] of money) {
         const rate = Math.abs(amount) < NOTHING ? 0 : rateOn(rates, currency, day);
         if (rate === null) return { value: null, loose: 0 };
