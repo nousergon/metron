@@ -47,6 +47,14 @@ test('the sync doesn’t know an added account, or a second run loses what is st
     { portfolio: 'ZQOTHER', name: 'Two', tax_type: 'taxable', source: 'flex' },
   ]);
 
+  await db.query(`update account set source = 'file' where portfolio = 'ZQOTHER'`);
+  const other = { number: 'ZQ0002', portfolio: 'ZQOTHER', name: 'Two' };
+  for (const name of ['Two', 'Three'])
+    await assert.rejects(add({ ...other, name }), { message: 'Error: account source' });
+  const { rows } = await db.query('select name, source from account where portfolio = $1', ['ZQOTHER']);
+  assert.deepEqual(rows, [{ name: 'Two', source: 'file' }]);
+  assert.deepEqual(await add({ name: 'Two', taxType: null }), { added: 0, changed: 0 });
+
   for (const [values, field] of [
     [{ number: undefined }, 'number'],
     [{ number: ' ZQ0003' }, 'number'],
@@ -91,7 +99,7 @@ test('an account is stored beside a sync that replaces it with what it read befo
   } as Db;
   await addAccount(db, JSON.stringify(one), key);
   assert.match(asked[1] ?? '', /pg_advisory_xact_lock\(hashtext\('metron\.take-in'\)\)/);
-  assert.match(asked[2] ?? '', /^insert into account/);
+  assert.match(asked[3] ?? '', /^insert into account/);
 });
 
 test('the command prints the number of the account', () => {

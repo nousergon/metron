@@ -61,19 +61,23 @@ export async function addAccount(db: Db, input: string, key: string | undefined)
   await db.query('begin isolation level read committed');
   try {
     await lockAccountInput(db);
+    const id = accountId(key, source, number);
+    // `sync` leaves out an account of another source, so a success here would be a wrong one.
+    const known = await db.query<{ source: string }>('select source from account where id = $1', [id]);
+    if (known.rows.some((row) => row.source !== source)) throw wrong('source');
     const { rows } = await db.query<{ added: boolean }>(
       `insert into account (id, portfolio, name, tax_type, source) values ($1, $2, $3, $4, $5)
        on conflict (id) do update set portfolio = excluded.portfolio, name = excluded.name, tax_type = excluded.tax_type
          where (account.portfolio, account.name, account.tax_type)
            is distinct from (excluded.portfolio, excluded.name, excluded.tax_type)
        returning xmax = 0 as added`,
-      [accountId(key, source, number), portfolio, name, taxType, source],
+      [id, portfolio, name, taxType, source],
     );
     await db.query('commit');
     const added = rows.filter((row) => row.added).length;
     return { added, changed: rows.length - added };
-  } catch {
+  } catch (error) {
     await db.query('rollback').catch(() => {});
-    throw wrong('storing');
+    throw error instanceof AccountError ? error : wrong('storing');
   }
 }
