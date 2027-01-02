@@ -28,7 +28,8 @@ type Rows = { day: string; close: number; split?: number }[];
 const html = (data: Input) => renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
 const text = (data: Input) =>
   html(data)
-    .replaceAll(/<[^>]+>/g, '')
+    .split(/<[^>]+>/)
+    .join('')
     .replaceAll('&#x27;', "'")
     .replaceAll('&amp;', '&');
 
@@ -70,6 +71,23 @@ test('the two parts are said to add up, or a figure of the sample is not on the 
   assert.match(page, /don't add up to the expected volatility. Their squares do/);
   assert.match(page, /because there is no price or exchange rate .*: ZQE\./);
   assert.match(page, /from 2029-01-12 to 2029-12-31/);
+});
+
+test('the shares do not add up, one below zero loses its sign, or a phone shows more than it has room for', () => {
+  const { holdings } = calculate(sample);
+  assert.ok(holdings.length > 2);
+  for (const key of ['ofValue', 'ofRisk'] as const) {
+    assert.ok(Math.abs(holdings.reduce((sum, one) => sum + one[key], 0) - 1) < 1e-12);
+  }
+  assert.deepEqual(
+    holdings,
+    holdings.toSorted((a, b) => b.ofRisk - a.ofRisk),
+  );
+  // The smaller holding moves against the larger one, so it takes risk away.
+  const against = held({ ZQA: times(1), ZQD: times(-1) });
+  const two = against.holdings.map((one) => (one.symbol === 'ZQA' ? { ...one, quantity: 3 } : one));
+  const page = html({ ...against, holdings: two });
+  assert.match(page, /<td><span>-\d+\.\d%<\/span><\/td><td class="wide-only">.*<td class="wide-only"><span>-1\.00</);
 });
 
 test('a holding that moves twice as much as the index has another exposure, or a bar is on the wrong side', () => {

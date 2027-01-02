@@ -75,6 +75,14 @@ export function calculate({ holdings, market, history, freshness }: Omit<RiskPro
       left += Math.abs(value);
     }
   }
+  const result = missing.length ? null : risk({ holdings: counted, factors, weights });
+  const whole = Object.values(weights).reduce((sum, one) => sum + one, 0);
+  const brings = Object.entries(result?.holdings ?? {}).map(([symbol, { share, market }]) => ({
+    symbol,
+    ofValue: (weights[symbol] ?? NaN) / whole,
+    ofRisk: share,
+    market,
+  }));
   const accounts = Object.keys(history.recorded ?? history.accounts);
   const staleDay = staleShares(freshness, marketDate.format(new Date(market.now)));
   return {
@@ -90,6 +98,9 @@ export function calculate({ holdings, market, history, freshness }: Omit<RiskPro
     withoutValue,
     withoutPrices,
     leftOutShare: all === 0 ? 0 : left / all,
-    result: missing.length ? null : risk({ holdings: counted, factors, weights }),
+    result,
+    holdings: brings.sort((a, b) => b.ofRisk - a.ofRisk),
   };
 }
+
+export type Brings = ReturnType<typeof calculate>['holdings'][number];

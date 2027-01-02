@@ -5,7 +5,8 @@ import './table.css';
 export type Figure = number | { value: number | null; reason: string; reported?: boolean };
 
 type Format = keyof typeof formats;
-type Column = { key: string; title: string; phone?: boolean };
+/** With `phone`, a narrow screen prefers it. One of `details` is only in the row's details there. */
+type Column = { key: string; title: string; phone?: boolean | 'details' };
 type TextColumn<Row> = Column & { get: (row: Row) => string };
 type LabelColumn<Row> = TextColumn<Row> & {
   detail?: (row: Row) => ReactNode;
@@ -137,7 +138,9 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   const fields = figures.map((column, index) => {
     const shown = groups
       ? index < common.length
-      : columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
+      : column.phone === 'details'
+        ? false
+        : columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
     if (shown) phoneCount++;
     return { ...column, className: shown ? undefined : 'wide-only' };
   });

@@ -1,5 +1,5 @@
-import '../../parts/table.css';
-import { calculate, mostLeftOut, tradingDays } from './calculate.ts';
+import { Table } from '../../parts/table.tsx';
+import { type Brings, calculate, mostLeftOut, tradingDays } from './calculate.ts';
 import type { RiskProps } from './feature.ts';
 
 const percent = new Intl.NumberFormat('en-US', {
@@ -96,8 +96,33 @@ function Exposures({ exposures }: Pick<Result, 'exposures'>) {
   );
 }
 
-export default function Risk({ query: _, ...data }: RiskProps) {
-  const { from, to, missing, withoutShares, stale, withoutValue, withoutPrices, leftOutShare, result } =
+function Holdings({ rows, query }: { rows: Brings[] } & Pick<RiskProps, 'query'>) {
+  return (
+    <>
+      <h2>Which holdings bring the risk</h2>
+      <Table<Brings>
+        fixed
+        query={query}
+        sections={[{ rows }]}
+        total={null}
+        empty=""
+        columns={[
+          { key: 'symbol', title: 'Symbol', get: (row) => row.symbol },
+          { key: 'risk', title: 'Share of the risk', get: (row) => percent.format(row.ofRisk) },
+          { key: 'value', title: 'Share of the value', phone: 'details', get: (row) => percent.format(row.ofValue) },
+          { key: 'market', title: 'Exposure to the market', phone: 'details', get: (row) => number.format(row.market) },
+        ]}
+      />
+      <p>
+        The shares are those of the holdings that count here. The risk is the square of the expected volatility, so that
+        its shares add up. One below zero makes the whole move less.
+      </p>
+    </>
+  );
+}
+
+export default function Risk({ query, ...data }: RiskProps) {
+  const { from, to, missing, withoutShares, stale, withoutValue, withoutPrices, leftOutShare, result, holdings } =
     calculate(data);
   // How much these change is unknown, so it may be a lot.
   const unknown = (
@@ -140,6 +165,7 @@ export default function Risk({ query: _, ...data }: RiskProps) {
         </p>
       )}
       {result && <Exposures exposures={result.exposures} />}
+      {result && <Holdings rows={holdings} query={query} />}
       {result && (
         <p>
           Measured with the daily returns in dollars from {from} to {to}, with dividends. It is as if the holdings had
