@@ -7,7 +7,7 @@ type Choice = ReturnType<typeof choose>;
 type Optional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 export type Data = Omit<typeof sample, 'portfolio' | 'history' | 'freshness'> & {
   history: Optional<Choice['history'], 'recorded'>;
-  portfolio: Optional<Choice['portfolio'], 'observations'>;
+  portfolio: Optional<Choice['portfolio'], 'observations' | 'deferredWithdrawals'>;
   freshness: { tradingDays: string[]; sharesAsOf: Record<string, string> };
 };
 export type Props<K extends keyof Data> = Pick<Data, K> & { query: Query };

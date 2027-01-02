@@ -98,9 +98,21 @@ export default function Tax({ query, ...data }: TaxProps) {
           { key: 'long', title: 'Long-term gains', format: 'signed dollars', phone: true, get: (row) => row.longTerm },
           { key: 'dividends', title: 'Dividends', format: 'dollars', get: (row) => row.dividends },
           { key: 'interest', title: 'Interest', format: 'dollars', get: (row) => row.interest },
+          {
+            key: 'distributions',
+            title: 'From retirement accounts',
+            format: 'dollars',
+            get: (row) => row.distributions,
+          },
           { key: 'total', title: 'Total', format: 'dollars', phone: true, get: (row) => row.total },
         ]}
       />
+      {years.some((row) => row.distributions > 0) && (
+        <p>
+          Money taken from tax-deferred retirement accounts counts as income. It is that of all of them, whichever
+          accounts are chosen.
+        </p>
+      )}
       <p>
         A loss may not count if the same share was bought again within 30 days (a wash sale). That is not worked out
         here. The tax form of your broker decides.
