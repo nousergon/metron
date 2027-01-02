@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { type TestContext, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { buildSync } from 'esbuild';
 import { type ColumnSource, parquetWriteBuffer } from 'hyparquet-writer';
+import { renderToReadableStream } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
 import { sample } from '../src/data/sample.ts';
 import type { Evening, Statement } from '../src/data/statement.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
+import * as list from '../src/features/list.ts';
 import { type Db, open, parsers } from '../src/store/db.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
@@ -115,8 +120,8 @@ function served(db: Pick<PGlite, 'query'>, market: string) {
 
 test('the sample gives another result once it is stored and read again', async (t) => {
   const { connect, settings, closed } = served(await store(t, lines()), folder(t));
-  const shown = await current(settings, connect);
-  assert.ok(shown);
+  const shown = await current(settings, undefined, connect);
+  assert.ok(shown.data);
   assert.deepEqual([shown.isSample, closed.times], [false, 1]);
   const { portfolio, freshness } = sample;
   // A stored value has the day of the holdings that it came with.
@@ -162,8 +167,8 @@ test('five years of a hundred holdings take two seconds', async (t) => {
   ]);
   const { connect, settings } = served(db, market);
   const started = performance.now();
-  const shown = await current(settings, connect);
-  assert.ok(shown);
+  const shown = await current(settings, undefined, connect);
+  assert.ok(shown.data);
   const { holdings, history } = choose(shown.data.portfolio, []);
   assert.equal(calculate({ ...shown.data, holdings, history }).total?.value, 5050);
   assert.ok(performance.now() - started < 2000);
@@ -173,14 +178,105 @@ test('a portfolio that cannot be read shows the sample, tells the address or lea
   const log = t.mock.method(console, 'log', () => {});
   const broken = { query: () => Promise.reject(new Error(url)) };
   const { connect, settings, closed } = served(broken, folder(t));
-  assert.equal(await current(settings, connect), null);
+  assert.equal((await current(settings, undefined, connect)).data, null);
   assert.equal(closed.times, 1);
-  assert.equal(await current(settings, () => Promise.reject(new Error(url))), null);
-  for (const name of Object.keys(settings)) assert.equal(await current({ ...settings, [name]: '' }, connect), null);
+  assert.equal((await current(settings, undefined, () => Promise.reject(new Error(url)))).data, null);
+  for (const name of Object.keys(settings))
+    assert.equal((await current({ ...settings, [name]: '' }, undefined, connect)).data, null);
   const said = log.mock.calls.map(({ arguments: [line] }) => JSON.parse(line));
   assert.deepEqual(new Set(said.map(({ outcome }) => outcome)), new Set(['failed']));
   assert.doesNotMatch(JSON.stringify(said), /secret|postgres/);
-  assert.equal((await current({}, connect))?.isSample, true);
+  assert.equal((await current({}, undefined, connect)).isSample, true);
+});
+
+test('a link loses the portfolio, or an address shows the holdings of another one', async (t) => {
+  const [first] = lines();
+  assert.ok(first?.type === 'statement');
+  const [a, b] = first.holdings.rows;
+  assert.ok(a && b);
+  const other = { ...first, account: { ...first.account, id: 'ZQ9', portfolio: 'ZQ & Co' }, transactions: [] };
+  const db = await store(t, [
+    { ...first, holdings: { complete: true, rows: [a] } },
+    { ...other, holdings: { complete: true, rows: [b] } },
+  ]);
+  const { connect, settings } = served(db, folder(t));
+  const several = { ...settings, METRON_PORTFOLIO: 'ZQMAIN, ZQ & Co,ZQNONE' };
+  // Next loads JSX and CSS in production; bundle the frame for Node as in holdings.test.ts.
+  const bundle = buildSync({
+    stdin: {
+      contents: `export { default as Page } from './app/[feature]/page.tsx';
+export { default as Holdings } from './src/features/holdings/page.tsx';
+export { default as Holding } from './src/features/holding/page.tsx';`,
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    packages: 'external',
+    external: ['*/features/list.ts', '*/web/portfolio.ts'],
+    platform: 'node',
+    jsx: 'automatic',
+    loader: { '.css': 'empty' },
+    write: false,
+  }).outputFiles[0]?.text;
+  assert.ok(bundle);
+  const load = createRequire(import.meta.url);
+  const module = { exports: {} };
+  let used = several;
+  new Function('module', 'require', bundle)(module, (name: string) => {
+    if (name.endsWith('/features/list.ts')) return list;
+    if (name.endsWith('/web/portfolio.ts'))
+      return { current: (_: unknown, wanted: unknown) => current(used, wanted, connect) };
+    return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
+  });
+  const { Page, Holdings, Holding } = module.exports as {
+    Page: typeof import('../app/[feature]/page.tsx').default;
+    Holdings: typeof import('../src/features/holdings/page.tsx').default;
+    Holding: typeof import('../src/features/holding/page.tsx').default;
+  };
+  for (const [name, page] of Object.entries({ holdings: Holdings, holding: Holding })) {
+    const feature = list.findFeature(list.features, name);
+    assert.ok(feature);
+    t.mock.method(feature, 'page', async () => ({ default: page }));
+  }
+  async function visit(address: string) {
+    const { pathname, searchParams } = new URL(address, 'http://zq.example/holdings');
+    const page = await Page({
+      params: Promise.resolve({ feature: pathname.slice(1) }),
+      searchParams: Promise.resolve(Object.fromEntries(searchParams)),
+    });
+    const stream = await renderToReadableStream(page);
+    await stream.allReady;
+    const html = await text(stream);
+    const [choice = '', ...rest] = html.match(/<nav aria-label="Portfolios".*?<\/nav>/) ?? [];
+    assert.deepEqual(rest, []);
+    const hrefs = (part: string) =>
+      [...part.matchAll(/href="([^"]*)"/g)].map(([, href]) => href?.replaceAll('&amp;', '&') ?? '');
+    return { html, choice: hrefs(choice), links: hrefs(html.replace(choice, '')) };
+  }
+  const named = 'portfolio=ZQ+%26+Co';
+  const page = await visit(`?${named}&accounts=ZQ1&sort=value&direction=asc`);
+  assert.match(page.html, new RegExp(`symbol=${b.symbol}`));
+  assert.doesNotMatch(page.html, new RegExp(`symbol=${a.symbol}`));
+  assert.deepEqual(page.choice, [
+    '?sort=value&direction=asc',
+    `?sort=value&direction=asc&${named}`,
+    '?sort=value&direction=asc&portfolio=ZQNONE',
+  ]);
+  assert.ok(page.links.some((link) => link.startsWith('/holding?')));
+  for (const link of page.links) assert.ok(link.includes(named), link);
+  const holding = await visit(page.links.find((link) => link.startsWith('/holding?')) ?? '');
+  assert.match(holding.html, new RegExp(b.symbol));
+  for (const link of holding.links) assert.ok(link.includes(named), link);
+
+  for (const address of ['/holdings', '?portfolio=ZQUNKNOWN']) {
+    const { html, links } = await visit(address);
+    assert.match(html, new RegExp(`symbol=${a.symbol}`));
+    for (const link of links) assert.doesNotMatch(link, /portfolio=/);
+  }
+  const missing = await visit('?portfolio=ZQNONE');
+  assert.match(missing.html, /The portfolio could not be read\./);
+  assert.equal(missing.choice.length, 3);
+  used = settings;
+  assert.deepEqual((await visit('/holdings')).choice, []);
 });
 
 test('a page waits forever for a database that stops answering, or leaves its connection open', async (t) => {
@@ -199,6 +295,7 @@ test('a page waits forever for a database that stops answering, or leaves its co
   const { port } = server.address() as AddressInfo;
   const settings = { METRON_DATABASE_URL: `postgres://zq@127.0.0.1:${port}/zq` };
   const rest = { METRON_MARKET: 'ZQFOLDER', METRON_PORTFOLIO: 'ZQMAIN' };
-  assert.equal(await current({ ...settings, ...rest }, (address) => open(address, 100)), null);
+  const { data } = await current({ ...settings, ...rest }, undefined, (address) => open(address, 100));
+  assert.equal(data, null);
   await ended;
 });

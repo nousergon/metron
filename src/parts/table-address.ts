@@ -6,6 +6,11 @@ const sortName = 'sort';
 const directionName = 'direction';
 const foldedName = 'folded';
 
+/** What every link to another page or view keeps of the address. */
+export function selection({ portfolio, accounts }: Query): Query {
+  return { portfolio, accounts };
+}
+
 export function readTableAddress(query: Query) {
   const column = query[sortName];
   const direction = query[directionName];
