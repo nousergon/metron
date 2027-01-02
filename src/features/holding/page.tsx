@@ -1,11 +1,16 @@
+import accounting from '../../parts/accounting.ts';
 import { Chart } from '../../parts/chart.tsx';
 import { figure, type Row } from '../../parts/figures.ts';
+import leverage from '../../parts/leverage.ts';
 import position from '../../parts/position.ts';
 import { writeFigure } from '../../parts/table.tsx';
 import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
+import valuation from '../../parts/valuation.ts';
 import { calculate, ranges } from './calculate.ts';
 import type { HoldingProps } from './feature.ts';
+
+const reportGroups = [valuation, leverage, accounting];
 
 function complete(value: Row['value'] | undefined) {
   return typeof value === 'object' && !value.reported ? figure(null, value.reason) : value;
@@ -27,6 +32,41 @@ function summary(row: Row) {
           </div>
         ))}
       </dl>
+    </>
+  );
+}
+
+function report(row: Row) {
+  const { company } = row;
+  if (!company) return null;
+  const { reportDay, reasons } = company;
+  const known = [company.valuation, company.leverage, company.accounting].some((group) =>
+    Object.values(group).some((one) => one !== null),
+  );
+  return (
+    <>
+      <h2>The company</h2>
+      {/* Without a usable report, all figures lack for one reason. */}
+      <p>{known ? `Report of ${reportDay}` : `No figures: ${reasons.revenue}.`}</p>
+      {known &&
+        reportGroups.map(({ name, columns }) => (
+          <section key={name}>
+            <h3>{name}</h3>
+            <dl className="metron-table">
+              {columns.map(({ key, title, get, format }) => {
+                const figure = get(row);
+                // The line above has the day, so only a missing figure needs a reason.
+                const known = typeof figure === 'object' ? figure.value : null;
+                return (
+                  <div key={key}>
+                    <dt>{title}</dt>
+                    <dd>{writeFigure(known ?? figure, format)}</dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </section>
+        ))}
     </>
   );
 }
@@ -116,6 +156,7 @@ export default function Holding({ query, ...data }: HoldingProps) {
           ))}
         </tbody>
       </table>
+      {position && report(position)}
       <h2>Lots</h2>
       {result.incomplete && <p>Incomplete lot history.</p>}
       {lots('Open', open)}

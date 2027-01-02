@@ -1,10 +1,10 @@
-import { company, type Facts } from '../../core/company.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
 import type { ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
 import { figure, missingRow, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
+import { type Reports, reportOf } from '../../parts/report.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import { groups } from './groups/list.ts';
 
@@ -14,7 +14,7 @@ type Input = {
   holdings: readonly (Security & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: History;
-  reports?: Readonly<Record<string, Facts | null>>;
+  reports?: Reports;
   freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
@@ -129,18 +129,7 @@ export function calculate(
   }
   for (const row of [total, ...sections.flatMap(({ heading, rows }) => [heading, ...rows])]) {
     // Use the displayed dollar price, including when accounts have no common price.
-    if (row.price !== undefined) {
-      const facts = reports && Object.hasOwn(reports, row.name) ? reports[row.name] : undefined;
-      const splits = market.histories?.[row.name]?.flatMap(({ day, split }) =>
-        split != null && split !== 1 && day <= today ? [{ day, ratio: split }] : [],
-      );
-      row.company = company({
-        facts: facts ?? (row.kind === 'fund' ? null : []),
-        price: typeof row.price === 'number' ? row.price : null,
-        splits: splits ?? [],
-        today,
-      });
-    }
+    if (row.price !== undefined) row.company = reportOf(row, reports, market, today);
     row.weight = weight(row, total);
   }
   return {

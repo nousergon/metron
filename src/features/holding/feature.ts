@@ -1,6 +1,6 @@
 import type { Feature, Props } from '../types.ts';
 
-const uses = ['holdings', 'market', 'history', 'freshness', 'portfolio'] as const;
+const uses = ['holdings', 'market', 'history', 'freshness', 'portfolio', 'reports'] as const;
 type Source = (typeof uses)[number];
 export type HoldingProps = Props<Source>;
 
