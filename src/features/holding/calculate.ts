@@ -1,6 +1,6 @@
 import { sameShares } from '../../core/broker-lots.ts';
 import { dayReturns, indexLine, type PriceRow } from '../../core/growth.ts';
-import { lots, positions } from '../../core/lots.ts';
+import { positions } from '../../core/lots.ts';
 import { monthsBefore } from '../../core/periods.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { ratios } from '../../core/ratios.ts';
@@ -63,8 +63,12 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const trades = portfolio.transactions.filter(
     (one) => 'symbol' in one && one.symbol === query.symbol && one.date <= today,
   );
-  const book = lots(trades);
-  const symbol = held[0]?.symbol ?? book.closed[0]?.symbol ?? book.incomplete[0]?.symbol;
+  const lots = Object.values(portfolio.lots);
+  const ofSymbol = (one: { symbol: string }) => one.symbol === query.symbol;
+  const openLots = lots.flatMap((one) => one.open.filter(ofSymbol));
+  const closedLots = lots.flatMap((one) => one.closed.filter(ofSymbol));
+  const unclear = lots.flatMap((one) => one.incomplete.filter((one) => one === query.symbol));
+  const symbol = (held[0] ?? openLots[0] ?? closedLots[0])?.symbol ?? unclear[0];
   if (!symbol) return null;
   const sections = byAccountRows(holdings, history, data.freshness);
   const known = sections.every((one) => one.sharesKnown);
@@ -91,20 +95,23 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     if (kind !== 'fund') current.company = reportOf({ ...current, kind }, reports, market, today);
   }
   const { ratesByDay } = history;
-  const open = held.flatMap(({ account, currency }) => {
-    const price = accounts.find((one) => one.name === account)?.localPrice;
+  const open = openLots.flatMap((lot) => {
+    const price = accounts.find((one) => one.name === lot.account)?.localPrice;
+    // A price in another currency than that of the lot may be that of another listing.
+    const priced =
+      typeof price === 'number' && held.some((one) => one.account === lot.account && one.currency === lot.currency);
     return openInDollars({
-      lots: book.open.filter((one) => one.account === account).map((one) => ({ ...one, currency })),
-      taxableAccounts: [account],
-      prices: typeof price === 'number' ? { [symbol]: price } : {},
+      lots: [lot],
+      taxableAccounts: [lot.account],
+      prices: priced ? { [symbol]: price } : {},
       ratesByDay,
       day: today,
       withoutHistory: [],
     }).lots;
   });
-  const totals = positions(book, today);
+  const totals = positions({ open: openLots }, today);
   const incomplete =
-    book.incomplete.length > 0 ||
+    unclear.length > 0 ||
     totals.length !== held.length ||
     held.some(({ account, quantity }) => {
       const total = totals.find((row) => row.account === account);
@@ -153,7 +160,11 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     accounts,
     open,
     incomplete,
-    sold: closedInDollars(book.closed, ratesByDay),
+    // Shares that are gone without a known sale make the history incomplete.
+    sold: closedInDollars(
+      closedLots.filter((one): one is typeof one & { closed: string } => one.closed !== null),
+      ratesByDay,
+    ),
     annual,
     yieldShare,
     yieldReason,

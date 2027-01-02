@@ -1,7 +1,9 @@
 /** Makes the object that the pages take from a stored portfolio and the folder with the market's files. */
+import { fromStatement } from '../core/broker-lots.ts';
 import { choose } from '../core/choice.ts';
 import { newYorkDay } from '../core/prices-now.ts';
 import { rateOf } from '../core/values.ts';
+import { marketDate } from '../parts/positions.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
 import { facts } from './filings.ts';
 import { about, canNameFile, history, quotes, rate, type SavedQuotes } from './market.ts';
@@ -94,6 +96,21 @@ export async function source(
   ]);
 
   const uses = [...held, ...lots, ...traded, ...indexFunds, ...factorFunds, ...sectorFunds];
+  // Without a time, after the close in New York on that day, in summer and in winter.
+  const time = saved?.now ?? now ?? `${lastClose}T23:00:00Z`;
+  const today = marketDate.format(new Date(time));
+  // The pages leave out a trade of a later day: nothing that it buys is there yet, and nothing that it sells is gone.
+  const ownLots = (id: string, statement: NonNullable<StoredAccount['statement']>) =>
+    fromStatement({
+      ...statement,
+      account: { id },
+      transactions: statement.transactions.flatMap((one) => (one.date <= today ? [{ ...one, account: id }] : [])),
+      openLots: {
+        ...statement.openLots,
+        rows: statement.openLots.rows.filter(({ acquired }) => acquired === null || acquired <= today),
+      },
+      closedLots: statement.closedLots.filter(({ closed }) => closed <= today),
+    });
   const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
     known(await history(market, symbol)),
   );
@@ -137,6 +154,9 @@ export async function source(
       ]),
     ),
     transactions,
+    lots: record(
+      accounts.flatMap(([name, { statement }]) => (statement ? [[name, ownLots(name, statement)] as const] : [])),
+    ),
     counted: inOrder(of(({ counted }) => counted)),
     ratesByDay: record(rates.map(([currency, closes]) => [currency, record(closes)])),
     taxTypes: record(accounts.map(([name, { account }]) => [name, account.taxType])),
@@ -165,8 +185,7 @@ export async function source(
     holdings,
     history: counted,
     market: {
-      // After the close in New York on that day, in summer and in winter.
-      now: saved?.now ?? now ?? `${lastClose}T23:00:00Z`,
+      now: time,
       closes: record(
         histories.flatMap(([symbol, rows]) =>
           rows.slice(-1).map(({ day, close }) => [symbol, { day, close }] as const),
