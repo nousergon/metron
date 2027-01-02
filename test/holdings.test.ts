@@ -964,9 +964,32 @@ test('a registered group renders its total and switching links retain grouping a
   }
 });
 
+test('a second group of columns replaces the first, or the last one can be taken away', () => {
+  const wide = (query: Query) => render(sample, query).match(/<p class="choices wide-only">.*?<\/p>/)?.[0] ?? '';
+  const heads = (query: Query) =>
+    [...render(sample, query).matchAll(/scope="colgroup" colSpan="\d+">([^<]+)</g)].map(([, name]) => name);
+  const query = { rows: 'kind', accounts: 'ZQ1', sort: 'value', direction: 'desc' };
+  const both = choice(wide(query), 'Valuation');
+  assert.deepEqual(both, { ...query, group: ['today', 'valuation'] });
+  assert.deepEqual(heads(both), ['Today', 'Valuation']);
+  assert.deepEqual(heads({ group: ['valuation', 'zqx', 'today'] }), ['Today', 'Valuation']);
+  const shown = (query: Query, name: string) =>
+    follow(wide(query).match(new RegExp(`href="([^"]+)" aria-current="true"><strong>${name}<`))?.[1]);
+  const alone = shown(both, 'Today');
+  assert.deepEqual([alone.group, heads(alone)], ['valuation', []]);
+  assert.equal(shown(alone, 'Valuation').group, 'valuation');
+  assert.equal(choice(wide({ group: 'all' }), 'Trading').group, 'trading');
+  // Where there is room for one, a click replaces the others.
+  const narrow = render(sample, both).match(/<nav aria-label="Columns" class="choices phone-only">.*?<\/nav>/)?.[0];
+  assert.equal(choice(narrow ?? '', 'Trading').group, 'trading');
+});
+
 test('All keeps repeated columns sortable under their own headings and report dates available on tap', () => {
   const html = render(sample, { group: 'all' });
-  assert.match(html, /class="wide-only" href="\?group=all" aria-current="true"><strong>All/);
+  assert.match(
+    html,
+    /<p class="choices wide-only">.*href="\?group=all" aria-current="true"><strong>All<\/strong><\/a><\/p>/,
+  );
   assert.match(html, /<div class="table-scroll"><table/);
   const panels = [...firstTable(html).matchAll(/class="phone-only row-more">(.*?)<\/tr>/g)].map((match) => match[1]);
   for (const group of groups) {

@@ -85,22 +85,30 @@ const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
   const groupKey = ({ name }: (typeof groups)[number]) => name.toLowerCase();
-  const all = query.group === 'all';
-  const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
+  const wanted = [query.group ?? []].flat();
+  const all = wanted.includes('all');
+  const named = groups.filter((one) => all || wanted.includes(groupKey(one)));
+  const shown = named.length ? named : [groups[0]];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
   const { status, live, moved, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
   const without = [query.without ?? []].flat();
   const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
 
-  function link(field: string, key: string, name: string, active: boolean, className?: string) {
-    const params = queryParams(query);
-    params.set(field, key);
+  /** With several keys, the address gets each of them. */
+  function link(field: string, keys: string | readonly string[], name: string, active: boolean) {
+    const params = queryParams({ ...query, [field]: keys });
     return (
-      <a className={className} key={key} href={`?${params}`} aria-current={active ? 'true' : undefined}>
+      <a key={name} href={`?${params}`} aria-current={active ? 'true' : undefined}>
         {active ? <strong>{name}</strong> : name}
       </a>
     );
+  }
+  /** The groups after a click on one where there is room for several. The last one stays. */
+  function added(one: (typeof groups)[number]) {
+    if (all) return [groupKey(one)];
+    const next = groups.filter((other) => shown.includes(other) !== (other === one));
+    return (next.length ? next : shown).map(groupKey);
   }
   return (
     <>
@@ -169,10 +177,14 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           />
         </section>
       )}
-      <nav aria-label="Columns" className="choices">
-        {groups.map((one) => link('group', groupKey(one), one.name, !all && one === group))}
-        {link('group', 'all', 'All', all, 'wide-only')}
+      <nav aria-label="Columns" className="choices phone-only">
+        {groups.map((one) => link('group', groupKey(one), one.name, !all && shown.includes(one)))}
       </nav>
+      <p className="choices wide-only">
+        Columns
+        {groups.map((one) => link('group', added(one), one.name, !all && shown.includes(one)))}
+        {link('group', 'all', 'All', all)}
+      </p>
       <nav aria-label="Rows" className="choices">
         {Object.entries(modes).map(([key, name]) => link('rows', key, name, key === mode))}
       </nav>
@@ -189,7 +201,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               name +
               (description ? ` ${description}` : '') +
               (note ? ` * (${note})` : '') +
-              ((all || group.atClose) && closeDay ? ` at the close of ${closeDay}` : ''),
+              (shown.some((group) => group.atClose) && closeDay ? ` at the close of ${closeDay}` : ''),
             detail: (row) =>
               row.price !== undefined && (
                 <Link
@@ -202,12 +214,12 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
             sectionKey: (row) => row.name,
           },
           value,
-          ...(all ? [] : group.columns),
+          ...(shown.length > 1 ? [] : shown.flatMap((group) => group.columns)),
         ]}
-        groups={all ? groups : undefined}
+        groups={shown.length > 1 ? shown : undefined}
         empty={unknown.length ? 'No known holdings.' : 'No holdings.'}
       />
-      {held && (all || group === groups[0]) && (
+      {held && shown.includes(groups[0]) && (
         <p>
           In a sum, the day is a percent of holdings and cash, and the parts before and since the open are a percent of
           the holdings that have them.

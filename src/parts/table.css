@@ -70,6 +70,7 @@ dl.metron-table dd {
   color: light-dark(rgb(163 33 42), rgb(255 158 158));
 }
 
+.choices.phone-only,
 .metron-table .phone-only {
   display: none;
 }
@@ -92,7 +93,7 @@ dl.metron-table dd {
     min-block-size: 24px;
   }
 
-  .choices .wide-only,
+  .choices.wide-only,
   .metron-table .wide-only {
     display: none;
   }
@@ -108,6 +109,10 @@ dl.metron-table dd {
 
   .metron-table tr:has(.row-toggle[open]) + .row-more {
     display: table-row;
+  }
+
+  .choices.phone-only {
+    display: flex;
   }
 
   .metron-table td.phone-only {
