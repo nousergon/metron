@@ -5,7 +5,8 @@ import './table.css';
 export type Figure = number | { value: number | null; reason: string; reported?: boolean };
 
 type Format = keyof typeof formats;
-type Column = { key: string; title: string; phone?: boolean };
+/** With `phone`, a narrow screen prefers it. One of `details` is only in the row's details there. */
+type Column = { key: string; title: string; phone?: boolean | 'details' };
 type TextColumn<Row> = Column & { get: (row: Row) => string };
 type LabelColumn<Row> = TextColumn<Row> & {
   detail?: (row: Row) => ReactNode;
@@ -37,6 +38,14 @@ const formats = {
     maximumFractionDigits: 1,
     signDisplay: 'exceptZero',
   }),
+  share: new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  // Two digits, so that a column of small parts adds up as shown.
+  points: new Intl.NumberFormat('en-US', {
+    style: 'percent',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    signDisplay: 'exceptZero',
+  }),
 };
 
 function figureValue(figure: Figure | undefined) {
@@ -54,7 +63,7 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
   const value = figureValue(figure);
   const parts = value === null ? [] : formats[format].formatToParts(value);
   const sign = parts.find((part) => part.type === 'minusSign' || part.type === 'plusSign')?.type;
-  const signed = format === 'signed dollars' || format === 'percent';
+  const signed = format === 'signed dollars' || format === 'percent' || format === 'points';
   const colour = !signed ? undefined : sign === 'minusSign' ? 'loss' : sign === 'plusSign' ? 'gain' : undefined;
   const text =
     value === null ? '—' : parts.map((part) => (part.type === 'compact' ? ` ${part.value}` : part.value)).join('');
@@ -129,7 +138,9 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   const fields = figures.map((column, index) => {
     const shown = groups
       ? index < common.length
-      : columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
+      : column.phone === 'details'
+        ? false
+        : columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
     if (shown) phoneCount++;
     return { ...column, className: shown ? undefined : 'wide-only' };
   });

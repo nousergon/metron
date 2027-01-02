@@ -8,4 +8,6 @@ import trading from './trading.ts';
 import valuation from './valuation.ts';
 
 type Group = { name: string; atClose?: boolean; columns: readonly Column[] };
-export const groups: [Group, ...Group[]] = [today, position, returns, trading, valuation, leverage, accounting];
+/** What is known of the stock itself, whatever is held of it. */
+export const stockGroups: Group[] = [returns, trading, valuation, leverage, accounting];
+export const groups: [Group, ...Group[]] = [today, position, ...stockGroups];
