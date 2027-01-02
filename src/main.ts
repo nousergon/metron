@@ -96,15 +96,15 @@ try {
       const all = command === 'figures' || other ? await figures(features, portfolio, data) : [];
       const ours = saved ? liveFigures(all) : all;
       if (command === 'daily-returns') {
-        at = 'finding a known return';
         const { portfolio: chosen, history } = choose(data.portfolio, []);
         const { returns, unknown } = dailyReturns(
           { evenings: chosen.observations, transactions: history.transactions, ratesByDay: history.ratesByDay },
           tradingDays(data.market.indexHistory.map(({ day }) => day)),
         );
-        if (!returns.length) throw new Error();
+        // Without a known return the counts alone say why there is no list.
+        if (!returns.length) process.exitCode = 1;
         // The name and the fields are those that the reader knows.
-        lines = [{ schema_version: 'metron_personal_returns.v1', returns }];
+        lines = returns.length ? [{ schema_version: 'metron_personal_returns.v1', returns }] : [];
         counted = { returns: returns.length, unknown };
       } else if (command === 'adds-up') {
         const result = await addsUp(features, data);
@@ -155,7 +155,7 @@ try {
   } finally {
     await db.end();
   }
-  console.log(lines.map((line) => JSON.stringify(line)).join('\n'));
+  for (const line of lines) console.log(JSON.stringify(line));
   if (counted) console.error(JSON.stringify(counted));
 } catch (error) {
   if (command === 'sync') console.log(JSON.stringify(failed(at)));

@@ -83,8 +83,8 @@ test('the command takes an evening after the last close, writes, or prints a lis
     transactions: [],
     closedLots: [],
   });
-  const evening = (day: string, value: number, account = 'ZQMAIN') => {
-    return { type: 'evening', account, day, value, cost: null, cash: 0, shares: { ZQA: 1 } };
+  const evening = (day: string, value: number, account = 'ZQMAIN', cash: number | null = 0) => {
+    return { type: 'evening', account, day, value, cost: null, cash, shares: { ZQA: 1 } };
   };
   const input = [
     ...[
@@ -94,6 +94,7 @@ test('the command takes an evening after the last close, writes, or prints a lis
     ].map(statement),
     ...[evening(first, 50), evening(second, 60), evening(later, 90)],
     ...[evening(first, 50, 'ZQSECOND'), evening(second, 50, 'ZQSECOND')],
+    ...[evening(first, 50, 'ZQNEW', null), evening(second, 50, 'ZQNEW', null)],
   ];
   const url = (path: string) => JSON.stringify(new URL(path, import.meta.url).href);
   // Run the real entry point with only its connection replaced. It can't change anything.
@@ -126,7 +127,14 @@ test('the command takes an evening after the last close, writes, or prints a lis
     stdout: `{"schema_version":"metron_personal_returns.v1","returns":${returned}}\n`,
     stderr: '{"returns":1,"unknown":0}\n',
   });
-  const failure = (at: string) => ({ status: 1, stdout: '', stderr: `Error: daily-returns ${at}\n` });
-  assert.deepEqual(run('--market', folder, '--portfolio', 'ZQNEW'), failure('finding a known return'));
-  assert.deepEqual(run('--portfolio', 'ZQMAIN'), failure('arguments'));
+  assert.deepEqual(run('--market', folder, '--portfolio', 'ZQNEW'), {
+    status: 1,
+    stdout: '',
+    stderr: '{"returns":0,"unknown":1}\n',
+  });
+  assert.deepEqual(run('--portfolio', 'ZQMAIN'), {
+    status: 1,
+    stdout: '',
+    stderr: 'Error: daily-returns arguments\n',
+  });
 });
