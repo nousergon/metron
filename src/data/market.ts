@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
+import { newYorkDay } from '../core/prices-now.ts';
 import type { TradingPrice } from '../core/trading.ts';
 
 export { dayReturns } from '../core/growth.ts';
@@ -17,12 +18,13 @@ type Collector = { currency: string; first: string; last: string };
 export type History = Collector & { rows: Price[] };
 
 type Details = { name: string; kind: string; sector: string | null; currency: string; last: string; problem?: string };
-type Quote = {
+export type Quote = {
   last: number;
   at: string;
   day: string;
   previous: number;
   previous_day: string;
+  open?: number | null;
   currency: string;
   suspect?: boolean;
 };
@@ -160,8 +162,8 @@ export async function about(folder: string) {
 }
 
 /** The quotes of the symbols in `files`, without one in another currency than the prices of its file. */
-export async function quotes(folder: string, files: ReadonlyMap<string, History | null>) {
-  const quotes = await entries<Quote>(folder, 'quotes.json', 'quotes');
+export async function quotes(folder: string, files: ReadonlyMap<string, History | null>, saved?: SavedQuotes) {
+  const quotes = saved?.quotes ?? (await entries<Quote>(folder, 'quotes.json', 'quotes'));
   return (
     quotes &&
     Object.entries(quotes).filter(([symbol, { currency }]) => {
@@ -169,4 +171,52 @@ export async function quotes(folder: string, files: ReadonlyMap<string, History 
       return file ? file.currency === currency : files.has(symbol);
     })
   );
+}
+
+/** Quotes of one day, as they stood at the newest time in their file. */
+export type SavedQuotes = { day: string; now: string; quotes: Record<string, Quote> };
+
+const hour = 3_600_000;
+
+/** The moment of a time as the collector writes it, in UTC. None for a day that no calendar has. */
+function moment(at: unknown): number | null {
+  if (typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(at)) return null;
+  const ms = Date.parse(at);
+  // JavaScript reads February 30 as a day in March.
+  return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(at.slice(0, 19)) ? ms : null;
+}
+
+/**
+ * Whether a quote is of its day. An American symbol has no dot, and its day is the one in New York. The day of another
+ * exchange is the one somewhere on earth, because the file doesn't say where.
+ */
+function isOfItsDay(symbol: string, { at, day }: Quote): boolean {
+  const ms = moment(at);
+  if (ms === null) return false;
+  if (!symbol.includes('.')) return newYorkDay(String(at)) === day;
+  return [-12, 0, 14].some((zone) => new Date(ms + zone * hour).toISOString().slice(0, 10) === day);
+}
+
+/** Whether the prices of a quote are numbers that a price can be. */
+function hasPrices({ last, previous, open }: Quote): boolean {
+  const isPrice = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0;
+  return isPrice(last) && isPrice(previous) && (open === undefined || open === null || isPrice(open));
+}
+
+/**
+ * A saved file of the form of `quotes.json`. Its own newest time is now, so it gives the same on any later day. One bad
+ * quote fails the file, since a comparison with it would replace a good one.
+ */
+export async function savedQuotes(path: string): Promise<SavedQuotes> {
+  const quotes = (await entries<Quote>(dirname(path), basename(path), 'quotes')) ?? {};
+  const all = Object.values(quotes);
+  const [day, ...others] = new Set(all.map((one) => one.day));
+  if (
+    !day ||
+    others.length ||
+    !Object.entries(quotes).every(([symbol, one]) => hasPrices(one) && isOfItsDay(symbol, one))
+  )
+    throw new Error('The quotes are not whole and of one day');
+  const newest = Math.max(...all.map(({ at }) => Date.parse(at)));
+  return { day, now: new Date(newest).toISOString(), quotes };
 }

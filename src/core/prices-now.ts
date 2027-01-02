@@ -78,6 +78,12 @@ function newYorkTime(ms: number): { day: string; weekday: number; seconds: numbe
   };
 }
 
+/** The day in New York at a time. Null without a time. */
+export function newYorkDay(at: string): string | null {
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) ? newYorkTime(ms).day : null;
+}
+
 function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
