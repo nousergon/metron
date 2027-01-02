@@ -37,7 +37,7 @@ function within(kind: Kind, other: number | null, ours: number | null) {
 }
 
 /** By account, name and subject. A figure without a subject comes first. */
-function order(a: Key, b: Key) {
+export function order(a: Key, b: Key) {
   for (const field of ['account', 'name', 'subject'] as const) {
     const [first, second] = [a[field] ?? '', b[field] ?? ''];
     if (first !== second) return first < second ? -1 : 1;

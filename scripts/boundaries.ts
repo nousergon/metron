@@ -28,7 +28,8 @@ export async function boundaries(root: string): Promise<string[]> {
       const forbidden =
         folder === 'features'
           ? feature && names.has(feature) && toFeatures && name && names.has(name) && name !== feature
-          : toFeatures || top === 'app';
+          : // The command line, like the app, hands the features to what it runs.
+            (toFeatures && !(file === 'main.ts' && name === 'list.ts')) || top === 'app';
       if (forbidden) errors.push(`${file} cannot import ${node.text}`);
     }
   }

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { AccountRestriction, choose } from '../core/choice.ts';
+import type { NamedFigure } from '../core/compare.ts';
 import type { ValuesInput } from '../core/values.ts';
 import type { sample } from '../data/sample.ts';
 import type { Query } from '../parts/table-address.ts';
@@ -26,4 +27,8 @@ export type Feature<K extends keyof Data = keyof Data> = {
   accounts?: AccountRestriction;
   uses: readonly K[];
   page: () => Promise<{ default: Page<Props<K>> }>;
+  /** Names for the figures of one account, or of all together when `account` is null. */
+  named?: () => Promise<{
+    default: (data: Pick<Data, K>, account: string | null) => Omit<NamedFigure, 'portfolio' | 'account'>[];
+  }>;
 };
