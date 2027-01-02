@@ -1,17 +1,24 @@
 /** When the data of a portfolio is older than it should be. */
+import { tradingDays } from './trading-days.ts';
 
 /** More trading days than this without new shares put a mark beside the account. */
 const MARK = 1;
 /** More than this is said on every page. */
 const SAY = 3;
 
-/** The number of trading days after a day, today's among them once it is in the list. */
-function daysAfter(day: string, tradingDays: readonly string[], today: string) {
-  return new Set(tradingDays.filter((one) => one > day && one <= today)).size;
+/** The trading days that the market's file has up to a day. Past its end nobody knows of one, so none counts. */
+function until(list: readonly string[], day: string) {
+  return tradingDays(list.filter((one) => one <= day));
 }
 
-export function stale(sharesDay: string, tradingDays: readonly string[], today: string) {
-  return daysAfter(sharesDay, tradingDays, today) > MARK;
+/** How many of them come after a day. Before the first one it is all of them. */
+function daysAfter(day: string, { first, last, between }: ReturnType<typeof tradingDays>) {
+  if (first === undefined || last === undefined) return 0;
+  return day < first ? 1 + (between(first, last)?.length ?? 0) : (between(day, last)?.length ?? 0);
+}
+
+export function stale(sharesDay: string, list: readonly string[], today: string) {
+  return daysAfter(sharesDay, until(list, today)) > MARK;
 }
 
 type Input = {
@@ -24,19 +31,17 @@ type Input = {
 };
 
 /** What is old enough to say so on every page. Without trading days nobody can tell. */
-export function old({ today, tradingDays, sharesAsOf, evenings }: Input) {
+export function old({ today, tradingDays: list, sharesAsOf, evenings }: Input) {
+  const days = until(list, today);
   // Today's evening comes after its close, so only an earlier day can be missed.
-  const closed = tradingDays
-    .filter((day) => day < today)
-    .sort()
-    .at(-1);
+  const closed = tradingDays(list.filter((day) => day < today)).last;
   if (!closed) return { evening: null, accounts: [] };
   const last = [...evenings.values()].flat().sort().at(-1);
   return {
     evening: last && last < closed ? { last, closed } : null,
     accounts: [...evenings.keys()].flatMap((account) => {
       const day = sharesAsOf.get(account) ?? null;
-      return day === null || daysAfter(day, tradingDays, today) > SAY ? [{ account, day }] : [];
+      return day === null || daysAfter(day, days) > SAY ? [{ account, day }] : [];
     }),
   };
 }
