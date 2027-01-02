@@ -274,14 +274,17 @@ test('known money from outside vanishes for another reason, or money of an unkno
       transactions,
     };
     const sums = whole({ ...returnData, history }).matchAll(/Money from outside<\/dt><dd>(.*?)<\/dd>/g);
-    return [...sums][1]?.[1]?.replace(/<[^>]*>/g, '');
+    return [...sums][1]?.[1] ?? '';
   };
-  assert.equal(shows({ kind: 'withdrawal', amount: 5 }, null), '-$5.00');
-  assert.equal(shows({ kind: 'dividend', symbol: 'ZQA', amount: 5, currency: 'ZQX' }), '$0.00');
-  assert.equal(shows({ kind: 'withdrawal', amount: 5, currency: 'ZQX' }), '—2029-01-02 missing exchange rate');
-  assert.equal(
+  assert.match(shows({ kind: 'withdrawal', amount: 5 }, null), />-\$5\.00</);
+  assert.match(shows({ kind: 'dividend', symbol: 'ZQA', amount: 5, currency: 'ZQX' }), />\$0\.00</);
+  assert.match(
+    shows({ kind: 'withdrawal', amount: 5, currency: 'ZQX' }),
+    /—.*2029-01-02<\/time> missing exchange rate</,
+  );
+  assert.match(
     shows({ kind: 'transfer-in', symbol: 'ZQA', quantity: 1 }),
-    '—2029-01-02 shares transferred without market value',
+    /—.*2029-01-02<\/time> shares transferred without market value</,
   );
 });
 
