@@ -1,57 +1,81 @@
 import { resourceUsage } from 'node:process';
 import { arrayBuffer } from 'node:stream/consumers';
+import { parseArgs } from 'node:util';
+import { SnapshotError, source } from './data/source.ts';
+import { features } from './features/list.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
+import { figures } from './jobs/figures.ts';
 import { failed, sync } from './jobs/sync.ts';
 import { open } from './store/db.ts';
+import { load } from './store/portfolio.ts';
 import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
-const [, , verb, option, market] = process.argv;
-const command = verb === 'evening' || verb === 'sync' ? verb : 'take-in';
+const needs = { evening: 'market', figures: 'market,portfolio', sync: '', 'take-in': '' };
+const verb = process.argv[2] ?? '';
+const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
 const started = performance.now();
 let at = 'arguments';
 try {
-  if (command === 'evening') {
-    if (process.argv.length !== 5 || option !== '--market' || !market) throw new Error();
-  } else if (process.argv.length !== 3 || verb !== command) throw new Error();
+  const { positionals, tokens, values } = parseArgs({
+    allowPositionals: true,
+    options: { market: { type: 'string' }, portfolio: { type: 'string' } },
+    tokens: true,
+  });
+  // Each option once, and none that is empty or of another command.
+  const given = tokens.flatMap((one) => (one.kind === 'option' ? [one.name] : []));
+  const { market = '', portfolio = '' } = values;
+  if (positionals.join() !== command || given.sort().join() !== needs[command]) throw new Error();
+  if (Object.values(values).includes('')) throw new Error();
   at = 'database connection';
   const url = process.env.METRON_DATABASE_URL;
   if (!url) throw new Error();
   const db = await open(url);
-  let counts: Record<string, number> | Awaited<ReturnType<typeof sync>>;
+  let lines: object[];
   try {
-    at = 'database upgrade';
-    if ((await upgrade(db)).unknown.length) throw new Error();
-    if (command === 'evening' && market) {
-      counts = await recordEvening(db, market);
-    } else if (command === 'sync') {
-      at = 'lock';
-      counts = await sync(db, process.env);
-      const { flex, snaptrade } = counts;
-      if (flex.failure || (snaptrade !== 'skipped' && snaptrade.failure)) process.exitCode = 1;
+    if (command === 'figures') {
+      at = 'reading the portfolio';
+      const stored = await load(db, portfolio);
+      at = 'reading the market';
+      const data = await source(stored, { market });
+      at = 'calculating';
+      lines = await figures(features, portfolio, data);
     } else {
-      at = 'standard input';
-      const input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await arrayBuffer(process.stdin));
-      at = 'import';
-      counts = await takeIn(db, input);
+      at = 'database upgrade';
+      if ((await upgrade(db)).unknown.length) throw new Error();
+      if (command === 'evening') {
+        const counts = await recordEvening(db, market);
+        const milliseconds = Math.round(performance.now() - started);
+        lines = [{ ...counts, milliseconds, peakMb: resourceUsage().maxRSS / 1024 }];
+      } else if (command === 'sync') {
+        at = 'lock';
+        const counts = await sync(db, process.env);
+        const { flex, snaptrade } = counts;
+        if (flex.failure || (snaptrade !== 'skipped' && snaptrade.failure)) process.exitCode = 1;
+        lines = [counts];
+      } else {
+        at = 'standard input';
+        const input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+          await arrayBuffer(process.stdin),
+        );
+        at = 'import';
+        lines = [await takeIn(db, input)];
+      }
     }
     at = 'database close';
   } finally {
     await db.end();
   }
-  console.log(
-    JSON.stringify(
-      command === 'evening'
-        ? { ...counts, milliseconds: Math.round(performance.now() - started), peakMb: resourceUsage().maxRSS / 1024 }
-        : counts,
-    ),
-  );
+  console.log(lines.map((line) => JSON.stringify(line)).join('\n'));
+  if (command === 'figures') {
+    const unknown = lines.filter((line) => 'value' in line && line.value === null).length;
+    console.error(JSON.stringify({ figures: lines.length, unknown }));
+  }
 } catch (error) {
   if (command === 'sync') console.log(JSON.stringify(failed(at)));
   else {
-    console.error(
-      error instanceof TakeInError || error instanceof EveningJobError ? error.message : `Error: ${command} ${at}`,
-    );
+    const named = [TakeInError, EveningJobError, SnapshotError].some((kind) => error instanceof kind);
+    console.error(named ? (error as Error).message : `Error: ${command} ${at}`);
   }
   process.exitCode = 1;
 }

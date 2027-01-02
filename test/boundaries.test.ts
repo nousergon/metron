@@ -34,6 +34,10 @@ test('shared code and calculations cannot depend on features or the app', async 
     write(`${folder}/b.tsx`, "export { default } from '../../app/page.tsx';");
   }
   assert.equal((await boundaries(root)).length, 10);
+  write('main.ts', "import { features } from './features/list.ts';");
+  assert.equal((await boundaries(root)).length, 10);
+  write('main.ts', "import page from './features/one/page.tsx';");
+  assert.equal((await boundaries(root)).length, 11);
 });
 
 test('an unlisted feature folder fails the check', async (t) => {
