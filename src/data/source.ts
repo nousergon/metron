@@ -1,5 +1,7 @@
 /** Makes the object that the pages take from a stored portfolio and the folder with the market's files. */
+import { fromStatement } from '../core/broker-lots.ts';
 import { choose } from '../core/choice.ts';
+import { marketDay } from '../core/prices-now.ts';
 import { rateOf } from '../core/values.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
 import { facts } from './filings.ts';
@@ -82,6 +84,17 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
   ]);
 
   const uses = [...held, ...lots, ...traded, ...indexFunds, ...factorFunds];
+  // Without a time, after the close in New York on that day, in summer and in winter.
+  const time = now ?? `${lastClose}T23:00:00Z`;
+  const today = marketDay(time);
+  // The pages leave out a trade of a later day, so a lot is still open until the day on which it is sold.
+  const ownLots = (id: string, statement: NonNullable<StoredAccount['statement']>) =>
+    fromStatement({
+      ...statement,
+      account: { id },
+      transactions: statement.transactions.filter(({ date }) => date <= today),
+      closedLots: statement.closedLots.filter(({ closed }) => closed <= today),
+    });
   const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
     known(await history(market, symbol)),
   );
@@ -123,6 +136,9 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
       ]),
     ),
     transactions,
+    lots: record(
+      accounts.flatMap(([name, { statement }]) => (statement ? [[name, ownLots(name, statement)] as const] : [])),
+    ),
     counted: inOrder(of(({ counted }) => counted)),
     ratesByDay: record(rates.map(([currency, closes]) => [currency, record(closes)])),
     taxTypes: record(accounts.map(([name, { account }]) => [name, account.taxType])),
@@ -149,8 +165,7 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
     holdings,
     history: counted,
     market: {
-      // After the close in New York on that day, in summer and in winter.
-      now: now ?? `${lastClose}T23:00:00Z`,
+      now: time,
       closes: record(
         histories.flatMap(([symbol, rows]) =>
           rows.slice(-1).map(({ day, close }) => [symbol, { day, close }] as const),

@@ -1,9 +1,9 @@
 import { rateOn } from '../../core/account-return.ts';
 import { indexLine, type PriceRow } from '../../core/growth.ts';
-import { pricesNow } from '../../core/prices-now.ts';
+import { marketDay, pricesNow } from '../../core/prices-now.ts';
 import { own, values } from '../../core/values.ts';
 import { factorFunds } from '../../data/sample.ts';
-import { marketDate, staleShares } from '../../parts/positions.ts';
+import { staleShares } from '../../parts/positions.ts';
 import { risk } from '../../risk/calculate.ts';
 import type { RiskProps } from './feature.ts';
 
@@ -76,7 +76,7 @@ export function calculate({ holdings, market, history, freshness }: Omit<RiskPro
     }
   }
   const accounts = Object.keys(history.recorded ?? history.accounts);
-  const staleDay = staleShares(freshness, marketDate.format(new Date(market.now)));
+  const staleDay = staleShares(freshness, marketDay(market.now));
   return {
     from: days[1],
     to: days.at(-1),
