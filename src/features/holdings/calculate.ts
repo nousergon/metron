@@ -3,7 +3,7 @@ import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
 import type { ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
-import { figure, type Row, sumFigure } from '../../parts/figures.ts';
+import { figure, missingRow, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import { groups } from './groups/list.ts';
@@ -92,8 +92,7 @@ export function calculate(
     rows.map((row, index) => ({ ...row, name: `${heading.name}: ${row.name}`, cash: index === rows.length - 1 })),
   );
   // The total says whom it leaves out, so no number of it passes for everything.
-  const none = figure(null, 'Shares unavailable.');
-  const left = unknown.map((name) => ({ name, value: none, cost: none, gain: none, dayChange: none }));
+  const left = unknown.map((name) => missingRow(name, 'Shares unavailable.'));
   const subtotal = (cash: boolean) => sumFigure([...all.filter((row) => row.cash === cash), ...left]);
   const total = {
     ...heading('Total', [...all, ...left], previousTotal),

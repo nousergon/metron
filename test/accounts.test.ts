@@ -158,6 +158,11 @@ test('an account of unknown shares counts as empty on the holdings page or the p
   assert.ok(typeof counted === 'object');
   assert.match(counted.reason, /^Omitted: .*ZQ2\.$/);
   assert.deepEqual(calculateHoldings(some).total.value, counted);
+  const { total } = calculateHoldings(some);
+  for (const sum of [total.shares, total.cost, total.gain, total.dayChange]) {
+    assert.ok(sum && typeof sum === 'object');
+    assert.match(sum.reason, /^Omitted: .*ZQ2\.$/);
+  }
   const held = holding(some, { symbol: 'ZQA' })?.position?.weight;
   assert.ok(typeof held === 'object' && held.value === null);
 
