@@ -62,6 +62,9 @@ function whole(data = sample, query: Query = {}) {
   return renderToStaticMarkup(createElement(Holdings, { ...data, query }));
 }
 
+/** What a reader sees of it. */
+const words = (html: string) => Array.from(html.matchAll(/>([^<]+)/g), ([, one]) => one?.trim()).join(' ');
+
 const returnsPart = /<section aria-label="Returns">.*?<\/section>/;
 
 /** The page without the table of the returns, so that the first table is the one of the holdings. */
@@ -321,6 +324,48 @@ test('the range of the change adds up the holdings as if they moved together, or
   same(range(['ZQE']), { minutes: null, dollars: null, withoutTime: ['ZQE'] });
   assert.equal(range(['ZQA'], '17:00'), null);
   assert.match(whole(), /The quotes are up to 2 minutes old\..* can have moved by ±<span>\$[\d.]+<\/span>/);
+});
+
+test('the parts of a span do not add up to its gain, or a fund hides the closes that it was compared by', () => {
+  for (const { period, gain, funds } of calculate(sample).returns) {
+    assert.ok(period && period.start !== null && period.end !== null && period.outsideMoney !== 0);
+    same(period.end - period.start - period.outsideMoney, gain);
+    assert.ok(funds.QQQ && funds.QQQ.opening.day <= period.from && funds.QQQ.closing.day <= period.to);
+  }
+  // December ends on Saturday the 29th for this account, and the month's evening before is Friday's.
+  const [friday, saturday] = ['2029-12-28', '2029-12-29'];
+  const evening = (day: string) => ({ day, holdings: 50, cash: 50, shares: {} });
+  const weekend = {
+    ...returnData,
+    history: { ...returnHistory, transactions: [], accounts: { ZQ1: [evening(friday), evening(saturday)] } },
+    market: { ...returnData.market, now: '2029-12-29T18:00:00-05:00', indexHistory: [{ day: friday, close: 80 }] },
+    freshness: { ...sample.freshness, tradingDays: [friday, '2029-12-31'] },
+  };
+  const shown = words(whole(weekend as never));
+  assert.match(shown, /\(SPY\): 80\.00 on 2029-12-28 , 80\.00 on 2029-12-28 , with dividends and splits /);
+});
+
+test('known money from outside vanishes for another reason, or an unknown part has the reason of another', () => {
+  const [first, second, ...rest] = returnHistory.accounts.ZQ1;
+  assert.ok(first && second);
+  const shows = (moved: object, one: object = {}, two: object = {}) => {
+    const history = {
+      ...returnHistory,
+      accounts: { ZQ1: [{ ...first, ...one }, { ...second, ...two }, ...rest] },
+      transactions: [{ account: 'ZQ1', date: '2029-01-03', ...moved }],
+    };
+    return words(whole({ ...returnData, history } as never)).split('worked out?')[2] ?? '';
+  };
+  const withdrawal = { kind: 'withdrawal', amount: 5 };
+  const unknown = shows(withdrawal, { cash: null });
+  assert.match(
+    unknown,
+    /Value on 2028-12-31 — .*2028-12-31 cash unknown Value on 2029-12-31 \$100\.00 Money from outside -\$5\.00 Gain/,
+  );
+  const transfer = { kind: 'transfer-in', symbol: 'ZQA', quantity: 1 };
+  const both = shows(transfer, {}, { shares: { ZQA: 2 } });
+  assert.match(both, /Money from outside — .*2029-01-03 shares transferred without market value Gain/);
+  assert.match(both, /Gain: [^—]*— .*2029-01-02 shares do not add up/);
 });
 
 test('the lead over the S&P 500 is the difference to SPY that the page Performance shows', () => {
