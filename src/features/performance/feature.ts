@@ -9,4 +9,6 @@ export default {
   title: 'Performance',
   uses,
   page: () => import('./page.tsx'),
+  adds: () => import('./adds.ts'),
+  named: () => import('./named.ts'),
 } satisfies Feature<Source>;

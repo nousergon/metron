@@ -4,6 +4,8 @@ import { choose } from '../../src/core/choice.ts';
 import { features, findFeature, menu, show } from '../../src/features/list.ts';
 import { Accounts, accountQuery, readAccounts } from '../../src/parts/accounts.tsx';
 import { Menu } from '../../src/parts/menu.tsx';
+import { Notices } from '../../src/parts/notices.tsx';
+import { Portfolios, portfolioQuery } from '../../src/parts/portfolios.tsx';
 import { type Query, queryParams } from '../../src/parts/table-address.ts';
 import { current } from '../../src/web/portfolio.ts';
 import FeatureError from '../feature-error.tsx';
@@ -17,12 +19,15 @@ export default async function Page({
 }) {
   const feature = findFeature(features, (await params).feature);
   if (!feature) notFound();
-  const shown = await current(process.env);
-  if (!shown) {
+  const { accounts, symbol, portfolio: wanted, ...others } = { ...(await searchParams) };
+  const { data: all, isSample, ...names } = await current(process.env, wanted);
+  const choices = <Portfolios {...names} query={others} />;
+  if (!all) {
     return (
       <>
         <header>
           <strong>Metron</strong>
+          {choices}
         </header>
         <main>
           <p>The portfolio could not be read.</p>
@@ -30,8 +35,7 @@ export default async function Page({
       </>
     );
   }
-  const { data: all, isSample } = shown;
-  const { accounts, symbol, ...rest } = { ...(await searchParams) };
+  const rest: Record<string, Query[string]> = { ...others, ...portfolioQuery(names) };
   // Account links preserve the symbol even when switching away from the account that held it.
   if (typeof symbol === 'string') {
     const held = all.portfolio.holdings.find((one) => one.symbol === symbol);
@@ -42,7 +46,8 @@ export default async function Page({
   const choice = choose(all.portfolio, readAccounts(accounts), feature.accounts);
   const { requested, holdings, portfolio, history } = choice;
   const selection = accountQuery(requested);
-  const search = requested.length ? `?${queryParams(selection)}` : '';
+  const kept = queryParams({ ...portfolioQuery(names), ...selection });
+  const search = kept.size ? `?${kept}` : '';
   const sharesAsOf = Object.fromEntries(
     Object.entries(all.freshness.sharesAsOf).filter(([name]) => Object.hasOwn(portfolio.accounts, name)),
   );
@@ -53,7 +58,9 @@ export default async function Page({
       <header>
         <strong>Metron</strong>
         {isSample && ' · Sample data'}
+        {choices}
         <Menu links={menu(features)} current={`/${feature.name}`} search={search} />
+        <Notices now={all.market.now} freshness={all.freshness} accounts={all.portfolio.accounts} />
         <Accounts choice={choice} query={rest} />
       </header>
       <main>

@@ -1,4 +1,4 @@
-import { accountId } from '../brokers/account-id.ts';
+import { accountId, isLongEnough } from '../brokers/account-id.ts';
 import { readReport } from '../brokers/flex.ts';
 import { ExpiredTokenError, fetchReport } from '../brokers/flex-fetch.ts';
 import type { Statement } from '../data/statement.ts';
@@ -29,7 +29,7 @@ export async function sync(
     const { METRON_FLEX_TOKEN: token, METRON_FLEX_QUERY: query, METRON_ACCOUNT_KEY: key } = settings;
     if (!token || !query || !key) throw new Error();
     at = 'short key';
-    if ([...key].length < 32) throw new Error();
+    if (!isLongEnough(key)) throw new Error();
     at = 'fetch';
     const xml = await fetch(token, query);
     at = 'accounts';

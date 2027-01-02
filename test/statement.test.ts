@@ -145,6 +145,16 @@ test('invalid fields name the original row without disclosing its contents', () 
 
 test('an impossible day is rejected even if the calendar would roll it forward', () => {
   assert.throws(() => readLine({ ...evening, day: '2030-02-29' }), /day/);
+  const cost = {
+    type: 'cost',
+    account: 'ZQ1',
+    symbol: 'ZQA',
+    date: '2030-01-05',
+    acquired: '2029-12-03',
+    costPerShare: 0,
+  };
+  assert.deepEqual(readLine(cost), cost);
+  assert.throws(() => readLine({ ...cost, acquired: '2029-02-29' }), /acquired/);
   assert.throws(
     () => readLine({ ...statement, closedLots: [{ ...sale, acquired: '2030-04-31' }] }),
     /closedLots.*acquired/,

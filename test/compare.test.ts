@@ -30,7 +30,7 @@ test('a name is held to the limit of another kind, or a difference of exactly th
   const kinds = {
     shares: { names: ['shares'], limit: 1e-9 },
     money: {
-      names: ['price', 'value', 'cost', 'gain', 'cash', 'change.day', 'income.total', 'tax.short-term'],
+      names: ['price', 'value', 'cost', 'gain', 'cash', 'change.day', 'gain.year', 'income.total', 'tax.short-term'],
       limit: 0.01,
     },
     return: { names: ['return.month', 'attribution.own'], limit: 1e-6 },

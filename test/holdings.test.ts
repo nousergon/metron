@@ -451,6 +451,7 @@ test('repeated account parameters filter holdings and carry only known names in 
   await stream.allReady;
   const html = await text(stream);
   assert.match(html, /href="\/about\?accounts=ZQ1%2CZQ3"/);
+  assert.match(html, /<\/nav><div role="status"><\/div><nav/);
   assert.match(firstTable(html), /href="\/holding\?symbol=ZQA&amp;accounts=ZQ1%2CZQ3"/);
   assert.match(firstTable(html), /<span class="wide-only">ZQA<\/span>/);
   assert.match(firstTable(html), /<span class="wide-only">ZQF<\/span>/);
