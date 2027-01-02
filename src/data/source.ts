@@ -86,12 +86,14 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
   const uses = [...held, ...lots, ...traded, ...indexFunds, ...factorFunds];
   // Without a time, after the close in New York on that day, in summer and in winter.
   const time = now ?? `${lastClose}T23:00:00Z`;
+  const today = marketDay(time);
   // The pages leave out a trade of a later day, so a lot is still open until the day on which it is sold.
   const ownLots = (id: string, statement: NonNullable<StoredAccount['statement']>) =>
     fromStatement({
       ...statement,
       account: { id },
-      transactions: statement.transactions.filter(({ date }) => date <= marketDay(time)),
+      transactions: statement.transactions.filter(({ date }) => date <= today),
+      closedLots: statement.closedLots.filter(({ closed }) => closed <= today),
     });
   const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
     known(await history(market, symbol)),

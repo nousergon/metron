@@ -173,6 +173,8 @@ test('the page of a holding ignores the lots of its broker, or invents a sale', 
   broker.statement.closedLots = [
     { ...lot, key: 'ZQL1', closed: '2030-01-02', quantity: 1, cost: 15, proceeds: 40 },
     { ...lot, key: 'ZQL2', closed: '2030-01-02', quantity: 1, cost: 15, proceeds: null },
+    // Of a later day, as the sale below.
+    { ...lot, key: 'ZQL3', closed: '2031-01-02', quantity: 1, cost: 15, proceeds: 40 },
   ];
   const folder = market(t);
   async function page(...stored: StoredAccount[]) {
