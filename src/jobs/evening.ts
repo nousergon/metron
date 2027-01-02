@@ -27,17 +27,24 @@ async function pricesOf(market: string, symbol: string) {
   return canNameFile(symbol) ? history(market, symbol) : null;
 }
 
-/** Adds to the evenings before `day` what they lacked for want of a price that is there now. Returns how many lack nothing more. */
+/** Adds to the evenings before `day` what they lacked for want of a price or a broker's value that is there now. Returns how many lack nothing more. */
 async function completeEvenings(db: Db, market: string, day: string) {
   const { rows } = await db.query<Missing & { account: string; day: string; value: number }>(
-    `select evening.account, day, evening.value, missing.symbol, (shares ->> missing.symbol)::numeric as quantity, coalesce(
-         (select currency from holding where account = evening.account and symbol = missing.symbol),
-         (select currency from "transaction" where account = evening.account and symbol = missing.symbol
-          order by date desc, key desc limit 1)
-       ) as currency
+    `select evening.account, evening.day, evening.value, missing.symbol,
+       (shares ->> missing.symbol)::numeric as quantity,
+       coalesce(holding.currency, (
+         select currency from "transaction" where account = evening.account and symbol = missing.symbol
+         order by date desc, key desc limit 1
+       )) as currency,
+       case when holding.symbol is not null then
+         jsonb_build_object('day', holdings_day, 'quantity', holding.quantity, 'value', holding.value)
+       end as broker
      from evening cross join unnest(without_price) as missing (symbol)
-     where origin = 'own' and evening.value is not null and day < $1::date and day >= $1::date - ${completedFor}
-     order by evening.account, day`,
+       left join holding on holding.account = evening.account and holding.symbol = missing.symbol
+       left join statement on statement.account = evening.account
+     where origin = 'own' and evening.value is not null
+       and evening.day < $1::date and evening.day >= $1::date - ${completedFor}
+     order by evening.account, evening.day`,
     [day],
   );
   const rates = new Map<string, History | null>();
@@ -50,9 +57,8 @@ async function completeEvenings(db: Db, market: string, day: string) {
     for (const { symbol, currency } of missing) {
       const prices = await pricesOf(market, symbol);
       const close = closeOn(prices, one.day);
-      if (!close || currency === null || prices?.currency !== currency) continue;
-      closes[symbol] = close;
-      if (currency === 'USD') continue;
+      if (close && prices?.currency === currency) closes[symbol] = close;
+      if (currency === null || currency === 'USD') continue;
       if (!rates.has(currency)) rates.set(currency, await rate(market, currency));
       const ofDay = closeOn(rates.get(currency) ?? null, one.day);
       if (ofDay) ratesOfDay[currency] = ofDay.close;
