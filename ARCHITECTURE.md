@@ -44,7 +44,11 @@ Both take `--quotes FILE`, a saved file of the form of `quotes.json`, and then g
 
 `node src/main.ts streak --market DIR --portfolio NAME` counts how many days of trading in a row, back from the newest, have a comparison whose every difference is explained. A figure that only one side has is a difference, and live ones are left out. The days come from the price history of SPY, so a missed evening ends the row; only the newest day may still wait for its comparison (`waiting`). One JSON line has `days`, `from` and `to` (`YYYYMMDD`), `monthEnd`, `reached` (ten days, the last trading day of a month among them), `waiting` and `stoppedBy`: `different`, `not compared` or `start`. A day counts as its month's last once a day of the next month has a close. The command only reads and upgrades nothing.
 
+`src/core/follows.ts` estimates a fund that has one price a day from the quote of one that moves like it. It answers only if the quote is one of today and its day before is the day of the fund's newest close. The price isn't a close, so nothing stores it.
+
 `src/core/trading-days.ts` is the one place that knows which days the market was open. It knows them from the days of the index file alone, without a calendar of holidays. For a day before the first or after the last of them its answer is null, which is not the same as no day missed.
+
+`src/core/daily-returns.ts` gives the portfolio's return from each trading day to the next, for a program that compares it with a strategy. A pair of days whose return is unknown has no row and is counted, so that the gap shows.
 
 `src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
 

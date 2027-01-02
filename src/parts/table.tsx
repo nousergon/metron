@@ -94,12 +94,10 @@ const phoneLimit = 4;
 export function Table<Row>({ columns: base, groups, sections, total, empty, query, pinLast, fixed }: Props<Row>) {
   const id = useId();
   const [label, ...common] = base;
+  // A column has the same key in every view, so that the sort in the address outlasts a change of the group. Under two
+  // groups it stands twice, with the same figures.
   const figures: ((FigureColumn<Row> | TextColumn<Row>) & { group?: string })[] = groups
-    ? common.concat(
-        groups.flatMap(({ name, columns }) =>
-          columns.map((column) => ({ ...column, group: name, key: `${name}-${column.key}` })),
-        ),
-      )
+    ? common.concat(groups.flatMap(({ name, columns }) => columns.map((column) => ({ ...column, group: name }))))
     : common;
   const columns = [label, ...figures];
   const { sort: chosen, folded } = readTableAddress(query);
@@ -143,7 +141,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
         ? false
         : columnCount <= phoneLimit || index === 0 || (column.phone && phoneCount < phoneLimit);
     if (shown) phoneCount++;
-    return { ...column, className: shown ? undefined : 'wide-only' };
+    return { ...column, place: `${column.group ?? ''}-${column.key}`, className: shown ? undefined : 'wide-only' };
   });
 
   const sectionKey = label.sectionKey ?? label.get;
@@ -185,8 +183,8 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
               writtenName
             )}
           </th>
-          {cells.map(({ key, className, written }) => (
-            <td key={key} className={className}>
+          {cells.map(({ place, className, written }) => (
+            <td key={place} className={className}>
               {written}
             </td>
           ))}
@@ -196,7 +194,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
             <td colSpan={phoneCount}>
               <dl>
                 {more.map((cell) => (
-                  <div key={cell.key}>
+                  <div key={cell.place}>
                     <dt>
                       {cell.group}
                       {sortLink(cell)}
@@ -232,9 +230,9 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
           </tr>
         )}
         <tr>
-          {[{ ...label, className: undefined }, ...fields].map((column) => (
+          {[{ ...label, place: '', className: undefined }, ...fields].map((column) => (
             <th
-              key={column.key}
+              key={column.place}
               scope="col"
               className={column.className}
               aria-sort={
