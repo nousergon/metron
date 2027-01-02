@@ -203,10 +203,14 @@ test('an entered cost is ignored, goes to other shares, or wins over that of the
   assert.equal(await give({ ...arrived, ...costs, currency: 'USD' }, { ...others[0], price: undefined, ...costs }), 2);
   assert.deepEqual(await row(), stored);
   assert.equal(await give({ ...arrived, ...costs }), 0);
+  // It gives no day, and the day that was entered goes with the cost that was. So the share with a day is sold first.
   for (const { closed } of await read()) {
     assert.deepEqual(
-      closed.map(({ quantity, cost }) => [quantity, cost]),
-      [[4, 36]],
+      closed.map(({ acquired, quantity, cost }) => [acquired, quantity, cost]),
+      [
+        ['2030-01-10', 1, 5],
+        [null, 3, 27],
+      ],
     );
   }
   await db.exec(`update "transaction" set cost_per_share = null, acquired = '2029-12-20' where key = 'ZQT1'`);

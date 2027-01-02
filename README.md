@@ -19,6 +19,7 @@ Without these settings the pages show sample data.
 | `METRON_DATABASE_URL` | The address of the Postgres database that `take-in` writes to                                     |
 | `METRON_PORTFOLIO`    | The names of the portfolios in the statements, with commas between them. The first is the default |
 | `METRON_MARKET`       | The folder with the market's files                                                                |
+| `METRON_FOLLOWS`      | Optional: funds with one price a day, each with one that it moves like, such as `ZQA=SPY,ZQB=QQQ` |
 | `METRON_AUTH_URL`     | The address of the sign-in service                                                                |
 | `METRON_OWNER_ID`     | The only visitor who may see the pages, by that service's id                                      |
 | `METRON_SIGN_IN_URL`  | Where a visitor signs in                                                                          |
