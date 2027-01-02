@@ -162,6 +162,41 @@ test('two listings of one symbol are valued at the price of one', async (t) => {
   same(await seen(paid), { known: [true, true, true, true], values: [[60], []] });
 });
 
+test('the page of a holding ignores the lots of its broker, or invents a sale', async (t) => {
+  const buy = { account: 'ZQ1', key: 'ZQT1', date: '2030-01-02', symbol: 'ZQA', currency: 'USD', price: 40 } as const;
+  const bought = (quantity: number) => [{ ...buy, kind: 'buy', quantity } as const];
+  const lot = { symbol: 'ZQA', currency: 'USD', acquired: '2028-01-03' };
+  const broker = account('ZQ1', 'ZQ One', [row('ZQA', 2)], bought(2));
+  const own = account('ZQ2', 'ZQ Two', [row('ZQA', 3)], bought(4));
+  assert.ok(broker.statement);
+  broker.statement.openLots = { complete: true, rows: [{ ...lot, quantity: 2, cost: 30 }] };
+  broker.statement.closedLots = [
+    { ...lot, key: 'ZQL1', closed: '2030-01-02', quantity: 1, cost: 15, proceeds: 40 },
+    { ...lot, key: 'ZQL2', closed: '2030-01-02', quantity: 1, cost: 15, proceeds: null },
+  ];
+  const folder = market(t);
+  async function page(...stored: StoredAccount[]) {
+    const result = holding(await source(stored, { market: folder, now }), { symbol: 'ZQA' });
+    return { open: result?.open, sold: result?.sold, incomplete: result?.incomplete };
+  }
+  const open = { account: 'ZQ One', acquired: '2028-01-03', quantity: 2, cost: 30, gain: 70, term: 'long' };
+  const sold = [
+    { account: 'ZQ One', cost: 15, gain: 25 },
+    { account: 'ZQ One', cost: 15, proceeds: null, gain: null },
+  ];
+  same(await page(broker), { open: [open], sold, incomplete: false });
+  // One of the four shares is gone and no sale is known.
+  const rest = { account: 'ZQ Two', acquired: '2030-01-02', quantity: 3, cost: 120, gain: 30, term: 'short' };
+  same(await page(own), { open: [rest], sold: [], incomplete: true });
+  same(await page(broker, own), { open: [open, rest], sold, incomplete: true });
+  const sale = { ...buy, key: 'ZQT2', kind: 'sell', quantity: 5 } as const;
+  const gone = account('ZQ3', 'ZQ Three', [], [...bought(4), sale]);
+  same(await page(gone), { open: [], sold: [], incomplete: true });
+  // The broker's lots of another listing are not worth this one's price.
+  broker.statement.openLots.rows = [{ ...lot, currency: 'SEK', quantity: 2, cost: 30 }];
+  same(await page(broker), { open: [{ value: null, gain: null }] });
+});
+
 test('an index fund held in another currency lends its price to the dollar row of the fund', async (t) => {
   const folder = market(t);
   prices(folder, 'portfolio/DIA', [60, 70], 'SEK');

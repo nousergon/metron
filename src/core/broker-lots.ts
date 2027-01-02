@@ -1,17 +1,25 @@
 import type { Statement } from '../data/statement.ts';
 import { type ClosedLot, lots, type OpenLot, term } from './lots.ts';
+import type { Transaction } from './transactions.ts';
 
 type Open = OpenLot & { currency: string };
 export type Closed = Omit<ClosedLot, 'closed' | 'proceeds'> & { closed: string | null; proceeds: number | null };
 type Shares = { symbol: string; quantity: number };
-type Result = {
+export type AccountLots = {
   from: 'broker' | 'transactions';
   open: Open[];
   closed: Closed[];
   unexplained: Shares[];
+  /** The symbols of which more was sold than the transactions explain. They have neither open nor closed lots. */
+  incomplete: { symbol: string }[];
+};
+/** All that the lots of an account depend on. */
+type Input = Pick<Statement, 'holdings' | 'openLots' | 'closedLots'> & {
+  account: { id: string };
+  transactions: readonly Transaction[];
 };
 
-function brokerLots({ account: { id: account }, openLots, closedLots }: Statement) {
+function brokerLots({ account: { id: account }, openLots, closedLots }: Input) {
   const open = openLots.rows
     .filter((lot) => lot.quantity !== 0)
     .map((lot) => ({
@@ -25,11 +33,11 @@ function brokerLots({ account: { id: account }, openLots, closedLots }: Statemen
     const gain = lot.cost === null || lot.proceeds === null ? null : lot.proceeds - lot.cost;
     closed.push({ ...lot, account, gain, term: term(lot.acquired, lot.closed) });
   }
-  return { open, closed };
+  return { open, closed, incomplete: [] };
 }
 
-function transactionLots({ transactions, holdings }: Statement) {
-  const result = lots(transactions);
+function transactionLots({ account: { id: account }, transactions, holdings }: Input) {
+  const result = lots(transactions.map((one) => ({ ...one, account })));
   const currencies = new Map<string, string>();
   for (const one of transactions) {
     if (one.kind === 'buy' || one.kind === 'reinvest' || one.kind === 'transfer-in') {
@@ -38,7 +46,7 @@ function transactionLots({ transactions, holdings }: Statement) {
   }
   for (const row of holdings.rows) currencies.set(row.symbol, row.currency);
   const open = result.open.map((lot) => ({ ...lot, currency: currencies.get(lot.symbol) ?? 'USD' }));
-  return { open, closed: result.closed };
+  return { open, closed: result.closed, incomplete: result.incomplete };
 }
 
 export function sameShares(total: number, shares: number) {
@@ -88,14 +96,15 @@ function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed
   return unexplained;
 }
 
-export function fromStatement(statement: Statement): Result {
+export function fromStatement(statement: Input): AccountLots {
   const broker = statement.openLots.complete;
-  const { open, closed } = broker ? brokerLots(statement) : transactionLots(statement);
+  const { open, closed, incomplete } = broker ? brokerLots(statement) : transactionLots(statement);
   const unexplained = reconcile(statement.holdings, open, closed);
   return {
     from: broker ? 'broker' : 'transactions',
     open: open.filter((lot) => lot.quantity !== 0),
     closed,
     unexplained,
+    incomplete,
   };
 }

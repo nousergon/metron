@@ -1,5 +1,6 @@
 import type { sample } from '../data/sample.ts';
 import { type Observation, rateOn, together } from './account-return.ts';
+import type { AccountLots } from './broker-lots.ts';
 import { cashInDollars } from './evening.ts';
 import type { RatesByDay } from './results.ts';
 import type { Holding } from './values.ts';
@@ -11,11 +12,13 @@ type Evening = Omit<Valued, 'holdings' | 'shares'> & {
   shares: Record<string, number> | null;
 };
 /** The sample's form, with what a stored portfolio may not know. */
-type Portfolio = Omit<Sample, 'accounts' | 'taxTypes' | 'holdings' | 'members' | 'ratesByDay'> & {
+type Portfolio = Omit<Sample, 'accounts' | 'taxTypes' | 'holdings' | 'lots' | 'members' | 'ratesByDay'> & {
   /** An account without evenings has an empty list; one that is missing here is an error. */
   accounts: Record<string, readonly Evening[]>;
   holdings: (Holding & { account: string; kind?: string; name?: string | undefined })[];
   members: { day: string; rows: { symbol: string; weight: number; return: number | null }[] } | null;
+  /** An account without a statement has none. */
+  lots: Readonly<Record<string, AccountLots>>;
   ratesByDay: RatesByDay;
   taxTypes: Readonly<Record<string, string | null>>;
   /** The transactions with the day on which they count for returns, where that differs from their own day. */
@@ -107,6 +110,7 @@ export function choose(
       transactions,
       observations,
       accounts: Object.fromEntries(aligned.map(({ name, evenings }) => [name, evenings])),
+      lots: Object.fromEntries(Object.entries(portfolio.lots).filter(([name]) => chosen.includes(name))),
       taxTypes: Object.fromEntries(Object.entries(taxTypes).filter(([name]) => chosen.includes(name))),
       /** Taxed as income, whichever accounts are chosen. */
       deferredWithdrawals: portfolio.transactions.filter(
