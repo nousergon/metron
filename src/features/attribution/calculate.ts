@@ -1,0 +1,99 @@
+import { span } from '../../attribution/span.ts';
+import { rateOn } from '../../core/account-return.ts';
+import { dayReturns, type PriceRow } from '../../core/growth.ts';
+import { periods } from '../../core/periods.ts';
+import { own } from '../../core/values.ts';
+import { sectorFunds } from '../../data/sample.ts';
+import { figure } from '../../parts/figures.ts';
+import { marketDate } from '../../parts/positions.ts';
+import type { AttributionProps } from './feature.ts';
+
+export const spans = { month: 'This month', year: 'This year', twelveMonths: 'Twelve months' };
+export const defaultSpan = 'month';
+
+/** The change of the price between two closes, with its splits and without dividends. */
+function change(rows: readonly PriceRow[], from: string, to: string) {
+  const [first, last] = [from, to].map((day) => rows.findIndex((one) => one.day === day));
+  if (first === undefined || last === undefined || first < 0 || last < 0) return null;
+  let value = 1;
+  for (const one of dayReturns({ rows: rows.slice(first, last + 1) }, { dividends: false })) {
+    if (one === null) return null;
+    value *= 1 + one;
+  }
+  return value - 1;
+}
+
+function compared({ portfolio, market }: Omit<AttributionProps, 'query'>, from: string, to: string) {
+  const { ratesByDay, securities, sectorMembers: members } = portfolio;
+  const rows = (symbol: string) => own(market.histories, symbol) ?? [];
+  const indexReturn = change(market.indexHistory ?? [], from, to);
+  const sectorReturns = Object.fromEntries(sectorFunds.map(({ symbol }) => [symbol, change(rows(symbol), from, to)]));
+  const missing = sectorFunds.flatMap(({ symbol, name }) =>
+    sectorReturns[symbol] === null ? [`${name} (${symbol})`] : [],
+  );
+  if (indexReturn === null) missing.unshift('S&P 500 (SPY)');
+
+  const currencies = new Map<string, string>();
+  for (const one of [...portfolio.transactions, ...portfolio.holdings]) {
+    if ('quantity' in one) currencies.set(one.symbol, one.currency);
+  }
+  const shares = portfolio.observations?.find(({ day }) => day === from)?.shares ?? {};
+  const withoutValue: string[] = [];
+  const holdings = Object.entries(shares).flatMap(([symbol, quantity]) => {
+    if (!quantity) return [];
+    const close = rows(symbol).find(({ day }) => day === from)?.close;
+    const currency = currencies.get(symbol) ?? '';
+    const [before, after] = [from, to].map((day) => rateOn(ratesByDay, currency, day));
+    if (!close || close < 0 || !before) {
+      withoutValue.push(symbol);
+      return [];
+    }
+    const result = change(rows(symbol), from, to);
+    const { kind = '', sector = null } = own(securities, symbol) ?? {};
+    return {
+      symbol,
+      kind,
+      sector,
+      value: quantity * close * before,
+      return: result !== null && after ? ((1 + result) * after) / before - 1 : null,
+    };
+  });
+  const result =
+    missing.length || indexReturn === null || !members ? null : span({ holdings, members, sectorReturns, indexReturn });
+  return { missing, withoutValue, held: holdings.length + withoutValue.length, result };
+}
+
+export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof typeof spans = defaultSpan) {
+  const { portfolio, market } = data;
+  const today = marketDate.format(new Date(market.now));
+  // Only an evening after a day of trading has both the shares and the prices.
+  const evenings = new Set(portfolio.observations?.map(({ day }) => day));
+  const days = (market.indexHistory ?? []).flatMap(({ day }) => (evenings.has(day) && day <= today ? [day] : []));
+  const period = periods({ days, today })[chosen];
+  const members = !!portfolio.sectorMembers;
+  const { result, ...rest } =
+    members && period
+      ? compared(data, period.from, period.to)
+      : { missing: [], withoutValue: [], held: 0, result: null };
+  const sectors = (result?.sectors ?? []).map((one) => ({
+    name: one.sector,
+    ours: one.ours,
+    theirs: one.theirs,
+    ourReturn: figure(one.ourReturn, 'None held.'),
+    theirReturn: figure(one.theirReturn, 'Not in the index.'),
+    bySectors: one.allocation,
+    byStocks: one.selection + one.interaction,
+  }));
+  const total = result && {
+    name: 'Total',
+    ours: sectors.reduce((sum, one) => sum + one.ours, 0),
+    theirs: sectors.reduce((sum, one) => sum + one.theirs, 0),
+    ourReturn: result.portfolio,
+    theirReturn: result.index,
+    bySectors: result.bySectors,
+    byStocks: result.byStocks,
+  };
+  return { members, period, ...rest, result, sectors, total };
+}
+
+export type Sector = ReturnType<typeof calculate>['sectors'][number];

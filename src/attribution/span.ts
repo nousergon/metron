@@ -1,7 +1,8 @@
 import type { SectorMembers } from '../data/members.ts';
 import { bySector, type Holding } from './calculate.ts';
 
-const funds = {
+/** The fund of each sector, with the names that the index's members and the holdings have for it. */
+export const funds = {
   XLK: ['Information Technology', 'Technology'],
   XLF: ['Financials', 'Financial Services'],
   XLV: ['Health Care', 'Healthcare'],

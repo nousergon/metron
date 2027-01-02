@@ -11,11 +11,17 @@ type Evening = Omit<Valued, 'holdings' | 'shares'> & {
   shares: Record<string, number> | null;
 };
 /** The sample's form, with what a stored portfolio may not know. */
-type Portfolio = Omit<Sample, 'accounts' | 'taxTypes' | 'holdings' | 'members' | 'ratesByDay'> & {
+type Portfolio = Omit<
+  Sample,
+  'accounts' | 'taxTypes' | 'holdings' | 'members' | 'sectorMembers' | 'securities' | 'ratesByDay'
+> & {
   /** An account without evenings has an empty list; one that is missing here is an error. */
   accounts: Record<string, readonly Evening[]>;
   holdings: (Holding & { account: string; kind?: string; name?: string | undefined })[];
   members: { day: string; rows: { symbol: string; weight: number; return: number | null }[] } | null;
+  sectorMembers: { day: string; rows: readonly { symbol: string; sector: string | null; weight: number }[] } | null;
+  /** What is known of a symbol, also of one that is sold. */
+  securities: Readonly<Record<string, { kind: string; sector: string | null }>>;
   ratesByDay: RatesByDay;
   taxTypes: Readonly<Record<string, string | null>>;
   /** The transactions with the day on which they count for returns, where that differs from their own day. */
