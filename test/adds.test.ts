@@ -15,6 +15,8 @@ test('a wrong sum is right, a right one is wrong, or one with an unknown part is
   assert.equal(sum(null, 20), 'unknown');
   assert.equal(sum(NaN, 20), 'unknown');
   assert.equal(sum(20), 'wrong');
+  assert.equal(sum(95, 90, 10, -5), 'right');
+  assert.equal(sum(30, 5, 20, 3, 2, 0), 'right');
 });
 
 test('the parts of a page are not its total, a page states none, or a part that is $1 off goes unseen', async () => {
@@ -42,13 +44,15 @@ test('the parts of a page are not its total, a page states none, or a part that 
   }
 });
 
-test('the total of the first page is right although an account lacks its cash', async () => {
+test('a total is right although an account lacks its cash', async () => {
   const { portfolio } = sample;
   const accounts = {
     ...portfolio.accounts,
     ZQ1: (portfolio.accounts.ZQ1 ?? []).map((one) => ({ ...one, cash: null })),
   };
-  const sums = await features.find(({ name }) => name === 'holdings')?.adds?.();
-  const stated = sums?.default({ ...sample, ...choose({ ...portfolio, accounts }, []) });
-  assert.deepEqual(stated?.map(adds), ['unknown', 'right', 'right', 'unknown']);
+  const data = { ...sample, ...choose({ ...portfolio, accounts }, []) };
+  for (const page of ['holdings', 'accounts']) {
+    const sums = await features.find(({ name }) => name === page)?.adds?.();
+    assert.deepEqual(sums?.default(data).map(adds), ['unknown', 'right', 'right', 'unknown'], page);
+  }
 });

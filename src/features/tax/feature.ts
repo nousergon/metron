@@ -11,4 +11,5 @@ export default {
   accounts: 'taxable',
   uses,
   page: () => import('./page.tsx'),
+  adds: () => import('./adds.ts'),
 } satisfies Feature<Source>;
