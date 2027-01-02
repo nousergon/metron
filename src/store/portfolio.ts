@@ -64,7 +64,7 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
          cost_per_share as "costPerShare", cost_per_share_explicit_null, market_value as "marketValue", acquired,
          to_amount as "toAmount", to_currency as "toCurrency", counted_on
        from "transaction" where ${ours}
-       order by date, kind <> 'split', kind in ('sell', 'transfer-out'), key`,
+       order by date, kind <> 'split', kind in ('sell', 'transfer-out'), coalesce(first_key, key), key`,
     );
     const open = await rows<Of<Record<string, unknown>>>(
       `select account, symbol, acquired, quantity, cost, currency from lot
@@ -73,7 +73,7 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
     const closed = await rows<Of<Record<string, unknown>>>(
       `select account, substr(key, length('sold:') + 1) as key, symbol, acquired, closed, quantity, cost, proceeds,
          currency
-       from lot where ${ours} and closed is not null order by closed, key`,
+       from lot where ${ours} and closed is not null order by closed, coalesce(first_key, key), key`,
     );
     const evenings = await rows<Of<Evening>>(
       `select account, day, value as holdings, cash, shares from evening where ${ours} order by day`,

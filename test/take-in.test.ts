@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { PGlite } from '@electric-sql/pglite';
 import { parsers } from '../src/store/db.ts';
+import { load } from '../src/store/portfolio.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
 
@@ -230,6 +231,44 @@ test('a trade or a sold lot that comes again under another key is stored twice, 
   await run([], {}, ['a']);
   assert.deepEqual((await run([], {}, ['b']))[0], 1);
   assert.deepEqual((await db.query('select key from lot where closed is not null')).rows, [{ key: 'sold:b' }]);
+});
+
+test('the same input again stores other rows after a broker used one key for two trades', async (t) => {
+  const db = await database(t);
+  const trade = { kind: 'buy', date: '2028-03-01', symbol: 'ZQA', quantity: 3, price: 20, currency: 'USD' };
+  const day = (key: string, price: number, day: string) => ({
+    ...statement,
+    day,
+    transactions: [{ ...trade, key, price }],
+    closedLots: [{ ...sold, key, proceeds: price }],
+  });
+  await takeIn(db, lines(day('a', 20, '2030-01-01')));
+  const input = lines(day('a', 21, '2030-01-02'), day('b', 20, '2030-01-03'));
+  const first = await takeIn(db, input);
+  assert.deepEqual([first.renamed, first.differed, first.transactions, first.lots], [0, 2, 1, 1]);
+  const before = await snapshot(db);
+  assert.equal((await takeIn(db, input)).differed, 2);
+  assert.deepEqual(await snapshot(db), before);
+});
+
+test('a new key changes which of two purchases of a day is sold first', async (t) => {
+  const db = await database(t);
+  const trade = { kind: 'buy', date: '2028-03-01', symbol: 'ZQA', quantity: 3, currency: 'USD' };
+  for (const key of ['a', 'c']) {
+    const transactions = [
+      { ...trade, key, price: 20 },
+      { ...trade, key: 'b', price: 30 },
+    ];
+    await takeIn(db, lines({ ...statement, transactions }));
+    const [stored] = await load(db, account.portfolio);
+    assert.deepEqual(
+      stored?.counted.map((one) => [one.key, 'price' in one && one.price]),
+      [
+        [key, 20],
+        ['b', 30],
+      ],
+    );
+  }
 });
 
 test('an announcement does not end backdating; the first complete holdings do', async (t) => {
