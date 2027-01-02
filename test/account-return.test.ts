@@ -172,3 +172,42 @@ test('outside money earns the annual rate from its own date between observations
   same(accountReturn({ observations, transactions }), { moneyWeightedPerYear: 0.1, afterCosts: 0.155 });
   assert.deepEqual({ observations, transactions }, before);
 });
+
+test('known money from outside reads as unknown for another reason, or unknown money takes the wrong reason', () => {
+  const moved = (kind: string, more: object = {}) => ({ ...transfer, kind, ...more });
+  const reasons = (to: object, ...rows: object[]) => {
+    const observations = [
+      { ...first, cash: { USD: 10 } },
+      { ...last, cash: { USD: 10 }, ...to },
+    ];
+    const result = accountReturn({ observations, transactions: readTransactions(rows) });
+    const [day] = result.days;
+    return [day?.outsideReason, day?.outsideMoney, day?.reason];
+  };
+  const sek = { currency: 'SEK', amount: 5 };
+  const rate = `${transfer.date} missing exchange rate`;
+  const value = `${transfer.date} shares transferred without market value`;
+  const withdrawal = moved('withdrawal', { amount: 5 });
+
+  // Another fault of the evening leaves known money known.
+  assert.deepEqual(reasons({ cash: null }, withdrawal), [null, -5, `${last.day} cash unknown`]);
+  assert.deepEqual(reasons({ shares: {} }, withdrawal), [null, -5, `${last.day} shares do not add up`]);
+  assert.deepEqual(reasons({}, withdrawal), [null, -5, `${last.day} value does not add up`]);
+  for (const kind of ['dividend', 'fee', 'interest', 'buy']) {
+    const [outside, money, reason] = reasons({}, moved(kind, { ...sek, price: 1 }), withdrawal);
+    assert.deepEqual([outside, money], [null, -5], kind);
+    assert.match(String(reason), /missing exchange rate/, kind);
+  }
+
+  // Money or shares of unknown worth say so whatever else is wrong, on the day they moved.
+  for (const to of [{}, { cash: null }, { shares: {} }]) {
+    assert.equal(reasons(to, moved('deposit', sek))[0], rate);
+    assert.equal(reasons(to, moved('withdrawal', sek))[0], rate);
+    assert.equal(reasons(to, moved('transfer-in'))[0], value);
+    assert.equal(reasons(to, moved('transfer-out'))[0], value);
+    assert.equal(reasons(to, moved('transfer-out', { currency: 'SEK' }))[0], value);
+    assert.equal(reasons(to, moved('transfer-in', { currency: 'SEK', marketValue: 5 }))[0], rate);
+  }
+  // The first of several, by day and not by the order given.
+  assert.equal(reasons({}, { ...moved('transfer-in'), date: last.day }, moved('deposit', sek))[0], rate);
+});
