@@ -90,7 +90,7 @@ test('missing files are unknown and paths cannot stand in for names', async (t) 
   assert.equal(await history(folder, 'ZQAA'), null);
   assert.equal(await rate(folder, 'EUR'), null);
   assert.equal(await about(folder), null);
-  assert.equal(await quotes(folder), null);
+  assert.equal(await quotes(folder, new Map()), null);
   for (const name of ['../ZQAA', 'ZQAA/ZQBB', '..\\ZQAA']) {
     await assert.rejects(history(folder, name), /Invalid symbol/);
     await assert.rejects(rate(folder, name), /Invalid symbol/);
@@ -113,10 +113,10 @@ test('file errors identify the fault without disclosing the symbol', async (t) =
   );
   await assert.rejects(history(folder, 'ZQAA'), { message: 'Invalid portfolio column close' });
   writeFileSync(join(folder, 'quotes.json'), 'ZQAA');
-  await assert.rejects(quotes(folder), { message: 'Invalid JSON in quotes.json' });
+  await assert.rejects(quotes(folder, new Map()), { message: 'Invalid JSON in quotes.json' });
 });
 
-test('a suspect quote survives but one conflicting with history is listed separately', async (t) => {
+test('a suspect quote is lost, or one in another currency than its file or of no interest survives', async (t) => {
   const folder = market(t);
   parquet(folder, 'portfolio/ZQAA.parquet');
   parquet(folder, 'portfolio/ZQBB.parquet', columns, { ...collector, currency: 'EUR' });
@@ -133,6 +133,17 @@ test('a suspect quote survives but one conflicting with history is listed separa
     currency: 'USD',
     suspect: true,
   };
-  writeFileSync(join(folder, 'quotes.json'), JSON.stringify({ quotes: { ZQAA: quote, ZQBB: quote } }));
-  assert.deepEqual(await quotes(folder), { quotes: { ZQAA: quote }, otherCurrency: ['ZQBB'] });
+  writeFileSync(
+    join(folder, 'quotes.json'),
+    JSON.stringify({ quotes: { ZQAA: quote, ZQBB: quote, ZQCC: quote, ZQDD: quote } }),
+  );
+  const files = new Map([
+    ['ZQAA', await history(folder, 'ZQAA')],
+    ['ZQBB', await history(folder, 'ZQBB')],
+    ['ZQCC', null],
+  ]);
+  assert.deepEqual(await quotes(folder, files), [
+    ['ZQAA', quote],
+    ['ZQCC', quote],
+  ]);
 });

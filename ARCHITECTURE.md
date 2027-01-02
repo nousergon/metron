@@ -26,7 +26,7 @@ One row per folder. A folder arrives with the first file that needs it.
 
 `src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
 
-`src/brokers/account-id.ts` turns a broker's account number into the id to store, with a key that only the operator holds. `readReport` in `src/brokers/flex.ts` reads the accounts that its caller knows and only counts the others.
+`src/data/source.ts` makes the object that the pages take, like the one in `src/data/sample.ts`, from a stored portfolio and the collector's folder. A symbol that is stored in another currency than that of its prices gets nothing of the market for any account, because the calculations know a stock by its symbol alone.
 
 `src/brokers/snaptrade.ts` uses `snaptrade-typescript-sdk` for signed requests. The fetcher handles HTTP `Retry-After` because the SDK's built-in retry uses fixed delays. The reader takes the answers and the clock value as inputs and makes a statement draft dated to the holdings sync. A draft with no known sync day uses `1970-01-01` and is incomplete. Fetch failures carry only a step and HTTP status; unread transaction types are counted separately from readable rows. Distinct fills keep distinct keys, even when they share a broker reference. The draft does not write to storage; reconciliation of changed keys against stored history belongs in take-in.
 

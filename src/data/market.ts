@@ -27,10 +27,13 @@ type Quote = {
   suspect?: boolean;
 };
 
+/** Not every symbol can: a bond's may hold a slash. */
+export function canNameFile(name: string): boolean {
+  return !!name && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
+}
+
 function checkName(name: string): void {
-  if (!name || name === '.' || name === '..' || /[/\\]/.test(name) || name.includes('\0')) {
-    throw new Error('Invalid symbol or currency');
-  }
+  if (!canNameFile(name)) throw new Error('Invalid symbol or currency');
 }
 
 async function openFile<T>(type: string, read: () => Promise<T>): Promise<T | null> {
@@ -51,10 +54,11 @@ function marketPath(folder: string, type: 'portfolio' | 'rates', name: string) {
   return join(folder, type, `${name}.parquet`);
 }
 
-async function header(path: string, type: 'portfolio' | 'rates', whole = false) {
-  const file = whole
-    ? await openFile(type, async () => new Uint8Array(await fs.readFile(path)).buffer)
-    : await openFile(type, () => asyncBufferFromFile(path));
+async function prices(path: string, type: 'portfolio' | 'rates'): Promise<History | null> {
+  const file =
+    type === 'portfolio'
+      ? await openFile(type, async () => new Uint8Array(await fs.readFile(path)).buffer)
+      : await openFile(type, () => asyncBufferFromFile(path));
   if (!file) return null;
   const metadata = await parquetMetadataAsync(file).catch(() => {
     throw new Error(`Cannot read ${type} parquet metadata`);
@@ -70,13 +74,6 @@ async function header(path: string, type: 'portfolio' | 'rates', whole = false) 
     throw new Error(`Invalid ${type} collector metadata`);
   }
   checkCurrency(collector?.currency, type);
-  return { file, metadata, collector };
-}
-
-async function prices(path: string, type: 'portfolio' | 'rates'): Promise<History | null> {
-  const info = await header(path, type, type === 'portfolio');
-  if (!info) return null;
-  const { file, metadata, collector } = info;
   const data = await parquetReadObjects({
     file,
     metadata,
@@ -162,16 +159,14 @@ export async function about(folder: string) {
   return symbols && { symbols };
 }
 
-export async function quotes(folder: string) {
+/** The quotes of the symbols in `files`, without one in another currency than the prices of its file. */
+export async function quotes(folder: string, files: ReadonlyMap<string, History | null>) {
   const quotes = await entries<Quote>(folder, 'quotes.json', 'quotes');
-  if (!quotes) return null;
-  const otherCurrency: string[] = [];
-  for (const [symbol, quote] of Object.entries(quotes)) {
-    const info = await header(marketPath(folder, 'portfolio', symbol), 'portfolio');
-    if (info && info.collector.currency !== quote.currency) {
-      otherCurrency.push(symbol);
-      delete quotes[symbol];
-    }
-  }
-  return { quotes, otherCurrency };
+  return (
+    quotes &&
+    Object.entries(quotes).filter(([symbol, { currency }]) => {
+      const file = files.get(symbol);
+      return file ? file.currency === currency : files.has(symbol);
+    })
+  );
 }

@@ -11,7 +11,7 @@ export type Data = Omit<typeof sample, 'holdings' | 'portfolio' | 'history' | 'm
   holdings: Choice['holdings'];
   market: Omit<(typeof sample)['market'], 'rates'> & Pick<ValuesInput, 'rates'>;
   history: Optional<Choice['history'], 'recorded'>;
-  portfolio: Optional<Choice['portfolio'], 'observations' | 'deferredWithdrawals'>;
+  portfolio: Parameters<typeof choose>[0] & Partial<Pick<Choice['portfolio'], 'observations' | 'deferredWithdrawals'>>;
   freshness: { tradingDays: string[]; sharesAsOf: Record<string, string> };
 };
 export type Props<K extends keyof Data> = Pick<Data, K> & { query: Query };
