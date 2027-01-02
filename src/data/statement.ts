@@ -10,11 +10,18 @@ type ClosedLot = OpenLot & { key: string; closed: string; proceeds: number | nul
 /** Only a complete list says that anything absent is no longer held. */
 type Snapshot<T> = { complete: boolean; rows: T[] };
 
+const taxTypes = ['taxable', 'deferred', 'free'] as const;
+type TaxType = (typeof taxTypes)[number] | null;
+
+export function isTaxType(value: unknown): value is TaxType {
+  return value === null || taxTypes.includes(value as (typeof taxTypes)[number]);
+}
+
 export type Statement = {
   type: 'statement';
   source: string;
   day: string;
-  account: { id: string; portfolio: string; name: string; taxType: 'taxable' | 'deferred' | 'free' | null };
+  account: { id: string; portfolio: string; name: string; taxType: TaxType };
   holdings: Snapshot<Holding>;
   cash: { currency: string; amount: number }[] | null;
   transactions: (Transaction & { key: string })[];
@@ -190,9 +197,7 @@ export function readLine(value: unknown): Statement | Evening | Cost {
   const account = record(row.account, 'account');
   const id = text(account.id, 'account.id');
   const { taxType } = account;
-  if (taxType !== null && taxType !== 'taxable' && taxType !== 'deferred' && taxType !== 'free') {
-    throw new Error('account.taxType is invalid');
-  }
+  if (!isTaxType(taxType)) throw new Error('account.taxType is invalid');
   const openLots = snapshot(row.openLots, 'openLots', lot);
   return {
     type,

@@ -23,6 +23,16 @@ Without these settings the pages show sample data.
 | `METRON_OWNER_ID`     | The only visitor who may see the pages, by that service's id   |
 | `METRON_SIGN_IN_URL`  | Where a visitor signs in                                       |
 
+## Add an account of a broker
+
+`sync` takes only accounts that were added before. Run `node src/main.ts account` with `METRON_DATABASE_URL` and `METRON_ACCOUNT_KEY`, type one line with your own values, and press Ctrl+D. Typed in this way, the number of the account is in no file and not in the history of the shell.
+
+```json
+{ "source": "flex", "number": "ZQ0001", "portfolio": "main", "name": "One", "taxType": "taxable" }
+```
+
+The same command renames an account or corrects its tax type, which is `taxable`, `deferred`, `free` or `null` if you don't know it. The source is `flex` for Interactive Brokers. The command never stores the number either, so keep the key: with another one, the same account would get another id.
+
 ## Add a feature
 
 1. Copy `src/features/about/` to `src/features/{name}/`.
