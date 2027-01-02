@@ -16,7 +16,7 @@ async function read(settings: Settings, connect: Connect) {
 }
 
 /** What the pages show: the sample without a database, else the stored portfolio, or null if it can't be read. */
-export async function current(settings: Settings, connect: Connect = open) {
+export async function current(settings: Settings, connect: Connect = (url) => open(url, 10_000)) {
   // Set but empty is a mistake in the settings, and must not show the sample as somebody's own.
   if (settings.METRON_DATABASE_URL === undefined) return { data: sample, isSample: true };
   const started = performance.now();

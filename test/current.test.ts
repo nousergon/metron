@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -9,7 +10,7 @@ import { choose } from '../src/core/choice.ts';
 import { sample } from '../src/data/sample.ts';
 import type { Evening, Statement } from '../src/data/statement.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
-import { type Db, parsers } from '../src/store/db.ts';
+import { type Db, open, parsers } from '../src/store/db.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
 import { current } from '../src/web/portfolio.ts';
@@ -180,4 +181,24 @@ test('a portfolio that cannot be read shows the sample, tells the address or lea
   assert.deepEqual(new Set(said.map(({ outcome }) => outcome)), new Set(['failed']));
   assert.doesNotMatch(JSON.stringify(said), /secret|postgres/);
   assert.equal((await current({}, connect))?.isSample, true);
+});
+
+test('a page waits forever for a database that stops answering, or leaves its connection open', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  let closed = () => {};
+  const ended = new Promise<void>((resolve) => {
+    closed = resolve;
+  });
+  // It lets everybody in, says that it is ready, and then nothing.
+  const server = createServer((socket) => {
+    socket.on('error', () => {}).on('close', closed);
+    socket.once('data', () => socket.write(Buffer.from('R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I', 'latin1')));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const settings = { METRON_DATABASE_URL: `postgres://zq@127.0.0.1:${port}/zq` };
+  const rest = { METRON_MARKET: 'ZQFOLDER', METRON_PORTFOLIO: 'ZQMAIN' };
+  assert.equal(await current({ ...settings, ...rest }, (address) => open(address, 100)), null);
+  await ended;
 });
