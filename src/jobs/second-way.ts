@@ -17,10 +17,9 @@ function compared(ours: number | null, theirs: number | null, limit: number): Re
 /** The recorded evenings, and the returns that the pages make of them, against the transactions alone. Only counts leave. */
 export function secondWay(stored: readonly StoredAccount[], data: Choosable) {
   const accounts = stored.map(({ statement, evenings }) => {
-    // Shares that are older than the cash, as after an incomplete list, don't belong to it.
-    const { day, cash, transactions, holdings } = statement?.holdings.complete
-      ? statement
-      : { day: '', cash: null, transactions: [], holdings: { rows: [] } };
+    // `source` refuses such an account too: shares that are older than the cash don't belong to it.
+    if (!statement?.holdings.complete) throw new Error('An account has no complete statement');
+    const { day, cash, transactions, holdings } = statement;
     return {
       day,
       cash,

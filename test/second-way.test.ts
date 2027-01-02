@@ -131,10 +131,10 @@ test('a wrong evening or a wrong return on the pages is the same as the transact
   // The money of the day after counts from the start of the gap on both ways.
   assert.deepEqual(run(but(thursday, { holdings: null })), [[3, 0, 1], 'same']);
   assert.deepEqual(run(but(thursday, { shares: null })), [[4, 0, 0], 'same']);
-  // An evening after the broker's last report is counted too, and older shares don't go with newer cash.
+  // An evening after the broker's last report is counted too.
   assert.deepEqual(run(right, transactions, { day: friday })[0]?.at(-1), 1);
   const incomplete = { holdings: { complete: false, rows: first.holdings } };
-  assert.deepEqual(run(right, transactions, incomplete), [[0, 0, 4], 'unknown']);
+  assert.throws(() => run(right, transactions, incomplete), /no complete statement/);
   assert.deepEqual(run(but(monday, { cash: null })), [[3, 0, 1], 'unknown']);
   // The pages take the money from outside for a gain.
   const gains = transactions.map((one) => (one.kind === 'deposit' ? { ...one, kind: 'interest' } : one));
