@@ -55,8 +55,10 @@ export function againstBroker(
     const value = held.length
       ? held.reduce<number | null>((sum, one) => (sum === null || one.value === null ? null : sum + one.value), 0)
       : null;
+    // A symbol that the broker lacks differs by any part of a share: nothing was rounded there.
+    const same = (one: number, other: number) => held.length > 0 && sameShares(one, other);
     return [
-      row(symbol, 'shares', known.has(symbol) ? fromTransactions : null, shares, sameShares),
+      row(symbol, 'shares', known.has(symbol) ? fromTransactions : null, shares, same),
       row(symbol, 'value', priced ? shares * close.close : null, value, sameValue),
     ];
   });

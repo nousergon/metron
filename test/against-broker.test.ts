@@ -70,6 +70,8 @@ test('other shares or another value than the broker has are the same, or what is
 
 test('shares that only the transactions have are not seen, or those that were sold are', () => {
   assert.deepEqual(results([]), ['ZQA shares 3 0 different', 'ZQA value   unknown']);
+  const little = { ...at, key: 'ZQT1', date: '2028-04-03', kind: 'buy' as const, quantity: 1e-7, price: 10 };
+  assert.equal(results([], { trades: [little] })[0], 'ZQA shares 1e-7 0 different');
   const sold = { ...at, key: 'ZQT3', date: '2028-04-05', kind: 'sell' as const, quantity: 3, price: 11 };
   assert.deepEqual(results([], { trades: [...transactions, sold] }), []);
   assert.equal(results([held], { trades: [...transactions, sold] })[0], 'ZQA shares 0 3 different');
