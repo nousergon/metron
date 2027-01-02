@@ -47,13 +47,14 @@ for (const name of packages) {
   const source = join('node_modules', name);
   const output = join(root, 'licenses', name);
   await mkdir(output, { recursive: true });
-  const files = (await readdir(source)).filter((file) => /^(licen[cs]e|copying|notice)\b/i.test(file));
+  const all = await readdir(source);
+  const files = all.filter((file) => /^(licen[cs]e|copying|notice)\b/i.test(file));
+  const readme = all.includes('README.md') ? await readFile(join(source, 'README.md'), 'utf8') : '';
+  const text = readme.match(/^(?:## )?License\s+(?:-+\s+)?([\s\S]*Permission is hereby granted[\s\S]+)/im)?.[1];
   if (files.length) {
     for (const file of files) await cp(join(source, file), join(output, file));
-  } else if (name === 'pg-types' || name === 'pgpass') {
-    const license = (await readFile(join(source, 'README.md'), 'utf8')).match(/^## License\s+([\s\S]+)/im);
-    if (!license?.[1]) throw new Error('Missing licence');
-    await writeFile(join(output, 'LICENSE'), license[1]);
+  } else if (text) {
+    await writeFile(join(output, 'LICENSE'), text);
   } else {
     // These declare MIT but omit its text. Each takes it from a package of the same author.
     const owner = {
@@ -62,6 +63,11 @@ for (const name of packages) {
       '@nodable/entities': 'fast-xml-parser/LICENSE',
     }[name];
     const { license } = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
+    if (license === 'Unlicense') {
+      // It asks for no notice.
+      await writeFile(join(output, 'LICENSE'), 'Unlicense: https://unlicense.org\n');
+      continue;
+    }
     if (license !== 'MIT' || !owner) throw new Error('Missing licence');
     await cp(join('node_modules', owner), join(output, 'LICENSE'));
   }

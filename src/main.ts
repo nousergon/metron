@@ -109,8 +109,10 @@ try {
       at = 'adding';
       lines = [await addAccount(db, input, process.env.METRON_ACCOUNT_KEY)];
     } else if (command === 'sync') {
+      at = 'lock';
       const counts = await sync(db, process.env);
-      if (counts.failure) process.exitCode = 1;
+      const { flex, snaptrade } = counts;
+      if (flex.failure || (snaptrade !== 'skipped' && snaptrade.failure)) process.exitCode = 1;
       lines = [counts];
     } else {
       const input = await standardInput();
