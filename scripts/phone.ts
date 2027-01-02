@@ -77,7 +77,13 @@ export async function measure(page: Page, address: string) {
 }
 
 /** The addresses that no link of a menu leads to. A view that is only linked from elsewhere belongs here. */
-export const unlinked = ['/?hide=fund', '/?prices=close', '/?group=all', '/holding?symbol=ZQA'];
+export const unlinked = [
+  '/?hide=fund',
+  '/?prices=close',
+  '/?group=all',
+  '/?group=today&group=valuation',
+  '/holding?symbol=ZQA',
+];
 
 function normal(address: string) {
   const url = new URL(address);
