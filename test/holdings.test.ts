@@ -908,7 +908,7 @@ test('combined views neither duplicate symbols nor drop cash or position value',
   const data = { ...sample, holdings: [...sample.holdings, { ...first, account: other.account, quantity: 2 }] };
   const cents = (value: number) => Math.round(value * 100);
   const expected = cents(amount(calculate(data).total?.value));
-  for (const mode of ['account', 'symbol', 'kind'] as const) {
+  for (const mode of ['account', 'symbol', 'kind', 'sector'] as const) {
     const { sections, total } = calculate(data, mode);
     const rows = sections.flatMap((section) => section.rows);
     assert.equal(cents(rows.reduce((sum, row) => sum + amount(row.value), 0)), expected);
@@ -928,11 +928,51 @@ test('combined views neither duplicate symbols nor drop cash or position value',
     const matching: Row[] = rows.filter(({ name }) => name === first.symbol);
     assert.equal(matching.length, mode === 'account' ? 2 : 1);
     if (mode !== 'account') assert.equal(matching[0]?.shares, first.quantity + 2);
-    if (mode === 'kind')
-      assert.ok(
-        sections.find(({ heading }) => heading.name === first.kind)?.rows.some((row) => row.name === first.symbol),
-      );
+    const named: string | undefined = { kind: first.kind, sector: 'Technology', account: '', symbol: '' }[mode];
+    if (named)
+      assert.ok(sections.find(({ heading }) => heading.name === named)?.rows.some((row) => row.name === first.symbol));
   }
+});
+
+test('the largest sector is first, one without a value comes after them, and no sector is last before the cash', () => {
+  const [holding] = sample.holdings;
+  const quote = sample.market.quotes?.ZQA;
+  assert.ok(holding && quote);
+  const values = { ZQX: 30, ZQY: 50, ZQZ: 20, ZQN: 90, ZQM: 0 };
+  const data = {
+    ...sample,
+    holdings: Object.entries(values).map(([symbol, quantity]) => ({ ...holding, symbol, quantity: quantity || 1 })),
+    market: {
+      ...sample.market,
+      closes: {},
+      quotes: Object.fromEntries(
+        Object.entries(values).flatMap(([symbol, value]) =>
+          value ? [[symbol, { ...quote, previous: 1, last: 1 }]] : [],
+        ),
+      ),
+    },
+    portfolio: {
+      ...sample.portfolio,
+      securities: {
+        ZQM: { kind: 'stock', sector: 'Energy' },
+        ZQZ: { kind: 'stock', sector: 'Industrials' },
+        ZQX: { kind: 'stock', sector: 'Technology' },
+        ZQY: { kind: 'stock', sector: 'Technology' },
+        ZQN: { kind: 'fund', sector: null },
+      },
+    },
+  };
+  const names = calculate(data, 'sector').sections.map(({ heading }) => heading.name);
+  assert.deepEqual(names, ['Technology', 'Industrials', 'Energy', 'No sector', 'Cash balances']);
+  // A sort is inside a sector, and the sectors stay where they are.
+  const rows = (direction: string) => {
+    const html = render(data, { rows: 'sector', sort: 'value', direction }).split('<table')[1] ?? '';
+    return [...html.matchAll(/>(Technology|Industrials|ZQ[XYZ])</g)]
+      .map(([, name]) => name)
+      .filter((name, i, all) => all.indexOf(name) === i);
+  };
+  assert.deepEqual(rows('asc'), ['Technology', 'ZQX', 'ZQY', 'Industrials', 'ZQZ']);
+  assert.deepEqual(rows('desc'), ['Technology', 'ZQY', 'ZQX', 'Industrials', 'ZQZ']);
 });
 
 test('a registered group renders its total and switching links retain grouping and sorting', () => {
@@ -996,7 +1036,7 @@ test('each view shows one combined move and counts a partial symbol once', () =>
     holdings: [{ ...first, quantity: 2 }, second],
     market: { ...sample.market, quotes: { [first.symbol]: { ...quote, previous: 10, last: 11 } } },
   };
-  for (const rows of ['account', 'symbol', 'kind']) {
+  for (const rows of ['account', 'symbol', 'kind', 'sector']) {
     const moves = render(data, { rows }).split('</table>')[1]?.split('</section>')[0];
     assert.ok(moves);
     assert.deepEqual(moves.match(/<dt>.*?<\/dt>/g), [`<dt>${first.symbol}</dt>`]);
