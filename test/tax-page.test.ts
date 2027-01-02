@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { buildSync } from 'esbuild';
@@ -45,7 +46,11 @@ test('the dividend of an account that is not taxable counts as income', () => {
 });
 
 const bundle = buildSync({
-  entryPoints: ['src/features/tax/page.tsx'],
+  stdin: {
+    contents: `export { default } from './src/features/tax/page.tsx';
+export { Answer, answer } from './src/features/tax/if-sold.tsx';`,
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   packages: 'external',
   platform: 'node',
@@ -56,7 +61,11 @@ const bundle = buildSync({
 assert.ok(bundle);
 const module = { exports: {} };
 new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
-const { default: Page } = module.exports as typeof import('../src/features/tax/page.tsx');
+const {
+  default: Page,
+  Answer,
+  answer,
+} = module.exports as typeof import('../src/features/tax/page.tsx') & typeof import('../src/features/tax/if-sold.tsx');
 
 function shown(transactions: readonly object[], query = {}) {
   const portfolio = { ...taxable().portfolio, transactions: readTransactions(transactions) };
@@ -334,4 +343,93 @@ test('a transaction that was reported late is income of the day on which it coun
   const counted = transactions.map((one) => ({ ...one, date: one.kind === 'sell' ? '2029-01-02' : one.date }));
   const { portfolio } = choose({ ...sample.portfolio, transactions, counted }, [], restriction);
   same(calculate({ market, portfolio }).years, [{ year: 2028, shortTerm: 10 }]);
+});
+
+/** The tax page's only holding, with these purchases and this many shares. */
+function toSell(purchases: readonly object[], rates: Record<string, number>, ...held: number[]) {
+  const currency = 'SEK';
+  const transactions = readTransactions(
+    purchases.map((one) => ({ ...own, kind: 'buy', symbol: 'ZQC', currency, ...one })),
+  );
+  const holdings = held.map((quantity) => ({ account: 'ZQ1', symbol: 'ZQC', quantity, cost: null, currency }));
+  const portfolio = { ...taxable('ZQ1').portfolio, transactions, holdings, ratesByDay: { SEK: rates } };
+  return calculate({ market, portfolio });
+}
+
+const bought = { date: '2029-06-01', quantity: 50, price: 30 };
+
+test('a gain in another currency takes one rate for the purchase and the sale', () => {
+  const { today, positions } = toSell([bought], { '2029-06-01': 0.097, '2030-01-02': 0.098 }, 50);
+  const [position] = positions;
+  assert.ok(position);
+  const typed = { shares: '25', price: String(36 * 0.098) };
+  same(answer(position, today, typed), { proceeds: 88.2, cost: 72.75, shortTerm: 15.45, longTerm: 0 });
+  const html = renderToStaticMarkup(createElement(Answer, { position, day: today, typed }));
+  assert.match(html, /\$88\.20.*\$72\.75.*\+\$15\.45.*\$0\.00/);
+  // Without a rate for the day of purchase the cost is unknown, and so is the gain.
+  const [unknown] = toSell([bought], { '2030-01-02': 0.098 }, 50).positions;
+  assert.ok(unknown);
+  assert.equal(answer(unknown, today, typed), 'The cost of a lot to be sold is missing.');
+});
+
+test('the price in the form is not that of the first page, or is zero where there is none', () => {
+  const [stock] = calculate(taxable('ZQ1')).positions;
+  const [row] = holdings({ ...sample, ...choose(sample.portfolio, ['ZQ1']) }).sections[0]?.rows ?? [];
+  assert.ok(row);
+  assert.deepEqual([stock?.name, stock?.price], [`${row.name} in ZQ1`, row.price]);
+  assert.equal(stock?.priceNote, '2030-01-02');
+  // The day stands there also when the whole market's prices are as old.
+  const quotes = { ZQA: { day: '2029-12-31', last: 9, suspect: true } };
+  for (const more of [{}, { indexHistory: [{ day: '2029-12-31', close: 5 }], indexQuote: null }]) {
+    const old = { ...taxable('ZQ1'), market: { ...market, histories: {}, quotes, ...more }, query: {} };
+    const html = renderToStaticMarkup(createElement(Page, old));
+    assert.match(html, /value="9"\/>.*The price at first: 2029-12-31, Suspect quote\./);
+  }
+  const empty = { ...taxable('ZQ1'), market: { ...market, closes: {}, histories: {}, quotes: {} }, query: {} };
+  const html = renderToStaticMarkup(createElement(Page, empty));
+  assert.match(html, /Price in dollars <input type="number" min="0" step="any" value=""\/>/);
+  assert.doesNotMatch(html, /The price at first/);
+});
+
+test('a sale that nobody can work out gets a gain', () => {
+  const lots = [
+    { acquired: null, quantity: 1, costPerShare: null },
+    { acquired: '2029-01-02', quantity: 1, costPerShare: 5 },
+  ];
+  const position = { name: 'ZQA in ZQ1', complete: true, price: 9, priceNote: '', lots };
+  const says = (shares: string, price = '9') => answer(position, '2030-01-02', { shares, price });
+  for (const shares of ['', ' ', 'two', '.']) assert.equal(says(shares), 'Enter a number of shares.');
+  for (const price of ['', '-1', '1e999', 'x']) assert.equal(says('1', price), 'Enter a price.');
+  for (const shares of ['0', '-1']) assert.equal(says(shares), 'The number of shares must be more than zero.');
+  for (const shares of ['2.1', '1e999']) assert.equal(says(shares), 'That is more shares than are held.');
+  assert.equal(says('2'), 'The cost of a lot to be sold is missing.');
+  // The lot with a day goes first. Shares can have lost all their value.
+  same(says('1'), { shortTerm: 4, lots: [{ lot: 1, quantity: 1 }] });
+  same(says('1', '0'), { proceeds: 0, shortTerm: -5 });
+});
+
+test('shares that the lots do not explain can be sold as if the oldest were known', () => {
+  const names = (...held: number[]) => {
+    const { positions, withoutLots } = toSell([bought], {}, ...held);
+    return [positions.map(({ name }) => name), withoutLots];
+  };
+  const name = 'ZQC in ZQ1';
+  assert.deepEqual(names(50), [[name], []]);
+  assert.deepEqual(names(0), [[], []]);
+  for (const held of [49, 51, -50]) assert.deepEqual(names(held), [[], [name]]);
+  // A second list of the same shares, as of another listing, has lots that nobody can tell apart.
+  assert.deepEqual(names(20, 30), [[], [name]]);
+  // One share of ZQB came without a transaction.
+  const html = renderToStaticMarkup(createElement(Page, { ...taxable(), query: {} }));
+  assert.match(html, /nobody can be sure of their lots: [^<]*ZQB in ZQ1/);
+  assert.doesNotMatch(html, /<option[^>]*>ZQB in ZQ1/);
+});
+
+test('a field has no label, or what is typed leaves the page', () => {
+  const html = renderToStaticMarkup(createElement(Page, { ...taxable(), query: {} }));
+  const all = html.match(/<(input|select)[ >]/g) ?? [];
+  assert.equal(all.length, 3);
+  assert.equal(html.match(/<label>[^<]+<(input|select)[ >]/g)?.length, all.length);
+  const source = readFileSync('src/features/tax/if-sold.tsx', 'utf8');
+  assert.doesNotMatch(source, /fetch|XMLHttp|WebSocket|sendBeacon|[sS]torage|cookie|indexedDB|<form|router|history/);
 });

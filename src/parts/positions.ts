@@ -83,6 +83,7 @@ export function valuation(
         description: holding.name,
         kind: holding.kind,
         localPrice: one.price,
+        priceDay: one.priceDay,
         currency: holding.currency,
         price: figure(one.price !== null && rate !== null ? one.price * rate : null, priceReason),
         note: notes.join(', '),
