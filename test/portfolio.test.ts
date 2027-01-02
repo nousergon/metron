@@ -27,6 +27,7 @@ const statement: Statement = {
     ],
   },
   cash: [{ currency: 'SEK', amount: third }],
+  total: { currency: 'SEK', amount: 1 + third },
   transactions: [
     { ...at, key: 'ZQT9', date: '2030-01-02', kind: 'deposit', amount: 50 + third },
     { ...at, key: 'ZQT8', date: '2030-01-03', kind: 'split', symbol: 'ZQA', ratio: 2 },
