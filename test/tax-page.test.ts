@@ -127,17 +127,33 @@ test('a sale that no purchase explains is missing in its year', () => {
   assert.equal(leftOut, 2);
 });
 
-test('the gains as shown differ by a cent from the year, or from the proceeds less the cost', () => {
-  const lot = { ...own, symbol: 'ZQA', quantity: 0.5 };
-  const transactions = readTransactions(
-    ['2029-01-02', '2029-01-03', '2029-01-04'].flatMap((date) => [
-      { ...lot, kind: 'buy', date, price: 2 },
-      { ...lot, kind: 'sell', date: '2029-02-01', price: 2.01 },
+test('the gains as shown do not add up to the year, or a fee is lost or counted twice', () => {
+  const lot = { ...own, symbol: 'ZQA', price: 5 };
+  const buy = { ...lot, kind: 'buy', date: '2029-01-02' };
+  const sell = { ...lot, kind: 'sell', date: '2029-02-01' };
+  const twice = { quantity: 2, fees: 0.01 };
+  const sales = {
+    'one fee for two lots sold': [buy, { ...buy, date: '2029-01-03' }, { ...sell, ...twice }],
+    'one fee for two lots bought': [{ ...buy, ...twice }, sell, { ...sell, date: '2029-02-02' }],
+    'no gain': [1, 2, 3].flatMap((i) => [
+      { ...buy, symbol: `ZQ${i}`, quantity: 0.5, price: 10.01 },
+      { ...sell, symbol: `ZQ${i}`, quantity: 0.5, price: 10.01 },
     ]),
-  );
-  const { years, sold } = calculate({ ...taxable(), history: { ...sample.history, transactions } });
-  const rows = sold[0]?.rows ?? [];
-  // Half of 2.01 is 1.005.
-  same(rows, Array(3).fill({ proceeds: 1.01, cost: 1, gain: 0.01 }));
-  assert.equal(years[0]?.shortTerm.toFixed(2), '0.03');
+  };
+  const shownFor = Object.entries(sales).map(([name, list]) => {
+    const { years, sold } = calculate({
+      ...taxable(),
+      history: { ...sample.history, transactions: readTransactions(list) },
+    });
+    const gains = sold[0]?.rows.map(({ gain, proceeds, cost }) => {
+      assert.equal(((proceeds ?? 0) - (cost ?? 0)).toFixed(2), gain?.toFixed(2));
+      return gain;
+    });
+    return [name, years[0]?.shortTerm, gains?.toSorted()];
+  });
+  assert.deepEqual(shownFor, [
+    ['one fee for two lots sold', -0.01, [-0.01, 0]],
+    ['one fee for two lots bought', -0.01, [-0.01, 0]],
+    ['no gain', 0, [0, 0, 0]],
+  ]);
 });
