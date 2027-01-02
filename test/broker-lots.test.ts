@@ -80,3 +80,67 @@ test('a complete empty list counts and a millionth of a share needs no explanati
   };
   same(fromStatement(input), { from: 'broker', open: [], closed: [], unexplained: [] });
 });
+
+/** Bought 2 at 10 and 2 at 20, then sold 2 at 30. `sold` are the broker's lots of that sale, by the day of their purchase. */
+function bought(...sold: string[]) {
+  const input = emptyStatement();
+  const own = { account: 'one', symbol: 'ZQAA', currency: 'USD', quantity: 2 };
+  input.openLots.complete = false;
+  input.transactions = [
+    { ...own, kind: 'buy', key: 't1', date: '2030-01-01', price: 10 },
+    { ...own, kind: 'buy', key: 't2', date: '2030-02-01', price: 20 },
+    { ...own, kind: 'sell', key: 't3', date: '2030-03-01', price: 30 },
+  ];
+  input.closedLots = sold.map((acquired) => ({
+    symbol: 'ZQAA',
+    currency: 'USD',
+    quantity: 2,
+    key: acquired,
+    acquired,
+    closed: '2030-03-01',
+    cost: 21,
+    proceeds: 60,
+  }));
+  return input;
+}
+
+test('a sale is lost, or counts twice, because the broker lists only its open or only its sold lots', () => {
+  const second = { acquired: '2030-02-01', quantity: 2, cost: 40 };
+  // Only the sold lots: theirs, and what is left by the transactions.
+  same(fromStatement(bought('2030-01-01')), {
+    open: [second],
+    closed: [{ acquired: '2030-01-01', cost: 21, gain: 39 }],
+    incomplete: [],
+  });
+  // Neither, and then only the open lots: the sale of the transactions.
+  const sale = [{ acquired: '2030-01-01', closed: '2030-03-01', cost: 20, gain: 40 }];
+  same(fromStatement(bought()), { open: [second], closed: sale, incomplete: [] });
+  const listed = bought();
+  listed.openLots = { complete: true, rows: [{ symbol: 'ZQAA', currency: 'USD', ...second }] };
+  same(fromStatement(listed), { from: 'broker', open: [second], closed: sale, incomplete: [] });
+});
+
+test('the lots that are left look certain although the broker sold others than the oldest', () => {
+  same(fromStatement(bought('2030-02-01')).incomplete, [{ symbol: 'ZQAA' }]);
+  // With the broker's own list there is nothing to guess.
+  const input = bought('2030-02-01');
+  input.openLots.complete = true;
+  same(fromStatement(input).incomplete, []);
+  // More was sold than was bought, which matters only for a sale that the broker doesn't list.
+  const [, , sale] = input.transactions;
+  assert.ok(sale);
+  input.transactions = [sale];
+  same(fromStatement(input).incomplete, []);
+  input.closedLots = [];
+  same(fromStatement(input), { closed: [], incomplete: [{ symbol: 'ZQAA' }] });
+});
+
+test('a cost in kronor is taken from dollars', () => {
+  const input = bought();
+  const [first, , sale] = input.transactions;
+  assert.ok(first && sale);
+  input.transactions = [{ ...first, currency: 'SEK' }, sale];
+  same(fromStatement(input).closed, [{ currency: 'USD', proceeds: 60, cost: null, gain: null }]);
+  input.transactions = [{ ...first, currency: 'SEK' }];
+  same(fromStatement(input).open, [{ currency: 'SEK', cost: 20 }]);
+});

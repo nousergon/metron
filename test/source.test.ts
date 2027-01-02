@@ -195,6 +195,14 @@ test('the page of a holding ignores the lots of its broker, or invents a sale', 
   // The broker's lots of another listing are not worth this one's price.
   broker.statement.openLots.rows = [{ ...lot, currency: 'SEK', quantity: 2, cost: 30 }];
   same(await page(broker), { open: [{ value: null, gain: null }] });
+  const foreign = account('ZQ2', 'ZQ Two', [row('ZQA', 2)], [{ ...buy, kind: 'buy', quantity: 2, currency: 'SEK' }]);
+  same(await page(foreign), { open: [{ value: null, gain: null }] });
+  // Lots without a list of the shares have no price, but they are there.
+  broker.statement.openLots.rows = [{ ...lot, quantity: 2, cost: 30 }];
+  broker.statement.holdings = { complete: false, rows: [] };
+  same(await page(broker), { open: [{ ...open, value: null, gain: null }], sold, incomplete: true });
+  broker.statement.closedLots = [];
+  same(await page(broker), { open: [{ account: 'ZQ One', cost: 30 }], sold: [] });
 });
 
 test('an index fund held in another currency lends its price to the dollar row of the fund', async (t) => {

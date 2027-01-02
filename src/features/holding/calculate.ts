@@ -62,7 +62,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const openLots = lots.flatMap((one) => one.open.filter(own));
   const closedLots = lots.flatMap((one) => one.closed.filter(own));
   const unclear = lots.flatMap((one) => [...one.unexplained, ...one.incomplete]).filter(own);
-  const symbol = (held[0] ?? closedLots[0] ?? unclear[0])?.symbol;
+  const symbol = (held[0] ?? openLots[0] ?? closedLots[0] ?? unclear[0])?.symbol;
   if (!symbol) return null;
   const sections = byAccountRows(holdings, history, data.freshness);
   const total = { name: 'Total', value: sumFigure(sections.flatMap((one) => one.rows)) };
@@ -81,14 +81,14 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const note = [...new Set(accounts.map((one) => one.note).filter(Boolean))].join(', ');
   const current = combined && { ...combined, name: symbol, note, weight: weight(combined, total) };
   const { ratesByDay } = history;
-  const open = held.flatMap(({ account, currency }) => {
-    const price = accounts.find((one) => one.name === account)?.localPrice;
-    const ours = openLots.filter((one) => one.account === account);
-    // A price in another currency than that of the lots may be that of another listing.
-    const priced = typeof price === 'number' && ours.every((one) => one.currency === currency);
+  const open = openLots.flatMap((lot) => {
+    const price = accounts.find((one) => one.name === lot.account)?.localPrice;
+    // A price in another currency than that of the lot may be that of another listing.
+    const priced =
+      typeof price === 'number' && held.some((one) => one.account === lot.account && one.currency === lot.currency);
     return openInDollars({
-      lots: ours,
-      taxableAccounts: [account],
+      lots: [lot],
+      taxableAccounts: [lot.account],
       prices: priced ? { [symbol]: price } : {},
       ratesByDay,
       day: today,
