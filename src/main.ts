@@ -1,13 +1,14 @@
 import { resourceUsage } from 'node:process';
 import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
+import { savedQuotes } from './data/market.ts';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
 import { AccountError, addAccount } from './jobs/account.ts';
 import { againstBrokers, everyAccount } from './jobs/against-broker.ts';
 import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
-import { figures } from './jobs/figures.ts';
+import { figures, liveFigures } from './jobs/figures.ts';
 import { countStreak } from './jobs/streak.ts';
 import { failed, sync } from './jobs/sync.ts';
 import { isDay } from './parts/positions.ts';
@@ -28,6 +29,12 @@ const needs = {
   'take-in': '',
 };
 const readsOnly = ['against-broker', 'figures', 'streak'];
+/** The one option of a command that can be left out. */
+const optional: Partial<Record<keyof typeof needs, string>> = {
+  compare: 'quotes',
+  explain: 'account',
+  figures: 'quotes',
+};
 const verb = process.argv[2] ?? '';
 const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
 const started = performance.now();
@@ -47,15 +54,16 @@ try {
       market: { type: 'string' },
       name: { type: 'string' },
       portfolio: { type: 'string' },
+      quotes: { type: 'string' },
       reason: { type: 'string' },
     },
     tokens: true,
   });
-  // Each option once, and none that is empty or of another command. Only `explain` has one that can be left out.
+  // Each option once, and none that is empty or of another command.
   const given = tokens.flatMap((one) => (one.kind === 'option' ? [one.name] : []));
-  const { market = '', portfolio = '', account = '', name = '', from = '', reason = '' } = values;
-  const wanted = [needs[command], ...(command === 'explain' ? [`account,${needs.explain}`] : [])];
-  if (positionals.join() !== command || !wanted.includes(given.sort().join())) throw new Error();
+  const { market = '', portfolio = '', account = '', name = '', from = '', reason = '', quotes } = values;
+  const all = [needs[command], optional[command]].join().split(',').sort().join();
+  if (positionals.join() !== command || ![needs[command], all].includes(given.sort().join())) throw new Error();
   if (Object.values(values).some((one) => !one.trim()) || (command === 'explain' && !isDay(from))) throw new Error();
   at = 'database connection';
   const url = process.env.METRON_DATABASE_URL;
@@ -71,15 +79,20 @@ try {
       const other = command === 'compare' ? readFigures(await standardInput(), portfolio) : null;
       at = 'reading the portfolio';
       const stored = await load(db, portfolio);
+      at = 'reading the quotes';
+      const saved = quotes === undefined ? undefined : await savedQuotes(quotes);
+      if (saved && !isDay(saved.day)) throw new Error();
       at = 'reading the market';
-      const data = await source(stored, { market });
+      const data = await source(stored, { market, saved });
       at = 'calculating';
-      const ours = await figures(features, portfolio, data);
+      const all = await figures(features, portfolio, data);
+      const ours = saved ? liveFigures(all) : all;
       if (other) {
         at = 'finding the evening';
-        const day = data.market.indexHistory.at(-1)?.day;
+        const day = saved?.day ?? data.market.indexHistory.at(-1)?.day;
         const evenings = Object.values(data.portfolio.accounts);
-        if (!day || !evenings.every((some) => some.some((one) => one.day === day))) throw new Error();
+        const recorded = evenings.every((some) => some.some((one) => one.day === day));
+        if (!day || !(saved || recorded)) throw new Error();
         at = 'comparing';
         lines = [await storeComparison(db, { day, portfolio, other, ours })];
       } else lines = ours;

@@ -28,8 +28,13 @@ export function cashInDollars(cash: Cash | undefined, rates: ValuesInput['rates'
   return Number.isFinite(total) ? total : null;
 }
 
-/** Shares of a recorded evening that had no price. What isn't known of them is null. */
-export type Missing = { symbol: string; quantity: number | null; currency: string | null };
+/** Shares of a recorded evening that had no price, and what the broker reports of the symbol. What isn't known is null. */
+export type Missing = {
+  symbol: string;
+  quantity: number | null;
+  currency: string | null;
+  broker: { day: string | null; quantity: number; value: number | null } | null;
+};
 
 /** Only a close of the evening's own day says what shares were worth then. */
 function ofDay(closes: ValuesInput['closes'], day: string) {
@@ -48,8 +53,15 @@ export function complete({
   const known = missing.flatMap(({ symbol, quantity, currency }) =>
     quantity === null || currency === null ? [] : [{ symbol, quantity, currency }],
   );
+  // The broker may have reported other shares than the evening had, so its value counts as a price for one.
+  const brokers = missing.flatMap(({ symbol, broker }) =>
+    broker?.day === day && broker.value !== null && broker.quantity !== 0
+      ? [[symbol, { day, close: broker.value / broker.quantity }] as const]
+      : [],
+  );
+  const prices = { ...Object.fromEntries(brokers), ...ofDay(closes, day) };
   const found = new Map<string, number>();
-  for (const { symbol, value } of values({ holdings: known, closes: ofDay(closes, day), rates }).holdings) {
+  for (const { symbol, value } of values({ holdings: known, closes: prices, rates }).holdings) {
     if (value !== null && Number.isFinite(value)) found.set(symbol, value);
   }
   return {

@@ -1,4 +1,4 @@
-import { type Comparison, compare, type NamedFigure } from '../core/compare.ts';
+import { type Comparison, compare, isLive, type NamedFigure } from '../core/compare.ts';
 import type { Db } from '../store/db.ts';
 
 type Count = Record<'compared' | 'same' | 'different' | 'explained' | 'onlyOther' | 'onlyOurs', number>;
@@ -49,11 +49,13 @@ export function isExplained(known: readonly Explanation[], day: string, one: { n
   );
 }
 
-/** Compares the figures of one evening and keeps both sides, in place of an earlier comparison of that evening. */
+/** Compares the figures of one evening, or live ones, and keeps both sides in place of an earlier comparison of the same. */
 export async function storeComparison(
   db: Db,
   { day, portfolio, other, ours }: { day: string; portfolio: string; other: NamedFigure[]; ours: NamedFigure[] },
 ): Promise<Count & { day: number; differ: Record<string, number> }> {
+  const live = ours.some(isLive);
+  if ([...other, ...ours].some((one) => isLive(one) !== live)) throw new Error('Live figures and those of an evening');
   const { compared, same, differences, onlyOther, onlyOurs } = compare(other, ours);
   // Two lists that share no name say nothing about each other, and must not replace a comparison that did.
   if (!compared) throw new Error('No figure is on both sides');
@@ -78,7 +80,11 @@ export async function storeComparison(
   try {
     // A second run waits here, so that it replaces what the first one stored.
     await db.query(`select pg_advisory_xact_lock(hashtext('metron.compare'), hashtext($1))`, [portfolio]);
-    await db.query('delete from figure where day = $1 and portfolio = $2', [day, portfolio]);
+    await db.query(`delete from figure where day = $1 and portfolio = $2 and starts_with(name, 'live.') = $3`, [
+      day,
+      portfolio,
+      live,
+    ]);
     await db.query(
       `insert into figure (day, portfolio, account, name, subject, ours, other, side, same, reason)
        select $1, $2, account, name, subject, ours, other, side, same, reason

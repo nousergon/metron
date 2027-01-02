@@ -18,6 +18,13 @@ type Feature = {
   }>;
 };
 
+const live = ['price', 'value', 'change.day'];
+
+/** Those that change while the market is open, under names of their own beside the evening's. */
+export function liveFigures(all: readonly NamedFigure[]): NamedFigure[] {
+  return all.flatMap((one) => (live.includes(one.name) ? [{ ...one, name: `live.${one.name}` }] : []));
+}
+
 /** Every feature's named figures: of all accounts together, and of each one as if chosen alone. */
 export async function figures(
   features: readonly Feature[],
