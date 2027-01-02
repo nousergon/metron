@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { buildSync } from 'esbuild';
@@ -6,7 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
 import { readTransactions } from '../src/core/transactions.ts';
-import { sample } from '../src/data/sample.ts';
+import { ownLots, sample } from '../src/data/sample.ts';
 import { calculate as holdings } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
 import { calculate, transactionPage } from '../src/features/tax/calculate.ts';
@@ -45,7 +46,11 @@ test('the dividend of an account that is not taxable counts as income', () => {
 });
 
 const bundle = buildSync({
-  entryPoints: ['src/features/tax/page.tsx'],
+  stdin: {
+    contents: `export { default } from './src/features/tax/page.tsx';
+export { Answer, answer } from './src/features/tax/if-sold.tsx';`,
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   packages: 'external',
   platform: 'node',
@@ -56,7 +61,11 @@ const bundle = buildSync({
 assert.ok(bundle);
 const module = { exports: {} };
 new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
-const { default: Page } = module.exports as typeof import('../src/features/tax/page.tsx');
+const {
+  default: Page,
+  Answer,
+  answer,
+} = module.exports as typeof import('../src/features/tax/page.tsx') & typeof import('../src/features/tax/if-sold.tsx');
 
 function shown(transactions: readonly object[], query = {}) {
   const portfolio = { ...taxable().portfolio, transactions: readTransactions(transactions) };
@@ -353,4 +362,76 @@ test('a transaction that was reported late is income of the day on which it coun
   const counted = transactions.map((one) => ({ ...one, date: one.kind === 'sell' ? '2029-01-02' : one.date }));
   const { portfolio } = choose({ ...sample.portfolio, transactions, counted }, [], restriction);
   same(calculate({ market, portfolio }).years, [{ year: 2028, shortTerm: 10 }]);
+});
+
+/** The calculator's only holding, with these transactions and as many shares as they leave. */
+function toSell(transactions: readonly object[], rates: Record<string, number>, quantity: number) {
+  const currency = 'SEK';
+  const rows = readTransactions(transactions.map((one) => ({ ...own, symbol: 'ZQC', currency, ...one })));
+  const holdings = [{ account: 'ZQ1', symbol: 'ZQC', quantity, cost: null, currency }];
+  const lots = ownLots(['ZQ1'], rows, holdings);
+  const portfolio = { ...taxable('ZQ1').portfolio, transactions: rows, holdings, lots, ratesByDay: { SEK: rates } };
+  return calculate({ market, portfolio });
+}
+
+const typed = { shares: '', price: '', short: '', long: '', state: '' };
+
+test('a gain in another currency takes one rate for the purchase and the sale', () => {
+  const bought = { kind: 'buy', date: '2029-06-01', quantity: 50, price: 30 };
+  const { today, positions } = toSell([bought], { '2029-06-01': 0.097, '2030-01-02': 0.098 }, 50);
+  const [position] = positions;
+  assert.ok(position);
+  const fields = { ...typed, shares: '50', price: String(36 * 0.098), short: '24', long: '15', state: '0' };
+  const sold = { proceeds: 176.4, cost: 145.5, shortTerm: 30.9, longTerm: 0, tax: 7.416 };
+  same(answer(position, today, fields), { taxed: true, sale: sold });
+  // Without all three rates there is the gain, and no tax that looks like zero.
+  const html = renderToStaticMarkup(createElement(Answer, { position, day: today, typed: { ...fields, state: '' } }));
+  assert.match(html, /\$30\.90/);
+  assert.doesNotMatch(html, /Tax in all/);
+  assert.match(html, /The tax needs all three rates\./);
+});
+
+test('the price of today is not that of the first page', () => {
+  const { positions } = calculate(taxable('ZQ1'));
+  const [stock] = positions;
+  const held = holdings({ ...sample, ...choose(sample.portfolio, ['ZQ1']) });
+  const [row] = held.sections[0]?.rows ?? [];
+  assert.deepEqual([stock?.symbol, stock?.price], [row?.name, row?.price]);
+});
+
+test('a sale that nobody can work out gets a gain', () => {
+  const lots = [
+    { acquired: '2029-01-02', quantity: 1, costPerShare: 5 },
+    { acquired: null, quantity: 1, costPerShare: null },
+  ];
+  const position = { account: 'ZQ1', symbol: 'ZQA', complete: true, price: 9, lots };
+  const says = (more: Partial<typeof typed>) => answer(position, '2030-01-02', { ...typed, price: '9', ...more });
+  assert.equal(says({}), 'Enter a number of shares.');
+  assert.equal(says({ shares: '1', price: '' }), 'Enter a price.');
+  assert.equal(says({ shares: '0' }), 'The number of shares must be more than zero.');
+  assert.equal(says({ shares: '3' }), 'That is more shares than are held.');
+  assert.equal(says({ shares: '2' }), 'The cost of a lot to be sold is missing.');
+  assert.equal(says({ shares: '1', short: '101', long: '0', state: '0' }), 'Every tax rate must be between 0 and 1.');
+  same(says({ shares: '1' }), { sale: { shortTerm: 4, lots: [{ lot: 0 }] } });
+});
+
+test('shares that the lots do not explain can be sold as if the oldest were known', () => {
+  const bought = { kind: 'buy', date: '2029-06-01', quantity: 5, price: 30 };
+  for (const held of [4, 6]) {
+    const { positions, withoutLots } = toSell([bought], {}, held);
+    assert.deepEqual([positions.length, withoutLots.length], [0, 1]);
+  }
+  // One share of ZQB came without a transaction.
+  const html = renderToStaticMarkup(createElement(Page, { ...taxable(), query: {} }));
+  assert.match(html, /nobody can be sure of their lots:[^Z]*ZQB in ZQ1[^Z]*\.<\/p>/);
+  assert.doesNotMatch(html, /<option[^>]*>ZQB/);
+});
+
+test('a field has no label, or what is typed leaves the page', () => {
+  const html = renderToStaticMarkup(createElement(Page, { ...taxable(), query: {} }));
+  const all = html.match(/<(input|select)[ >]/g) ?? [];
+  assert.equal(all.length, 6);
+  assert.equal(html.match(/<label>[^<]+<(input|select)[ >]/g)?.length, all.length);
+  const source = readFileSync('src/features/tax/if-sold.tsx', 'utf8');
+  assert.doesNotMatch(source, /fetch|XMLHttp|WebSocket|sendBeacon|[sS]torage|cookie|indexedDB|<form|router|history/);
 });
