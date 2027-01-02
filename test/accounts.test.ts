@@ -145,17 +145,25 @@ test('an account of unknown shares counts as empty on the holdings page or the p
     assert.equal(typeof known.total?.weight, 'number');
     assert.ok(typeof result.total?.weight === 'object' && result.total.weight.value === null);
     const sums = ({ total, sections, movers }: Omit<typeof known, 'unknown'>) =>
-      JSON.parse(JSON.stringify({ total, sections, movers }, (key, value) => (key === 'weight' ? undefined : value)));
+      JSON.parse(
+        JSON.stringify({ total, sections, movers }, (key, value) => {
+          if (key === 'weight' || key === 'note') return undefined;
+          // Only the total has other reasons: it says whom it leaves out.
+          return value !== null && typeof value === 'object' && 'reason' in value ? value.value : value;
+        }),
+      );
     assert.deepEqual(sums(result), sums(known));
   }
   const counted = calculate(some).total?.together;
   assert.ok(typeof counted === 'object');
-  assert.equal(calculateHoldings(some).total?.value, counted.value);
+  assert.match(counted.reason, /^Omitted: .*ZQ2\.$/);
+  assert.deepEqual(calculateHoldings(some).total.value, counted);
   const held = holding(some, { symbol: 'ZQA' })?.position?.weight;
   assert.ok(typeof held === 'object' && held.value === null);
 
   const alone = { ...some, holdings: [], history: data(['ZQ2']).history };
-  assert.deepEqual([calculateHoldings(alone).unknown, calculateHoldings(alone).total], [['ZQ2'], null]);
+  const { total: nothing, unknown } = calculateHoldings(alone);
+  assert.deepEqual([unknown, nothing.value], [['ZQ2'], { value: null, reason: 'No usable value sum. Omitted: ZQ2.' }]);
   const html = renderToStaticMarkup(createElement(Holdings, { ...alone, query: {} }));
   assert.match(html, /Nobody knows yet what ZQ2 holds/);
   assert.doesNotMatch(html, /No holdings/);

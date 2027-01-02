@@ -23,16 +23,23 @@ const heading = aggregate.bind(null, groups);
 function accountReturns(history: History, accounts: ReadonlySet<string>, today: string) {
   const { month, year, twelveMonths } = spans(history, accounts, today);
   const titles = spanTitles(history, today);
-  function result(label: string, span: PeriodResult | null) {
-    const account = span?.afterCosts;
-    const holdings = span?.holdingsAlone;
-    const alone = !Number.isFinite(account) && Number.isFinite(holdings);
+  function result(span: 'month' | 'year' | 'twelve-months', title: string, period: PeriodResult | null) {
+    const account = figure(period?.afterCosts, period?.reason ?? incompleteHistory);
+    const holdings = period?.holdingsAlone;
+    const alone = typeof account !== 'number' && Number.isFinite(holdings) ? holdings : null;
     return {
-      label: alone ? `${label} (holdings alone)` : `${label} (account return)`,
-      value: figure(alone ? holdings : account, span?.reason ?? incompleteHistory),
+      span,
+      label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
+      value: alone ?? account,
+      account,
+      alone,
     };
   }
-  return [result(titles.month, month), result(titles.year, year), result('Twelve months', twelveMonths)];
+  return [
+    result('month', titles.month, month),
+    result('year', titles.year, year),
+    result('twelve-months', 'Twelve months', twelveMonths),
+  ];
 }
 
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
@@ -67,10 +74,6 @@ export function calculate(
   const chosen = byAccountRows(holdings, history, freshness);
   const valued = chosen.filter((one) => one.sharesKnown);
   const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
-  if (holdings.length === 0) {
-    return { status, unknown, funds: marketFunds([]), sections: [], total: null, returns: [], movers: null };
-  }
-
   const accounts = new Set(chosen.map((one) => one.account));
   const { recorded = history.accounts } = history;
   let previousTotal: number | null = 0;
@@ -88,8 +91,15 @@ export function calculate(
   const all = sections.flatMap(({ heading, rows }) =>
     rows.map((row, index) => ({ ...row, name: `${heading.name}: ${row.name}`, cash: index === rows.length - 1 })),
   );
-  const subtotal = (cash: boolean) => sumFigure(all.filter((row) => row.cash === cash));
-  const total = { ...heading('Total', all, previousTotal), holdings: subtotal(false), cash: subtotal(true) };
+  // The total says whom it leaves out, so no number of it passes for everything.
+  const none = figure(null, 'Shares unavailable.');
+  const left = unknown.map((name) => ({ name, value: none, cost: none, gain: none, dayChange: none }));
+  const subtotal = (cash: boolean) => sumFigure([...all.filter((row) => row.cash === cash), ...left]);
+  const total = {
+    ...heading('Total', [...all, ...left], previousTotal),
+    holdings: subtotal(false),
+    cash: subtotal(true),
+  };
   const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
   const bySymbol = Map.groupBy(held, (row) => row.name);
   const symbols = Array.from(bySymbol, ([name, rows]) => {
@@ -132,7 +142,7 @@ export function calculate(
         today,
       });
     }
-    row.weight = unknown.length ? figure(null, 'The shares of an account are unknown.') : weight(row, total);
+    row.weight = weight(row, total);
   }
   return {
     status,

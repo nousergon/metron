@@ -1,0 +1,40 @@
+import type { Figure } from '../../parts/table.tsx';
+import type { Data } from '../types.ts';
+import { calculate, type Row } from './calculate.ts';
+
+function line(name: string, subject: string | null, figure: Figure | undefined) {
+  if (figure === undefined) return { name, subject, value: null, reason: 'Not calculated.' };
+  return typeof figure === 'number' ? { name, subject, value: figure } : { name, subject, ...figure };
+}
+
+function both(row: Row, subject: string | null) {
+  return [
+    line('value', subject, row.value),
+    line('cost', subject, row.cost),
+    line('gain', subject, row.gain),
+    line('change.day', subject, row.dayChange),
+  ];
+}
+
+export default function named(
+  data: Pick<Data, 'holdings' | 'market' | 'history' | 'freshness'>,
+  account: string | null,
+) {
+  const { sections, total, returns } = calculate(data);
+  // A holding belongs to its account. Cash, and shares that are not known, have no price.
+  const holdings =
+    account === null ? [] : sections.flatMap(({ rows }) => rows).filter((row) => row.price !== undefined);
+  return [
+    ...both(total, null),
+    line('cash', null, total.cash),
+    ...returns.flatMap(({ span, account, alone }) => [
+      line(`return.${span}`, null, account),
+      ...(alone === null ? [] : [line(`return.holdings.${span}`, null, alone)]),
+    ]),
+    ...holdings.flatMap((row) => [
+      line('shares', row.name, row.shares),
+      line('price', row.name, row.price),
+      ...both(row, row.name),
+    ]),
+  ];
+}

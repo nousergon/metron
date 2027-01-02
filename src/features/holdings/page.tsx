@@ -42,8 +42,8 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, unknown, returns, movers, funds, ...table } = calculate(data, mode);
-  const { total } = table;
+  const { status, unknown, returns, movers, funds, sections, total } = calculate(data, mode);
+  const held = data.holdings.length > 0;
 
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
     const params = queryParams(query);
@@ -65,7 +65,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           leave {unknown.length > 1 ? 'them' : 'it'} out.
         </p>
       )}
-      {total && (
+      {held && (
         <dl aria-label="Account summary" className="metron-table">
           {(
             [
@@ -93,7 +93,8 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         {Object.entries(modes).map(([key, name]) => link('rows', key, name, key === mode))}
       </nav>
       <Table<Row>
-        {...table}
+        sections={held ? sections : []}
+        total={held ? total : null}
         query={query}
         pinLast={mode !== 'kind'}
         columns={[
@@ -122,7 +123,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         groups={all ? groups : undefined}
         empty={unknown.length ? 'No known holdings.' : 'No holdings.'}
       />
-      {movers && (
+      {held && (
         <section>
           <h2>What moved today?</h2>
           {movers.rows.length ? (
