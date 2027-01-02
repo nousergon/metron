@@ -73,6 +73,24 @@ test('a cost in kronor is taken from dollars, or added to them', () => {
   same(positions(dollars, '2030-02-08'), [{ shares: 2, cost: 40, averageCost: 20 }]);
 });
 
+test('shares that only moved count as bought on the day they arrived, and a gain of years as short-term', () => {
+  const one = { account: 'one', symbol: 'ZQAA', quantity: 2 };
+  const moved = { ...one, date: '2030-01-09', kind: 'transfer-in', costPerShare: 7 };
+  const buy = { ...one, date: '2030-01-14', kind: 'buy', price: 10 };
+  const sale = { ...one, date: '2030-02-07', kind: 'sell', price: 30 };
+  same(lots(readTransactions([moved])).open, [{ acquired: null, quantity: 2, cost: 14 }]);
+  for (const costPerShare of [0, 7]) {
+    // The shares with a day are sold first, though they came later.
+    const { open, closed } = lots(readTransactions([{ ...moved, costPerShare }, buy, sale]));
+    same(closed, [{ acquired: '2030-01-14', cost: 20, term: 'short' }]);
+    same(open, [{ acquired: null, cost: 2 * costPerShare }]);
+    const both = lots(readTransactions([{ ...moved, costPerShare }, buy, { ...sale, quantity: 4 }])).closed;
+    same(both[1], { acquired: null, cost: 2 * costPerShare, gain: 60 - 2 * costPerShare, term: 'unknown' });
+  }
+  const known = lots(readTransactions([{ ...moved, acquired: '2028-01-11' }, buy, sale]));
+  same(known.closed, [{ acquired: '2028-01-11', cost: 14, term: 'long' }]);
+});
+
 test('less than 1e-9 of a share is never bought, sold or brought back by a split', () => {
   const one = { account: 'one', symbol: 'ZQAA' };
   const result = lots(
