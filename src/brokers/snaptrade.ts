@@ -6,6 +6,7 @@ import type {
   Activity,
   Balance,
 } from 'snaptrade-typescript-sdk';
+import { Snaptrade, SnaptradeAuth } from 'snaptrade-typescript-sdk';
 import { readTransactions } from '../core/transactions.ts';
 import { readLine, type Statement } from '../data/statement.ts';
 import { yahooSymbol } from './symbol.ts';
@@ -55,6 +56,12 @@ type Client<Request> = {
     ): Response<{ data: Entry[]; pagination: AccountTransactionsResponsePagination }>;
   };
 };
+
+export function connect(clientId: string, consumerKey: string) {
+  // The SDK waits for an answer without end otherwise.
+  const baseOptions = { timeout: 60_000 };
+  return new Snaptrade({ auth: SnaptradeAuth.commercialApiKey({ clientId, consumerKey }), baseOptions });
+}
 
 function retryAfter(headers: Record<string, unknown> | undefined) {
   const value = headers?.['retry-after'] ?? headers?.['Retry-After'];
