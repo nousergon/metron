@@ -50,15 +50,21 @@ function accountReturns({ history, market, freshness }: Input, accounts: Readonl
     const holdings = period?.holdingsAlone;
     const alone = typeof account !== 'number' && Number.isFinite(holdings) ? holdings : null;
     const value = alone ?? account;
-    return {
-      span,
-      label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
-      value,
-      leads: leads(value, (symbol) => {
+    const funds = Object.fromEntries(
+      rivals.map(({ symbol }) => {
         const own = symbol === 'SPY' ? market.indexHistory : null;
         const rows = own ?? market.histories?.[symbol] ?? [];
-        return period && betweenEvenings(rows, freshness?.tradingDays ?? [])(period)?.change;
+        return [symbol, period && betweenEvenings(rows, freshness?.tradingDays ?? [])(period)];
       }),
+    );
+    return {
+      span,
+      title,
+      period,
+      funds,
+      label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
+      value,
+      leads: leads(value, (symbol) => funds[symbol]?.change),
       account,
       alone,
       gain: figure(period?.gain, reason),

@@ -7,8 +7,6 @@ import { lockAccountInput } from '../store/take-in.ts';
 export class AccountError extends Error {}
 
 const fields = ['source', 'number', 'portfolio', 'name', 'taxType'] as const;
-/** Those whose numbers `sync` makes an id of. */
-const brokers = ['flex', 'snaptrade'];
 type Field = (typeof fields)[number];
 
 function wrong(field: string) {
@@ -27,16 +25,33 @@ function readAccount(input: string) {
   if (Object.keys(row).some((name) => !fields.includes(name as Field))) throw wrong('unknown field');
   const text = (field: Field) => {
     const value = (row as Partial<Record<Field, unknown>>)[field];
-    // A space around the number would make the id of an account that no broker has.
+    // Postgres can't store every text that JSON can hold, such as a zero character.
     if (typeof value !== 'string' || !value || value !== value.trim()) throw wrong(field);
+    if (/\p{Cc}/u.test(value) || !value.isWellFormed()) throw wrong(field);
     return value;
   };
   // Everything is checked before the database sees it. Its log can keep a row that it refuses, and here that has a name.
   const source = text('source');
-  if (!brokers.includes(source)) throw wrong('source');
+  // The only one that `sync` reads. An account that nothing fills would keep `evening` from recording the others.
+  if (source !== 'flex') throw wrong('source');
   const taxType = 'taxType' in row ? row.taxType : undefined;
   if (!isTaxType(taxType)) throw wrong('taxType');
-  return { source, number: text('number'), portfolio: text('portfolio'), name: text('name'), taxType };
+  const number = text('number');
+  // As the broker writes it. Any other makes the id of an account that the broker doesn't have.
+  if (!/^[A-Z0-9]+$/.test(number)) throw wrong('number');
+  /** Whether its characters are there in their order, whatever stands between them. */
+  const holdsNumber = (value: string) => {
+    let found = 0;
+    // Taken apart, so that an accent doesn't hide the letter under it.
+    for (const one of value.normalize('NFKD').toUpperCase()) if (one === number[found]) found++;
+    return found === number.length;
+  };
+  const stored = (field: 'portfolio' | 'name') => {
+    const value = text(field);
+    if (holdsNumber(value)) throw wrong(field);
+    return value;
+  };
+  return { source, number, portfolio: stored('portfolio'), name: stored('name'), taxType };
 }
 
 /** Adds the account of a broker, or replaces its portfolio, name and tax type. Its number leaves only as the id. */
