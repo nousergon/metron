@@ -1,7 +1,7 @@
 import { type Comparison, compare, type NamedFigure } from '../core/compare.ts';
 import type { Db } from '../store/db.ts';
 
-type Count = Record<'compared' | 'same' | 'different' | 'onlyOther' | 'onlyOurs', number>;
+type Count = Record<'compared' | 'same' | 'different' | 'explained' | 'onlyOther' | 'onlyOurs', number>;
 
 function readFigure(line: string, portfolio: string): NamedFigure {
   const row = JSON.parse(line);
@@ -28,6 +28,15 @@ export function readFigures(input: string, portfolio: string): NamedFigure[] {
 
 const key = ({ account, name, subject }: Comparison['onlyOurs'][number]) => JSON.stringify([account, name, subject]);
 
+/** Figures of this name differ on purpose from this day on, in one account or, with an empty one, in all. */
+export async function explain(db: Db, one: { name: string; account: string; from: string; reason: string }) {
+  await db.query(
+    `insert into explained (name, account, from_day, reason) values ($1, $2, $3, $4)
+     on conflict (name, account, from_day) do update set reason = excluded.reason`,
+    [one.name, one.account, one.from, one.reason],
+  );
+}
+
 /** Compares the figures of one evening and keeps both sides, in place of an earlier comparison of that evening. */
 export async function storeComparison(
   db: Db,
@@ -52,6 +61,10 @@ export async function storeComparison(
       reason: mine?.reason ?? theirs?.reason,
     };
   });
+  const { rows: known } = await db.query<{ name: string; account: string }>(
+    'select name, account from explained where from_day <= $1',
+    [day],
+  );
   await db.query('begin');
   try {
     // A second run waits here, so that it replaces what the first one stored.
@@ -69,13 +82,17 @@ export async function storeComparison(
     await db.query('rollback').catch(() => {});
     throw error;
   }
+  const unexplained = differences.filter(
+    (one) => !known.some(({ name, account }) => name === one.name && (!account || account === one.account)),
+  );
   const differ: Record<string, number> = {};
-  for (const { name } of differences) differ[name] = (differ[name] ?? 0) + 1;
+  for (const { name } of unexplained) differ[name] = (differ[name] ?? 0) + 1;
   return {
     day: Number(day.replaceAll('-', '')),
     compared,
     same,
-    different: differences.length,
+    different: unexplained.length,
+    explained: differences.length - unexplained.length,
     onlyOther: onlyOther.length,
     onlyOurs: onlyOurs.length,
     differ,

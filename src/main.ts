@@ -3,16 +3,24 @@ import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
-import { readFigures, storeComparison } from './jobs/compare.ts';
+import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
 import { failed, sync } from './jobs/sync.ts';
+import { isDay } from './parts/positions.ts';
 import { open } from './store/db.ts';
 import { load } from './store/portfolio.ts';
 import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
-const needs = { compare: 'market,portfolio', evening: 'market', figures: 'market,portfolio', sync: '', 'take-in': '' };
+const needs = {
+  compare: 'market,portfolio',
+  evening: 'market',
+  explain: 'from,name,reason',
+  figures: 'market,portfolio',
+  sync: '',
+  'take-in': '',
+};
 const verb = process.argv[2] ?? '';
 const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
 const started = performance.now();
@@ -26,14 +34,22 @@ async function standardInput() {
 try {
   const { positionals, tokens, values } = parseArgs({
     allowPositionals: true,
-    options: { market: { type: 'string' }, portfolio: { type: 'string' } },
+    options: {
+      account: { type: 'string' },
+      from: { type: 'string' },
+      market: { type: 'string' },
+      name: { type: 'string' },
+      portfolio: { type: 'string' },
+      reason: { type: 'string' },
+    },
     tokens: true,
   });
-  // Each option once, and none that is empty or of another command.
+  // Each option once, and none that is empty or of another command. Only `explain` has one that can be left out.
   const given = tokens.flatMap((one) => (one.kind === 'option' ? [one.name] : []));
-  const { market = '', portfolio = '' } = values;
-  if (positionals.join() !== command || given.sort().join() !== needs[command]) throw new Error();
-  if (Object.values(values).includes('')) throw new Error();
+  const { market = '', portfolio = '', account = '', name = '', from = '', reason = '' } = values;
+  const wanted = [needs[command], ...(command === 'explain' ? [`account,${needs.explain}`] : [])];
+  if (positionals.join() !== command || !wanted.includes(given.sort().join())) throw new Error();
+  if (Object.values(values).some((one) => !one.trim()) || (command === 'explain' && !isDay(from))) throw new Error();
   at = 'database connection';
   const url = process.env.METRON_DATABASE_URL;
   if (!url) throw new Error();
@@ -64,6 +80,10 @@ try {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);
       lines = [{ ...counts, milliseconds, peakMb: resourceUsage().maxRSS / 1024 }];
+    } else if (command === 'explain') {
+      at = 'explaining';
+      await explain(db, { name, account, from, reason });
+      lines = [{ explained: 1 }];
     } else if (command === 'sync') {
       const counts = await sync(db, process.env);
       if (counts.failure) process.exitCode = 1;
