@@ -481,6 +481,17 @@ test('holding links preserve selected accounts without reflecting rejected symbo
   assert.match(await visit({ symbol: 'ZQE' }), /No price history/);
 });
 
+test('a page shows the sample as the portfolio that could not be read', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  t.after(() => {
+    delete process.env.METRON_DATABASE_URL;
+  });
+  process.env.METRON_DATABASE_URL = '';
+  const html = renderToStaticMarkup(await Page({ params: Promise.resolve({}), searchParams: Promise.resolve({}) }));
+  assert.equal(html, '<header><strong>Metron</strong></header><main><p>The portfolio could not be read.</p></main>');
+  assert.equal(log.mock.callCount(), 1);
+});
+
 test('a slow feature shows loading until its import fails', async (t) => {
   const home = list.findFeature(list.features);
   assert.ok(home);
@@ -842,8 +853,11 @@ test('a held index fund uses the same live price and day percent but keeps retur
   );
   const html = render(data).split('<table')[2];
   assert.ok(html);
-  assert.match(html, /Fund \(index tracked\).*This year at last close.*Twelve months at last close/);
-  assert.match(html, /SPY \(S&amp;P 500\).*\$55\.00.*\+10\.0%.*\+25\.0%.*\+150\.0%/);
+  assert.match(
+    html,
+    /Fund \(index tracked\).*This month at last close.*This year at last close.*Twelve months at last close/,
+  );
+  assert.match(html, /SPY \(S&amp;P 500\).*\$55\.00.*\+10\.0%.*—.*\+25\.0%.*\+150\.0%/);
   assert.match(html, /DIA \(Dow\).*?—.*?—.*?—.*?—.*?SPY/);
   assert.match(html, /ONEQ \(Nasdaq Composite\).*QQQ \(Nasdaq 100\).*IWM \(Russell 2000\)/);
 });

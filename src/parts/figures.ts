@@ -38,6 +38,12 @@ export function column(
   return { key, title, format, get, ...options };
 }
 
+/** The number of a figure, without the reason for what it lacks. */
+export const amount = (value: Figure) => (typeof value === 'number' ? value : value.value);
+
+/** The number of a figure that lacks nothing. A sum that leaves something out is as unknown as what it leaves out. */
+export const complete = (value: Figure) => (typeof value === 'number' || value.reported ? amount(value) : null);
+
 export const zeroCost = 'Cost is zero.';
 
 export function figure(value: number | null | undefined, unavailable: string, partial?: string): Figure {
@@ -47,7 +53,16 @@ export function figure(value: number | null | undefined, unavailable: string, pa
   return partial ? { value, reason: partial } : value;
 }
 
-export function sum(rows: readonly Row[], metric: 'value' | 'gain' | 'cost' | 'dayChange' | 'shares') {
+/** What is added up over rows. */
+const summed = ['value', 'gain', 'cost', 'dayChange', 'shares'] as const;
+
+/** A row of which no sum has anything, so that each of them names it as left out. */
+export function missingRow(name: string, reason: string): Row {
+  const none = figure(null, reason);
+  return Object.assign({ name, value: none }, ...summed.map((metric) => ({ [metric]: none })));
+}
+
+export function sum(rows: readonly Row[], metric: (typeof summed)[number]) {
   let amount: number | null = null;
   const missing: string[] = [];
   for (const row of rows) {

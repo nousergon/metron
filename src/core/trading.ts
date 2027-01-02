@@ -140,6 +140,17 @@ export function returnThisYear(history: readonly PriceRow[]) {
   );
 }
 
+/** An older month never stands in for the one right before, so a history that begins in this month has no return. */
+function returnThisMonth(history: readonly PriceRow[]) {
+  const last = history.at(-1);
+  if (!last) return null;
+  const dayBefore = new Date(Date.parse(`${last.day.slice(0, 7)}-01`) - 86_400_000).toISOString();
+  return compounded(
+    history,
+    history.findLastIndex(({ day }) => day.startsWith(dayBefore.slice(0, 7))),
+  );
+}
+
 /** Daily histories in date order, through the last close, independent of live quotes. */
 export function trading({ history, index }: Input) {
   const last = history.at(-1);
@@ -149,6 +160,7 @@ export function trading({ history, index }: Input) {
   const before = closes.at(-21);
   return {
     returnToday: dayReturn(history, history.length - 1, true),
+    returnMonth: returnThisMonth(history),
     returnYear: returnThisYear(history),
     returnTwelveMonths: compounded(history, base),
     dividendYield: last && base >= 0 ? dividends / last.close : null,
