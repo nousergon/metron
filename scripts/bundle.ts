@@ -54,14 +54,12 @@ for (const name of packages) {
     if (!license?.[1]) throw new Error('Missing licence');
     await writeFile(join(output, 'LICENSE'), license[1]);
   } else {
-    // These declare MIT but omit its text. Each takes it from a package of the same author.
-    const owner = {
-      'client-only': 'react/LICENSE',
-      'next/dist/compiled/@edge-runtime/cookies': 'next/license.md',
-      '@nodable/entities': 'fast-xml-parser/LICENSE',
-    }[name];
+    // React's marker and Vercel's cookies package declare MIT but omit its text.
+    const owner = name === 'client-only' ? 'react/LICENSE' : 'next/license.md';
     const { license } = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
-    if (license !== 'MIT' || !owner) throw new Error('Missing licence');
+    if (license !== 'MIT' || !['client-only', 'next/dist/compiled/@edge-runtime/cookies'].includes(name)) {
+      throw new Error('Missing licence');
+    }
     await cp(join('node_modules', owner), join(output, 'LICENSE'));
   }
 }

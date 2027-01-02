@@ -12,12 +12,11 @@ const first = randomUUID();
 const second = randomUUID();
 const account = { id: randomUUID(), portfolio: 'main', name: 'One', taxType: null };
 const accounts = { [first]: account, [second]: { ...account, id: randomUUID(), name: 'Two' } };
-const find = (number: string) => accounts[number];
 const stock = 'symbol="ZQAB" currency="USD"';
 const date = 'dateTime="20300102;120000"';
 const activities = '<Trades/><CashTransactions/><Transfers/>';
 
-function statement(rows: string, id: string = first) {
+function statement(rows: string, id = first) {
   return `<FlexStatement accountId="${id}" toDate="20300131">${rows}</FlexStatement>`;
 }
 
@@ -26,7 +25,7 @@ function report(rows: string) {
 }
 
 function read(rows: string) {
-  const [result] = readReport(report(statement(rows)), find).statements;
+  const [result] = readReport(report(statement(rows)), accounts);
   assert.ok(result);
   return result;
 }
@@ -62,8 +61,8 @@ test('a late listing exchange names every row for the same stock, even a dividen
   const symbol = 'ZQAB.L';
   const [result, other] = readReport(
     report(statement(rows) + statement(`<CashTransactions>${dividend}</CashTransactions>`, second)),
-    find,
-  ).statements;
+    accounts,
+  );
   assert.ok(result && other);
   same(result, {
     holdings: { complete: true, rows: [{ symbol, currency: 'USD' }] },
@@ -272,7 +271,7 @@ test('cash excludes the total in the base currency', () => {
 
 test('empty sections do not make missing sections in the next account complete', () => {
   const rows = statement(`<OpenPositions/><CashReport/>${activities}`) + statement('<Trades/><Transfers/>', second);
-  same(readReport(report(rows), find).statements, [
+  same(readReport(report(rows), accounts), [
     { holdings: { complete: true, rows: [] }, openLots: { complete: true }, cash: [], transactionsComplete: true },
     {
       account: accounts[second],
@@ -287,7 +286,7 @@ test('empty sections do not make missing sections in the next account complete',
 test('unknown activity is counted by type, level or row name for its account only', () => {
   const rows = `<Trades><Trade levelOfDetail="OTHER"/><Extra/></Trades><Transfers/>
     <CashTransactions><CashTransaction type="New"/><CashTransaction type="New"/></CashTransactions>`;
-  same(readReport(report(statement(rows) + statement(activities, second)), find).statements, [
+  same(readReport(report(statement(rows) + statement(activities, second)), accounts), [
     { transactionsComplete: false, unknownTypes: { New: 2, OTHER: 1, Extra: 1 } },
     { transactionsComplete: true, unknownTypes: {} },
   ]);
@@ -299,26 +298,21 @@ test('blank balances cannot clear a position or cash', () => {
 });
 
 test('a cut second statement invalidates the report', () => {
-  assert.throws(() => readReport(report(`${statement(activities)}<FlexStatement><Trades>`), find));
+  assert.throws(() => readReport(report(`${statement(activities)}<FlexStatement><Trades>`), accounts));
 });
 
 test('a missing response end tag invalidates even a closed statement', () => {
-  assert.throws(() => readReport(report(statement(activities)).replace('</FlexQueryResponse>', ''), find));
+  assert.throws(() => readReport(report(statement(activities)).replace('</FlexQueryResponse>', ''), accounts));
 });
 
-test('an unknown account is counted once, unread, and cannot stop the known ones', () => {
-  const unknown = statement('<OpenPositions><OpenPosition position="bad"/></OpenPositions>', randomUUID());
-  const result = readReport(report(unknown + statement(activities) + unknown), find);
-  same(result, { statements: [{ account }], unknown: 1 });
-});
-
-test('a statement without an account number is not taken for an unknown account', () => {
-  assert.throws(() => readReport(report(statement('', '')), find), { message: 'Invalid Flex statement' });
+test('unknown accounts stay out of errors', () => {
+  const id = randomUUID();
+  assert.throws(() => readReport(report(statement('', id)), accounts), { message: 'Unknown Flex account' });
 });
 
 test('external entities cannot read files', () => {
   const dtd = `<!DOCTYPE FlexQueryResponse [<!ENTITY outside SYSTEM "${import.meta.url}">]>`;
-  assert.throws(() => readReport(dtd + report(statement('<Trades>&outside;</Trades>')), find), /Invalid Flex XML/);
+  assert.throws(() => readReport(dtd + report(statement('<Trades>&outside;</Trades>')), accounts), /Invalid Flex XML/);
 });
 
 const token = randomUUID();

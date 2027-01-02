@@ -15,6 +15,7 @@ export const spans = {
 export const defaultSpan = 'year';
 export const minimumRiskDays = 20;
 export const mostAccounts = 4;
+export const mostEvenings = 60;
 
 const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
@@ -199,6 +200,11 @@ export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
       { name: 'Value', points: selected.map((one) => ({ day: one.day, value: accountValue(one) })) },
       { name: 'Money paid in', points: paidInLine(selected, evenings) },
     ],
+    evenings: selected
+      .map((one, i) => ({ day: one.day, value: accountValue(one), change: evenings[i - 1] }))
+      .reverse()
+      .slice(0, mostEvenings),
+    eveningCount: selected.length,
     rolling: {
       volatility: rolling.map(({ day, volatility }) => ({ day, value: volatility })),
       sharpe: rolling.map(({ day, sharpe }) => ({ day, value: sharpe })),
