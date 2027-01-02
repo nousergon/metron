@@ -4,6 +4,7 @@ import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
 import { byYear, overPeriod, since } from '../../core/results.ts';
+import { figure } from '../../parts/figures.ts';
 import { marketDate } from '../../parts/positions.ts';
 import type { PerformanceProps } from './feature.ts';
 
@@ -143,6 +144,44 @@ function why(
   });
   const others = names.reduce((sum, one) => sum - one.difference, difference);
   return { day, difference, names, others, addsUp: rest.addsUp, withoutReturn: rest.withoutReturn.length };
+}
+
+type Result = Pick<ReturnType<typeof calculate>, 'result' | 'risk' | 'reason'>;
+
+/** The return of the money and the figures of the risk, or why there is none. */
+export function moneyAndRisk({ result, risk, reason }: Result) {
+  const unavailable = result ? result.reason : (reason ?? 'Need at least two complete evenings.');
+  const riskReason = unavailable ?? (!risk ? `Need a span of at least ${minimumRiskDays} days.` : null);
+  const noRate = unavailable ?? 'No money-weighted rate could be determined.';
+  return {
+    unavailable,
+    moneyWeighted: figure(result?.moneyWeighted, noRate),
+    risks: (
+      [
+        ['volatility', 'Volatility', 'percent', 'How widely returns vary, per year.', 'Need 30 days and two returns.'],
+        ['worstFall', 'Worst fall', 'percent', 'Largest drop from a previous high.', ''],
+        ['sharpe', 'Sharpe', 'ratio', 'Return relative to volatility.', 'Need 30 days and variation in daily returns.'],
+        ['sortino', 'Sortino', 'ratio', 'Return relative to downside risk.', 'Need 30 days and a loss.'],
+        ['worstTail', 'Worst tail', 'percent', 'Average loss on the worst 5% of days.', ''],
+        [
+          'sharpeProbability',
+          'Sharpe probability',
+          'percent',
+          'Estimated chance the true Sharpe ratio is positive.',
+          'Need 30 daily returns with variation.',
+        ],
+      ] as const
+    ).map(([key, title, format, meaning, missing]) => {
+      return { title, format, meaning, figure: figure(risk?.[key], riskReason ?? missing) };
+    }),
+  };
+}
+
+type Year = ReturnType<typeof calculate>['years'][number];
+
+export function yearFigure(row: Year, key: 'start' | 'outsideMoney' | 'gain' | 'end' | 'afterCosts' | 'holdingsAlone') {
+  const value = key === 'outsideMoney' && row.reason ? null : row[key];
+  return figure(value, row.reason ?? 'Account value unavailable.');
 }
 
 export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
