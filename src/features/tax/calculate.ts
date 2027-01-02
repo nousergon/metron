@@ -1,3 +1,4 @@
+import { sameShares } from '../../core/broker-lots.ts';
 import { lots } from '../../core/lots.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { valuation } from '../../parts/positions.ts';
@@ -12,7 +13,7 @@ type Input = Omit<TaxProps, 'query'>;
 export function calculate({ market, portfolio }: Input) {
   const { ratesByDay, deferredWithdrawals = [] } = portfolio;
   const current = pricesNow(market);
-  const { today } = valuation(market, current);
+  const { today, securityRows } = valuation(market, current);
   const past = ({ date }: { date: string }) => date <= today;
   const transactions = portfolio.transactions.filter(past);
   const { open, closed, incomplete } = lots(transactions);
@@ -44,7 +45,39 @@ export function calculate({ market, portfolio }: Input) {
   // The newest sale is first, so the newest year is too.
   const sales = closedInDollars(closed, ratesByDay).sort((a, b) => b.closed.localeCompare(a.closed));
   const sold = Map.groupBy(sales, (lot) => Number(lot.closed.slice(0, 4)));
+  // Whoever holds more or fewer shares than the lots say can't know which would go first.
+  const positions = portfolio.holdings.map((holding) => {
+    const { account, symbol, quantity } = holding;
+    const book = Object.hasOwn(portfolio.lots, account) ? portfolio.lots[account] : undefined;
+    const open = book?.open.filter((one) => one.symbol === symbol && (one.acquired ?? '') <= today) ?? [];
+    const doubtful = book?.incomplete.includes(symbol);
+    const held = open.reduce((sum, one) => sum + one.quantity, 0);
+    const [row] = securityRows([holding]);
+    const { lots } = openInDollars({
+      lots: open,
+      taxableAccounts: [account],
+      prices: {},
+      ratesByDay,
+      day: today,
+      withoutHistory: [],
+    });
+    return {
+      account,
+      symbol,
+      complete: !doubtful && sameShares(held, quantity),
+      price: typeof row?.price === 'number' ? row.price : null,
+      lots: lots.map(({ acquired, quantity, cost }) => ({
+        acquired,
+        quantity,
+        costPerShare: cost === null ? null : cost / quantity,
+      })),
+    };
+  });
   return {
+    today,
+    /** What the calculator can sell, in dollars: the cost at the rate of the purchase's day, the price at today's. */
+    positions: positions.filter((one) => one.complete),
+    withoutLots: positions.filter((one) => !one.complete),
     years: years.map((one) => ({ ...one, soFar: soFar(one.year) })),
     sold: Array.from(sold, ([year, rows]) => ({
       year,
@@ -60,5 +93,6 @@ export function calculate({ market, portfolio }: Input) {
 }
 
 type Page = ReturnType<typeof calculate>;
+export type Position = Page['positions'][number];
 export type Year = Page['years'][number];
 export type SoldInYear = Page['sold'][number];

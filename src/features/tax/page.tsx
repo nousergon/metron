@@ -5,6 +5,7 @@ import { queryParams, selection } from '../../parts/table-address.ts';
 import type { OpenLotInDollars } from '../../tax/open-lots.ts';
 import { calculate, type SoldInYear, type Year } from './calculate.ts';
 import type { TaxProps } from './feature.ts';
+import { IfSold } from './if-sold.tsx';
 
 const yearTitle = ({ year, soFar }: Pick<Year, 'year' | 'soFar'>) => (soFar ? `${year} so far` : String(year));
 const termOf = ({ term }: Pick<OpenLotInDollars, 'term'>) => (term === 'unknown' ? '—' : term);
@@ -63,7 +64,7 @@ function Sold({ sold, query }: { sold: SoldInYear[] } & Pick<TaxProps, 'query'>)
 }
 
 export default function Tax({ query, ...data }: TaxProps) {
-  const { years, sold, leftOut, transactions, open, incomplete } = calculate(data);
+  const { today, positions, withoutLots, years, sold, leftOut, transactions, open, incomplete } = calculate(data);
   const omitted = open.withoutCost + open.withoutPrice + open.withoutRate;
   const gains = [
     { name: 'Total', gain: open.total },
@@ -71,6 +72,7 @@ export default function Tax({ query, ...data }: TaxProps) {
     { name: 'Long-term', gain: open.longTerm },
     { name: 'Losses', gain: open.losses },
   ];
+  const [first, ...others] = positions;
   return (
     <>
       <h1>Tax</h1>
@@ -171,6 +173,14 @@ export default function Tax({ query, ...data }: TaxProps) {
         ]}
       />
       {rounded}
+      <h2>What if I sold this?</h2>
+      {first ? <IfSold positions={[first, ...others]} day={today} /> : <p>No lots to sell.</p>}
+      {withoutLots.length > 0 && (
+        <p>
+          Not in the list, because nobody can be sure of their lots:{' '}
+          {withoutLots.map(({ account, symbol }) => `${symbol} in ${account}`).join(', ')}.
+        </p>
+      )}
       <p>
         <Link href={`/transactions?${queryParams(selection(query))}`}>Transactions of these accounts</Link>
       </p>
