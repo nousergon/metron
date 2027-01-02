@@ -118,9 +118,15 @@ export function choose(
       /** For returns only: each on the day on which it counts. Lots and income take the portfolio's. */
       transactions: counted?.filter(included) ?? transactions,
       accounts: inDollars(aligned, true),
-      /** With the evenings that other accounts lack: what each account was worth last, not a history to add up. */
+      /**
+       * With the evenings that other accounts lack: what each account was worth last, not a history to add up. One of
+       * unknown value or shares keeps only its cash.
+       */
       recorded: inDollars(
-        histories.map(({ name, all }) => ({ name, evenings: all })),
+        histories.map(({ name, all }) => ({
+          name,
+          evenings: all.map((one) => (valued(one) ? one : { ...one, holdings: null })),
+        })),
         false,
       ),
     },

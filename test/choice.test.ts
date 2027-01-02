@@ -120,6 +120,7 @@ test('an evening of unknown value counts as zero in a sum, or hides its cash beh
     assert.equal(chosen.observations.length, ZQ1.length - 1);
     assert.equal(history.accounts.ZQ1?.length, ZQ1.length - 1);
     assert.equal(history.recorded.ZQ1?.at(-1)?.cash, 5);
+    assert.equal(history.recorded.ZQ1?.at(-1)?.holdings, null);
   }
 });
 
