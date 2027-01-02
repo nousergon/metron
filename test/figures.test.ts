@@ -10,6 +10,7 @@ import { choose } from '../src/core/choice.ts';
 import type { NamedFigure } from '../src/core/compare.ts';
 import { sample } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
+import { stockGroups } from '../src/features/holdings/groups/list.ts';
 import { features } from '../src/features/list.ts';
 import { figures } from '../src/jobs/figures.ts';
 import type { Figure } from '../src/parts/table.tsx';
@@ -32,6 +33,7 @@ test('a figure of the holdings page is missing from the named figures, rounded, 
   const { sections, total, returns } = page([]);
   const seen: string[] = [];
   let numbers = 0;
+  const filled = new Set<string>();
   function expect(account: string, name: string, subject: string | null, figure: Figure | undefined) {
     const line = found.get(key({ account, name, subject }));
     assert.ok(line && figure !== undefined, `${account} ${name} ${subject}`);
@@ -57,12 +59,32 @@ test('a figure of the holdings page is missing from the named figures, rounded, 
         expectRow(heading.name, row.name, row);
         expect(heading.name, 'shares', row.name, row.shares);
         expect(heading.name, 'price', row.name, row.price);
+        for (const { name, columns } of stockGroups) {
+          for (const column of columns) {
+            const figure = column.get(row);
+            // An empty cell has no line, as the last comparison of all names shows.
+            if (figure !== undefined) {
+              const reason = typeof figure === 'number' ? undefined : figure.reason;
+              const one = `${name}.${column.key}`.toLowerCase();
+              expect(heading.name, one, row.name, figure);
+              assert.equal(found.get(key({ account: heading.name, name: one, subject: row.name }))?.reason, reason);
+              filled.add(name);
+            }
+          }
+        }
       }
     }
     for (const { span, value } of page([heading.name]).returns) expect(heading.name, `return.${span}`, null, value);
   }
   assert.ok(numbers > 50);
+  assert.deepEqual([...filled].sort(), ['Accounting', 'Leverage', 'Returns', 'Trading', 'Valuation']);
   assert.deepEqual([...found.keys()].sort(), seen.sort());
+});
+
+test('two columns of the groups get one name, so a comparison takes one for the other', () => {
+  const names = stockGroups.flatMap((group) => group.columns.map(({ key }) => `${group.name}.${key}`.toLowerCase()));
+  assert.ok(names.length > 25);
+  assert.equal(new Set(names).size, names.length);
 });
 
 test('a return of the holdings alone passes for that of the account, whose own is left out', async () => {
@@ -168,13 +190,27 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
       env: { ...process.env, METRON_DATABASE_URL: 'ZQTEST' },
     });
   const { status, stdout, stderr } = run('--portfolio', 'ZQMAIN');
-  assert.equal(stderr, '{"figures":36,"unknown":18}\n');
-  assert.equal(status, 0);
   const lines: NamedFigure[] = stdout
     .trimEnd()
     .split('\n')
     .map((line) => JSON.parse(line));
-  const values = lines.map(({ account, name, subject, value }) => [account, name, subject, value].join(' '));
+  const unknown = lines.filter(({ value }) => value === null);
+  assert.equal(stderr, `${JSON.stringify({ figures: lines.length, unknown: unknown.length })}\n`);
+  assert.equal(status, 0);
+  const ofStock = lines.filter(({ name }) =>
+    stockGroups.some((group) => name.startsWith(`${group.name.toLowerCase()}.`)),
+  );
+  const today = ofStock.filter(({ name }) => name === 'returns.returntoday');
+  assert.deepEqual(
+    today.map(({ account, subject, value }) => [account, subject, value]),
+    [
+      ['ZQ One', 'ZQA', 0.25],
+      ['ZQ One', 'ZQNONE', null],
+    ],
+  );
+  const values = lines
+    .filter((one) => !ofStock.includes(one))
+    .map(({ account, name, subject, value }) => [account, name, subject, value].join(' '));
   assert.deepEqual(values, [
     'ZQ One cash  ',
     'ZQ One change.day  15',
