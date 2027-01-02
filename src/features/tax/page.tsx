@@ -3,7 +3,7 @@ import { figure } from '../../parts/figures.ts';
 import { Table } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
 import type { OpenLotInDollars } from '../../tax/open-lots.ts';
-import { calculate, transactionPage, type Year } from './calculate.ts';
+import { calculate, type SoldInYear, transactionPage, type Year } from './calculate.ts';
 import type { TaxProps } from './feature.ts';
 
 function money(value: number | undefined, currency: string, maximumFractionDigits = 2) {
@@ -76,8 +76,64 @@ function Transactions({ transactions, query }: { transactions: Transaction[] } &
   );
 }
 
+const yearTitle = ({ year, soFar }: Pick<Year, 'year' | 'soFar'>) => (soFar ? `${year} so far` : String(year));
+const termOf = ({ term }: Pick<OpenLotInDollars, 'term'>) => (term === 'unknown' ? '—' : term);
+const rounded = <p>Each figure is rounded by itself, so the cents may not add up.</p>;
+
+function Sold({ sold, query }: { sold: SoldInYear[] } & Pick<TaxProps, 'query'>) {
+  return (
+    <>
+      <h2>Sold lots</h2>
+      {sold.map((one) => (
+        <details key={one.year} open={one.soFar}>
+          <summary>{yearTitle(one)}</summary>
+          {one.unknown > 0 && (
+            <p>
+              The gain is unknown for {one.unknown} of {one.rows.length} {one.rows.length === 1 ? 'lot' : 'lots'}.
+            </p>
+          )}
+          <Table<SoldInYear['rows'][number]>
+            fixed
+            query={query}
+            sections={[{ rows: one.rows }]}
+            total={null}
+            empty=""
+            columns={[
+              { key: 'symbol', title: 'Symbol', get: (lot) => lot.symbol },
+              { key: 'sold', title: 'Sold on', get: (lot) => lot.closed },
+              { key: 'acquired', title: 'Bought on', get: (lot) => lot.acquired ?? '—' },
+              { key: 'shares', title: 'Shares', format: 'number', get: (lot) => lot.quantity },
+              {
+                key: 'proceeds',
+                title: 'Proceeds',
+                format: 'dollars',
+                get: (lot) => figure(lot.proceeds, 'Exchange rate unavailable.'),
+              },
+              {
+                key: 'cost',
+                title: 'Cost',
+                format: 'dollars',
+                get: (lot) => figure(lot.cost, 'Cost or exchange rate unavailable.'),
+              },
+              {
+                key: 'gain',
+                title: 'Gain',
+                format: 'signed dollars',
+                phone: true,
+                get: (lot) => figure(lot.gain, 'Cost or proceeds unavailable.'),
+              },
+              { key: 'term', title: 'Term', get: termOf },
+            ]}
+          />
+        </details>
+      ))}
+      {sold.length ? rounded : <p>No sold lots.</p>}
+    </>
+  );
+}
+
 export default function Tax({ query, ...data }: TaxProps) {
-  const { years, leftOut, transactions, open, incomplete } = calculate(data);
+  const { years, sold, leftOut, transactions, open, incomplete } = calculate(data);
   const omitted = open.withoutCost + open.withoutPrice + open.withoutRate;
   const gains = [
     { name: 'Total', gain: open.total },
@@ -102,7 +158,7 @@ export default function Tax({ query, ...data }: TaxProps) {
         total={null}
         empty={!transactions.length ? 'No transactions.' : 'No income in the recorded transactions.'}
         columns={[
-          { key: 'year', title: 'Year', get: ({ year, soFar }) => (soFar ? `${year} so far` : String(year)) },
+          { key: 'year', title: 'Year', get: yearTitle },
           { key: 'short', title: 'Short-term gains', format: 'signed dollars', get: (row) => row.shortTerm },
           { key: 'long', title: 'Long-term gains', format: 'signed dollars', phone: true, get: (row) => row.longTerm },
           { key: 'dividends', title: 'Dividends', format: 'dollars', get: (row) => row.dividends },
@@ -126,6 +182,7 @@ export default function Tax({ query, ...data }: TaxProps) {
         A loss may not count if the same share was bought again within 30 days (a wash sale). That is not worked out
         here. The tax form of your broker decides.
       </p>
+      <Sold sold={sold} query={query} />
       <h2>Open gains</h2>
       {incomplete.length > 0 && (
         <p>
@@ -159,7 +216,7 @@ export default function Tax({ query, ...data }: TaxProps) {
         empty="No open lots."
         columns={[
           { key: 'symbol', title: 'Symbol', get: (lot) => lot.symbol },
-          { key: 'term', title: 'Term', get: (lot) => (lot.term === 'unknown' ? '—' : lot.term) },
+          { key: 'term', title: 'Term', get: termOf },
           { key: 'acquired', title: 'Bought on', get: (lot) => lot.acquired ?? '—' },
           { key: 'shares', title: 'Shares', format: 'number', get: (lot) => lot.quantity },
           {
@@ -183,7 +240,7 @@ export default function Tax({ query, ...data }: TaxProps) {
           },
         ]}
       />
-      <p>Each figure is rounded by itself, so the cents may not add up.</p>
+      {rounded}
       <Transactions transactions={transactions} query={query} />
     </>
   );
