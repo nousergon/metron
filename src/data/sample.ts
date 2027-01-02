@@ -63,18 +63,22 @@ function report(shares: number, earnings: number): Facts {
   ];
 }
 
-/** The lots of each account whose broker lists none. */
+/** The lots of each account whose broker lists none. Without `holdings` nothing says what is held. */
 export function ownLots(
   accounts: readonly string[],
   transactions: readonly Transaction[],
-  holdings: readonly { account: string; symbol: string; quantity: number; currency: string }[],
+  holdings?: readonly { account: string; symbol: string; quantity: number; currency: string }[],
 ) {
   const of = <T extends { account: string }>(rows: readonly T[], id: string) =>
     rows.filter((one) => one.account === id);
   return Object.fromEntries(
     accounts.map((id) => {
-      const rows = of(holdings, id).map((one) => ({ ...one, cost: null, value: null }));
-      const lists = { holdings: { complete: true, rows }, openLots: { complete: false, rows: [] }, closedLots: [] };
+      const rows = of(holdings ?? [], id).map((one) => ({ ...one, cost: null, value: null }));
+      const lists = {
+        holdings: { complete: holdings !== undefined, rows },
+        openLots: { complete: false, rows: [] },
+        closedLots: [],
+      };
       return [id, fromStatement({ ...lists, account: { id }, transactions: of(transactions, id) })];
     }),
   );

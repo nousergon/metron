@@ -67,8 +67,20 @@ const {
   answer,
 } = module.exports as typeof import('../src/features/tax/page.tsx') & typeof import('../src/features/tax/if-sold.tsx');
 
+/** The taxable accounts with only these transactions, and the lots that they make. */
+function withOnly(rows: readonly object[]) {
+  const { portfolio } = taxable();
+  const transactions = readTransactions(rows);
+  const today = transactions.filter(({ date }) => date <= '2030-01-02');
+  const lots = ownLots(Object.keys(portfolio.accounts), today);
+  const holdings = Object.values(lots)
+    .flatMap(({ open }) => open)
+    .map((lot) => ({ ...lot, cost: null }));
+  return { ...portfolio, transactions, lots, holdings };
+}
+
 function shown(transactions: readonly object[], query = {}) {
-  const portfolio = { ...taxable().portfolio, transactions: readTransactions(transactions) };
+  const portfolio = withOnly(transactions);
   return renderToStaticMarkup(createElement(Page, { market, portfolio, query })).replaceAll(/<[^>]*>/g, ' ');
 }
 
@@ -79,7 +91,7 @@ const buy = { ...own, symbol: 'ZQA', kind: 'buy', date: '2028-01-02', price: 30 
 function purchases(last: number, rows: readonly object[]) {
   return {
     market: { ...market, histories: {}, quotes: { ZQA: { day: '2030-01-02', last } } },
-    portfolio: { ...taxable().portfolio, transactions: readTransactions(rows) },
+    portfolio: withOnly(rows),
   };
 }
 
@@ -256,7 +268,7 @@ test('a sale that no purchase explains disappears without a word', () => {
     { ...own, kind: 'sell', date: '2029-03-01', symbol: 'ZQB', price: 50 },
     { account: 'ZQ1', kind: 'interest', date: '2029-03-02', amount: 5 },
   ]);
-  assert.match(text, /Incomplete transaction history for ZQB/);
+  assert.match(text, /Incomplete lot history for ZQB/);
   assert.match(text, /Left out because .* unknown: 2 sales or payments/);
   assert.match(text, /\$5\.00/);
 });
@@ -325,7 +337,8 @@ test('a transaction that was reported late is income of the day on which it coun
     { ...sale, kind: 'sell', date: '2028-12-29', price: 60 },
   ]);
   const counted = transactions.map((one) => ({ ...one, date: one.kind === 'sell' ? '2029-01-02' : one.date }));
-  const { portfolio } = choose({ ...sample.portfolio, transactions, counted }, [], restriction);
+  const lots = ownLots(['ZQ1'], transactions);
+  const { portfolio } = choose({ ...sample.portfolio, transactions, counted, lots }, [], restriction);
   same(calculate({ market, portfolio }).years, [{ year: 2028, shortTerm: 10 }]);
 });
 

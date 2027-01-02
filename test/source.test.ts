@@ -212,6 +212,40 @@ test('the page of a holding ignores the lots of its broker, or invents a sale', 
   same(await page(broker), { open: [{ account: 'ZQ One', cost: 30 }], sold: [] });
 });
 
+test('the tax page takes the lots of the transactions where the broker lists others, or the price of another listing', async (t) => {
+  const buy = { account: 'ZQ1', key: 'ZQT1', date: '2029-01-03', symbol: 'ZQA', currency: 'USD', price: 40 } as const;
+  const trades = [
+    { ...buy, kind: 'buy', quantity: 3 } as const,
+    { ...buy, key: 'ZQT2', kind: 'sell', date: '2030-01-02', quantity: 1 } as const,
+  ];
+  const broker = account('ZQ1', 'ZQ One', [row('ZQA', 2)], trades);
+  const own = account('ZQ2', 'ZQ Two', [row('ZQA', 2)], trades);
+  assert.ok(broker.statement);
+  const lot = { symbol: 'ZQA', currency: 'USD', acquired: '2028-01-03' };
+  const listed = { ...lot, quantity: 2, cost: 30 };
+  broker.statement.openLots = { complete: true, rows: [listed] };
+  const sold = { ...lot, key: 'ZQL1', closed: '2030-01-02', quantity: 1, cost: 15, proceeds: 40 };
+  broker.statement.closedLots = [sold];
+  for (const one of [broker, own]) Object.assign(one.account, { taxType: 'taxable' });
+  const folder = market(t);
+  const page = async (...stored: StoredAccount[]) => tax(await source(stored, { market: folder, now }));
+  // 2 shares at 50 less the broker's 30, and 40 less 15. By the transactions 2 x 50 - 2 x 40, and 40 - 40.
+  same(await page(broker), { open: { longTerm: 70, total: 70 }, years: [{ year: 2030, longTerm: 25 }], leftOut: 0 });
+  same(await page(own), { open: { shortTerm: 20, longTerm: 0 }, years: [{ year: 2030, shortTerm: 0 }], leftOut: 0 });
+  same(await page(broker, own), {
+    open: { shortTerm: 20, longTerm: 70 },
+    years: [{ year: 2030, longTerm: 25, shortTerm: 0 }],
+  });
+  // The broker doesn't say what the sale brought: it is left out and not a gain.
+  broker.statement.closedLots = [{ ...sold, proceeds: null }];
+  same(await page(broker), { years: [], leftOut: 1, sold: [{ unknown: 1, rows: [{ proceeds: null, gain: null }] }] });
+  // A sale that the broker lists without its lot is named, and in no year.
+  broker.statement.closedLots = [];
+  same(await page(broker), { years: [], leftOut: 1, incomplete: [{ account: 'ZQ One', symbol: 'ZQA' }] });
+  broker.statement.openLots.rows = [{ ...listed, currency: 'SEK' }];
+  same(await page(broker), { open: { known: false, withoutPrice: 1, lots: [{ value: null, gain: null }] } });
+});
+
 test('an index fund held in another currency lends its price to the dollar row of the fund', async (t) => {
   const folder = market(t);
   prices(folder, 'portfolio/DIA', [60, 70], 'SEK');

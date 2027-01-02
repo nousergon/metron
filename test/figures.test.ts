@@ -214,7 +214,8 @@ test('a command writes to the database, uses a quote or the clock, or leaves out
     ],
   );
   // Of the other pages only that they are there.
-  const elsewhere = /^(risk\.|attribution\.|gain\.|volatility|worst-|sharpe|sortino|return\.(money-weighted|year-of))/;
+  const elsewhere =
+    /^(tax\.|risk\.|attribution\.|gain\.|volatility|worst-|sharpe|sortino|return\.(money-weighted|year-of))/;
   assert.ok(lines.some(({ name }) => name === 'volatility.year'));
   const values = lines
     .filter((one) => !ofStock.includes(one) && !elsewhere.test(one.name))
