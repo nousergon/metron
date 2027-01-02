@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type PricesNowInput, pricesNow } from '../src/core/prices-now.ts';
+import { type PriceRow, type PricesNowInput, pricesNow } from '../src/core/prices-now.ts';
 import { values } from '../src/core/values.ts';
 import { answers, same } from './same.ts';
 
@@ -165,4 +165,44 @@ test('a symbol named __proto__ keeps its price in JSON and in values', () => {
     rates: {},
   });
   assert.equal(valued.total.value, 260);
+});
+
+test('a last close of zero or below is a price, so a holding is worth nothing and the next one rose without end', () => {
+  const [one, two, three] = ['2030-06-03', '2030-06-04', '2030-06-05'];
+  const priceOf = (rows: PriceRow[]) =>
+    pricesNow({ now: '2030-06-05T22:00:00Z', quotes: {}, histories: { ZQAA: rows }, indexHistory: rows });
+  for (const bad of [0, -5, Number.NaN]) {
+    const newest = priceOf([
+      { day: one, close: 40 },
+      { day: two, close: 50 },
+      { day: three, close: bad },
+    ]);
+    // The day without a price was a trading day all the same, so the price shows as that of an older day.
+    assert.equal(newest.day, three);
+    same(newest.prices.ZQAA, { last: 50, previous: 40, day: two });
+    const before = priceOf([
+      { day: three, close: 50 },
+      { day: two, close: bad },
+      { day: one, close: 40 },
+    ]);
+    same(before.prices.ZQAA, { last: 50, previous: null, day: three });
+    // The old price is that of another share after a split, and no price at all is none.
+    for (const change of [{ split: 2 }, { spin_off: 1.25 }]) {
+      const rows = [
+        { day: one, close: 40 },
+        { day: two, close: bad, ...change },
+      ];
+      assert.deepEqual(priceOf(rows).prices, {});
+      // Neither is a quote from before it, but one of that day or later is.
+      const quoted = (day: string) =>
+        pricesNow({
+          now: '2030-06-05T22:00:00Z',
+          quotes: { ZQAA: { last: 30, day, previous: 20 } },
+          histories: { ZQAA: rows.toReversed() },
+          indexHistory: rows,
+        }).prices.ZQAA?.last;
+      assert.deepEqual([one, two, three].map(quoted), [undefined, 30, 30]);
+    }
+    assert.deepEqual(priceOf([{ day: one, close: bad }]).prices, {});
+  }
 });

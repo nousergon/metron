@@ -88,19 +88,29 @@ function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-/** The newest row and the one before it, whatever the order. */
+/** A file may hold a close of zero or below. That is no price, so its day is a gap. */
+export function isPrice(value: number | null | undefined): value is number {
+  return Number.isFinite(value) && Number(value) > 0;
+}
+
+/**
+ * The newest row with a price and the one before it, whatever the order. None before it if that day is a gap. If the
+ * shares were split since, on the day `split`, there is none, because any price from before is that of another share.
+ */
 export function newestRows(rows: readonly PriceRow[] | undefined) {
   let newest: PriceRow | undefined;
   for (const row of rows ?? []) {
-    if (!newest || row.day > newest.day) newest = row;
+    if (isPrice(row.close) && (!newest || row.day > newest.day)) newest = row;
   }
   let before: PriceRow | undefined;
-  if (newest) {
-    for (const row of rows ?? []) {
-      if (row.day < newest.day && (!before || row.day > before.day)) before = row;
-    }
+  let split = '';
+  for (const row of rows ?? []) {
+    if (newest && row.day < newest.day && (!before || row.day > before.day)) before = row;
+    const isSplit = (row.split ?? 1) !== 1 || (row.spin_off ?? 1) !== 1;
+    if (isSplit && row.day > (newest?.day ?? '') && row.day > split) split = row.day;
   }
-  return { newest, before };
+  if (split) return { split };
+  return { newest, before: isPrice(before?.close) ? before : undefined };
 }
 
 function stateOf(
@@ -124,9 +134,9 @@ function stateOf(
 export function pricesNow(input: PricesNowInput): PricesNowResult {
   const nowMs = Date.parse(input.now);
   const { state, at, quote: indexQuote } = stateOf(input, nowMs);
-  const indexNewest = newestRows(input.indexHistory ?? undefined).newest;
   let day: string | null = typeof indexQuote?.day === 'string' ? indexQuote.day : null;
-  if (indexNewest && (day === null || indexNewest.day > day)) day = indexNewest.day;
+  // A day on which the index has no price was a trading day all the same.
+  for (const row of input.indexHistory ?? []) if (day === null || row.day > day) day = row.day;
 
   const symbols = new Set<string>();
   for (const symbol of Object.keys(input.quotes ?? {})) symbols.add(symbol);
@@ -134,8 +144,9 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
 
   const prices = new Map<string, PriceNow>();
   for (const symbol of symbols) {
-    const quote = own(input.quotes, symbol);
-    const { newest, before } = newestRows(own(input.histories, symbol));
+    const { newest, before, split = '' } = newestRows(own(input.histories, symbol));
+    const given = own(input.quotes, symbol);
+    const quote = given && given.day >= split ? given : undefined;
     let last: number;
     let previous: number | null;
     let priceDay: string;

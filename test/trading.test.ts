@@ -98,6 +98,34 @@ test('the month begins with an older close, misses a dividend, or has a figure w
   assert.equal(month(before, { ...first, dividend: NaN }, last), null);
 });
 
+test('one close of zero in a long history breaks every page that lists the holding', () => {
+  const rows = days(500);
+  const full = trading({ history: rows, index: rows });
+  const without = (at: number, close = 0) =>
+    trading({ history: rows.map((row, i) => (i === at ? { ...row, close } : row)), index: rows });
+  // A gap before all that a figure looks at changes nothing. Two follow the whole history, and so move by almost nothing.
+  const { rsi, macd, ...others } = without(5);
+  const { rsi: fullRsi, macd: fullMacd, ...fullOthers } = full;
+  assert.deepEqual(others, fullOthers);
+  assert.ok(Math.abs(Number(rsi) - Number(fullRsi)) < 1e-6 && Math.abs(Number(macd) - Number(fullMacd)) < 1e-6);
+  for (const bad of [0, -1]) {
+    const recent = { returnTwelveMonths: null, rangeLow: null, inRange: null, against50: null, beta: null };
+    same(without(490, bad), { ...recent, rsi: null, macd: null, dividendYield: 0 });
+    // They are back once enough days follow the gap, and never take the two days around it for one.
+    for (const [key, minimum] of [
+      ['rsi', 15],
+      ['macd', 35],
+    ] as const) {
+      const after = trading({ history: rows.slice(-minimum), index: rows })[key];
+      assert.ok(Number.isFinite(after), key);
+      assert.equal(without(499 - minimum, bad)[key], after);
+      assert.equal(without(500 - minimum, bad)[key], null);
+    }
+    const { volume, volumeAgainst20, ...last } = without(499, bad);
+    assert.ok(Object.values(last).every((value) => value === null));
+  }
+});
+
 test('a replaced collector file updates cached highs, lows and volume, including empty fields', async (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'trading-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
