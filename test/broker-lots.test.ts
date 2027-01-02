@@ -117,6 +117,12 @@ test('a sale is lost when the broker lists only its open or only its sold lots, 
   // Only the sold ones: whether the broker kept the same lots isn't known.
   const closed = [{ acquired: '2030-02-01', cost: 21, gain: 39 }];
   same(fromStatement(bought('2030-02-01')), { open: [left], closed, incomplete: unclear });
+  // A part of the open ones: the lot that the transactions would take is still there.
+  const part = {
+    complete: false,
+    rows: [{ symbol: 'ZQAA', currency: 'USD', acquired: '2030-01-01', quantity: 2, cost: 20 }],
+  };
+  same(fromStatement({ ...bought(), openLots: part }), { closed: [noLot], incomplete: unclear });
   // Only the open ones, and then both.
   const open = { complete: true, rows: [{ symbol: 'ZQAA', currency: 'USD', ...left }] };
   same(fromStatement({ ...bought(), openLots: open }), { from: 'broker', closed: [noLot], incomplete: unclear });
@@ -170,6 +176,9 @@ test('a sale of few shares disappears beside one of many, or the error of adding
     const [more] = closed.slice(listed.length);
     assert.equal(more?.quantity ?? null, missing);
   }
+  const small = [...sell(2_000_000), ...sell(0.000000001).map((one) => ({ ...one, price: 1 }))];
+  const closedLots = [{ ...lot, quantity: 2_000_000, proceeds: 60_000_000 }];
+  same(fromStatement({ ...input, transactions: small, closedLots }).closed[1], { proceeds: 0.000000001 });
   // The same where the transactions' own lots lose it.
   const buy = { ...sale, kind: 'buy', date: '2030-01-01' } as const;
   const bits = [32, 0.000000001].map((quantity) => ({ ...buy, quantity }));
