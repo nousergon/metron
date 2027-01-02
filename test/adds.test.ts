@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { adds, type Sum } from '../src/core/adds.ts';
 import { choose } from '../src/core/choice.ts';
@@ -10,6 +11,8 @@ test('a wrong sum is right, a right one is wrong, or one with an unknown part is
   assert.equal(sum(50, 20, 30), 'right');
   assert.equal(sum(50.004, 20, 30), 'right');
   assert.equal(sum(50.01, 20, 30), 'wrong');
+  assert.equal(sum(20.005, 20), 'wrong');
+  assert.equal(sum(19.995, 20), 'wrong');
   assert.equal(sum(20, 20, null), 'unknown');
   assert.equal(sum(null, 20), 'unknown');
   assert.equal(sum(NaN, 20), 'unknown');
@@ -19,6 +22,8 @@ test('a wrong sum is right, a right one is wrong, or one with an unknown part is
 test('the parts of a page are not its total, a page states none, or a part that is $1 off goes unseen', async () => {
   const names = Object.keys(sample.portfolio.accounts);
   for (const { name, accounts, adds: load } of features) {
+    const file = new URL(`../src/features/${name}/adds.ts`, import.meta.url);
+    assert.equal(!!load, existsSync(file), `${name} doesn't load its adds.ts`);
     if (!load) continue;
     const { default: sums } = await load();
     const stated: Sum[] = [];
@@ -37,4 +42,15 @@ test('the parts of a page are not its total, a page states none, or a part that 
       assert.deepEqual(off.map(adds), results.with(i, 'wrong'));
     }
   }
+});
+
+test('the total of the first page is right although an account lacks its cash', async () => {
+  const { portfolio } = sample;
+  const accounts = {
+    ...portfolio.accounts,
+    ZQ1: (portfolio.accounts.ZQ1 ?? []).map((one) => ({ ...one, cash: null })),
+  };
+  const sums = await features.find(({ name }) => name === 'holdings')?.adds?.();
+  const stated = sums?.default({ ...sample, ...choose({ ...portfolio, accounts }, []) });
+  assert.deepEqual(stated?.map(adds), ['unknown', 'right', 'right', 'unknown']);
 });
