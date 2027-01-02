@@ -127,7 +127,7 @@ test('one name stands for two figures, or a page for taxable accounts names figu
   });
 });
 
-test('the command writes to the database, uses a quote or the clock, or leaves out what is unknown', (t) => {
+test('a command writes to the database, uses a quote or the clock, or leaves out what is unknown or wrong', (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'figures-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   mkdirSync(join(folder, 'portfolio'));
@@ -181,15 +181,19 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
   const hook = `import { registerHooks } from 'node:module';
     registerHooks({ load(url, context, next) {
       if (url === ${resolve('../src/store/db.ts')}) return { format: 'module', shortCircuit: true, source: ${JSON.stringify(source)} };
+      if (url === ${resolve('../src/features/list.ts')} && process.env.ZQFEATURES) {
+        return { format: 'module', shortCircuit: true, source: process.env.ZQFEATURES };
+      }
       return next(url, context);
     } });`;
   const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url));
-  const args = ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, entry, 'figures'];
-  const run = (...options: string[]) =>
-    spawnSync(process.execPath, [...args, '--market', folder, ...options], {
+  const args = ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, entry];
+  const start = (command: string, options: string[], env = {}) =>
+    spawnSync(process.execPath, [...args, command, '--market', folder, ...options], {
       encoding: 'utf8',
-      env: { ...process.env, METRON_DATABASE_URL: 'ZQTEST' },
+      env: { ...process.env, METRON_DATABASE_URL: 'ZQTEST', ...env },
     });
+  const run = (...options: string[]) => start('figures', options);
   const { status, stdout, stderr } = run('--portfolio', 'ZQMAIN');
   const lines: NamedFigure[] = stdout
     .trimEnd()
@@ -254,4 +258,22 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
   for (const wrong of [[], ['--portfolio='], ['--portfolio', 'ZQMAIN', '--market', 'ZQOTHER']]) {
     assert.equal(run(...wrong).stderr, 'Error: figures arguments\n');
   }
+
+  const sums = start('adds-up', ['--portfolio', 'ZQMAIN']);
+  assert.deepEqual([sums.status, sums.stderr], [0, '']);
+  const { right, unknown: open, ...rest } = JSON.parse(sums.stdout);
+  assert.deepEqual(rest, { wrong: 0, names: {} });
+  assert.ok(right > 0 && open > 0);
+  const wrong = `export const features = [{ name: 'zq', adds: async () => ({ default: () => [
+    { name: 'one', total: 50, parts: [20, 20] }, { name: 'two', total: 40, parts: [20, 20] },
+  ] }) }];`;
+  const bad = start('adds-up', ['--portfolio', 'ZQMAIN'], { ZQFEATURES: wrong });
+  assert.deepEqual(
+    [bad.status, bad.stdout, bad.stderr],
+    [1, '{"right":3,"wrong":3,"unknown":0,"names":{"zq.one":3}}\n', ''],
+  );
+  const empty = start('adds-up', ['--portfolio', 'ZQMAIN'], { ZQFEATURES: 'export const features = [];' });
+  assert.deepEqual([empty.status, empty.stdout, empty.stderr], [1, '', 'Error: adds-up calculating\n']);
+  const nobody = start('adds-up', ['--portfolio', 'ZQNOBODY']);
+  assert.deepEqual([nobody.status, nobody.stdout, nobody.stderr], [1, '', 'Error: adds-up reading the portfolio\n']);
 });
