@@ -1,5 +1,5 @@
 import { old } from '../core/old.ts';
-import { isDay, marketDate } from './positions.ts';
+import { marketDate } from './positions.ts';
 
 type Input = {
   now: string;
@@ -11,7 +11,7 @@ type Input = {
 export function Notices({ now, freshness, accounts }: Input) {
   const { evening, accounts: behind } = old({
     today: marketDate.format(new Date(now)),
-    tradingDays: freshness.tradingDays.filter(isDay),
+    tradingDays: freshness.tradingDays,
     sharesAsOf: new Map(Object.entries(freshness.sharesAsOf)),
     evenings: new Map(Object.entries(accounts).map(([name, evenings]) => [name, evenings.map(({ day }) => day)])),
   });

@@ -180,3 +180,19 @@ test('results: a duplicate closing evening is rejected for both a period and a y
   assert.throws(() => overPeriod({ ...input, from: first.day, to: last.day }), /Duplicate observation day/);
   assert.throws(() => byYear(input), /Duplicate observation day/);
 });
+
+test('results: unknown money from outside is blamed on an earlier evening that failed for something else', () => {
+  const evening = (day: number, more: object = {}) => ({ ...first, day: `2030-01-0${day}`, ...more });
+  // The cash of January 3 doesn't add up, and the shares that came on January 4 have no value.
+  const observations = [evening(1), evening(3, { cash: 20 }), evening(5, { cash: 20, shares: { ZQAA: 6 } })];
+  const transactions = readTransactions([
+    { date: '2030-01-04', account: 'one', kind: 'transfer-in', symbol: 'ZQAA', quantity: 1 },
+  ]);
+  const over = (from: number, to: number) =>
+    overPeriod({ observations, transactions, from: `2030-01-0${from}`, to: `2030-01-0${to}` });
+  const outsideReason = '2030-01-04 shares transferred without market value';
+  same(over(1, 5), { reason: '2030-01-03 value does not add up', outsideReason });
+  same(over(1, 3), { reason: '2030-01-03 value does not add up', outsideReason: null });
+  same(over(3, 5), { outsideReason });
+  same(byYear({ observations, transactions }).years[0], { outsideReason });
+});

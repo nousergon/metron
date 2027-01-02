@@ -39,14 +39,16 @@ function readAccount(input: string) {
   const number = text('number');
   // As the broker writes it. Any other makes the id of an account that the broker doesn't have.
   if (!/^[A-Z0-9]+$/.test(number)) throw wrong('number');
-  const bare = (value: string) =>
-    value
-      .normalize('NFKC')
-      .toUpperCase()
-      .replace(/[^\p{L}\p{N}]/gu, '');
+  /** Whether its characters are there in their order, whatever stands between them. */
+  const holdsNumber = (value: string) => {
+    let found = 0;
+    // Taken apart, so that an accent doesn't hide the letter under it.
+    for (const one of value.normalize('NFKD').toUpperCase()) if (one === number[found]) found++;
+    return found === number.length;
+  };
   const stored = (field: 'portfolio' | 'name') => {
     const value = text(field);
-    if (bare(value).includes(number)) throw wrong(field);
+    if (holdsNumber(value)) throw wrong(field);
     return value;
   };
   return { source, number, portfolio: stored('portfolio'), name: stored('name'), taxType };

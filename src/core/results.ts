@@ -21,6 +21,8 @@ export type PeriodResult = {
   to: string;
   start: number | null;
   outsideMoney: number;
+  /** Which of that money or those shares has no known value in dollars, or null. Apart from `reason`. */
+  outsideReason: string | null;
   gain: number | null;
   end: number | null;
   costs: number | null;
@@ -162,6 +164,7 @@ export function overPeriod(input: PeriodInput): PeriodResult | null {
     to,
     start,
     outsideMoney,
+    outsideReason: account.days.find((day) => day.outsideReason !== null)?.outsideReason ?? null,
     gain: account.gain,
     end,
     costs: account.costs,

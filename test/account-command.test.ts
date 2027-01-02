@@ -69,6 +69,8 @@ test('the sync doesn’t know an added account, or a second run loses what is st
     [{ name: 'Flex ZQ0001' }, 'name'],
     [{ portfolio: 'zq-00 01' }, 'portfolio'],
     [{ name: 'ZQ０００1' }, 'name'],
+    [{ name: 'ZxQ0№0y0 1' }, 'name'],
+    [{ portfolio: 'Z\u0301Q0001' }, 'portfolio'],
     [{ taxType: undefined }, 'taxType'],
     [{ taxType: 'ZQWRONG' }, 'taxType'],
     [{ source: 'ZQWRONG' }, 'source'],
