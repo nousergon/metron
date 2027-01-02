@@ -52,7 +52,7 @@ test('ten days count without the end of a month, a missed evening is skipped, or
   assert.equal(until('2028-04-28').monthEnd, false);
 });
 
-test('a figure of one side alone is no difference, or a later explanation does not count', async (t) => {
+test('a figure of one side alone is no difference, a live one is, or a later explanation does not count', async (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'streak-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   mkdirSync(join(folder, 'portfolio'));
@@ -75,6 +75,7 @@ test('a figure of one side alone is no difference, or a later explanation does n
       ('2028-05-02', 'ZQMAIN', 'ZQ One', 'value', '', 'both', true),
       ('2028-05-02', 'ZQMAIN', 'ZQ One', 'cost', '', 'other', null),
       ('2028-05-03', 'ZQMAIN', 'ZQ One', 'cost', '', 'both', true),
+      ('2028-05-04', 'ZQMAIN', 'ZQ One', 'live.value', '', 'both', false),
       ('2028-05-04', 'ZQOTHER', 'ZQ One', 'cost', '', 'both', true);`);
   const count = (portfolio: string) => countStreak(db, { market: folder, portfolio });
   const before = await count('ZQMAIN');

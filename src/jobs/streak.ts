@@ -14,10 +14,10 @@ export async function countStreak(db: Db, { market, portfolio }: { market: strin
   if (!(await db.query('select 1 from account where portfolio = $1 limit 1', [portfolio])).rows.length) {
     throw new Error('Unknown portfolio');
   }
-  // A figure that only one side has is a difference.
+  // A figure that only one side has is a difference. Those of an open market are no evening.
   const { rows } = await db.query<Compared>(
     `select day, account, name, bool_and(same is true) as same, bool_or(side = 'both') as compared
-     from figure where portfolio = $1 group by day, account, name`,
+     from figure where portfolio = $1 and not starts_with(name, 'live.') group by day, account, name`,
     [portfolio],
   );
   const known = await explanations(db);
