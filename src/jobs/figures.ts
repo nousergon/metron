@@ -18,15 +18,12 @@ type Feature = {
   }>;
 };
 
-/** Every feature's named figures of the last evening: of all accounts together, and of each one as if chosen alone. */
+/** Every feature's named figures: of all accounts together, and of each one as if chosen alone. */
 export async function figures(
   features: readonly Feature[],
   portfolio: string,
   data: Rest & { portfolio: Parameters<typeof choose>[0] },
 ): Promise<NamedFigure[]> {
-  const day = data.portfolio.indexHistory.at(-1)?.day;
-  // The evening of the last close, on the same day in New York. Without quotes, only closes are left.
-  const evening = { ...data, market: { ...data.market, now: `${day}T23:00:00Z`, quotes: {}, indexQuote: null } };
   const result: NamedFigure[] = [];
   for (const { accounts, named } of features) {
     if (!named) continue;
@@ -36,7 +33,7 @@ export async function figures(
       // A page for taxable accounts has no figures of another one.
       if (account !== null && !choice.selected.length) continue;
       const { holdings, portfolio: chosen, history } = choice;
-      for (const one of name({ ...evening, holdings, portfolio: chosen, history }, account)) {
+      for (const one of name({ ...data, holdings, portfolio: chosen, history }, account)) {
         result.push({ portfolio, account: account ?? 'all', ...one });
       }
     }

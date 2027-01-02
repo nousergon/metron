@@ -1,28 +1,32 @@
 import { resourceUsage } from 'node:process';
 import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
-import { source } from './data/source.ts';
+import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
+import { failed, sync } from './jobs/sync.ts';
 import { open } from './store/db.ts';
 import { load } from './store/portfolio.ts';
 import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
-const verb = process.argv[2];
-const command = verb === 'evening' || verb === 'figures' ? verb : 'take-in';
+const needs = { evening: 'market', figures: 'market,portfolio', sync: '', 'take-in': '' };
+const verb = process.argv[2] ?? '';
+const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
 const started = performance.now();
 let at = 'arguments';
 try {
-  const { positionals, values } = parseArgs({
+  const { positionals, tokens, values } = parseArgs({
     allowPositionals: true,
     options: { market: { type: 'string' }, portfolio: { type: 'string' } },
+    tokens: true,
   });
+  // Each option once, and none that is empty or of another command.
+  const given = tokens.flatMap((one) => (one.kind === 'option' ? [one.name] : []));
   const { market = '', portfolio = '' } = values;
-  const given = Object.entries(values).flatMap(([name, value]) => (value ? [name] : []));
-  const needed = { evening: 'market', figures: 'market,portfolio', 'take-in': '' }[command];
-  if (positionals.join() !== command || given.sort().join() !== needed) throw new Error();
+  if (positionals.join() !== command || given.sort().join() !== needs[command]) throw new Error();
+  if (Object.values(values).includes('')) throw new Error();
   at = 'database connection';
   const url = process.env.METRON_DATABASE_URL;
   if (!url) throw new Error();
@@ -33,7 +37,7 @@ try {
       at = 'reading the portfolio';
       const stored = await load(db, portfolio);
       at = 'reading the market';
-      const data = await source(stored, { market, now: new Date().toISOString() });
+      const data = await source(stored, { market });
       at = 'calculating';
       lines = await figures(features, portfolio, data);
     } else {
@@ -43,6 +47,10 @@ try {
         const counts = await recordEvening(db, market);
         const milliseconds = Math.round(performance.now() - started);
         lines = [{ ...counts, milliseconds, peakMb: resourceUsage().maxRSS / 1024 }];
+      } else if (command === 'sync') {
+        const counts = await sync(db, process.env);
+        if (counts.failure) process.exitCode = 1;
+        lines = [counts];
       } else {
         at = 'standard input';
         const input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
@@ -62,8 +70,10 @@ try {
     console.error(JSON.stringify({ figures: lines.length, unknown }));
   }
 } catch (error) {
-  console.error(
-    error instanceof TakeInError || error instanceof EveningJobError ? error.message : `Error: ${command} ${at}`,
-  );
+  if (command === 'sync') console.log(JSON.stringify(failed(at)));
+  else {
+    const named = [TakeInError, EveningJobError, SnapshotError].some((kind) => error instanceof kind);
+    console.error(named ? (error as Error).message : `Error: ${command} ${at}`);
+  }
   process.exitCode = 1;
 }

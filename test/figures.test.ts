@@ -14,16 +14,20 @@ import { features } from '../src/features/list.ts';
 import { figures } from '../src/jobs/figures.ts';
 import type { Figure } from '../src/parts/table.tsx';
 
+// What `source` gives without a time.
+const evening = {
+  ...sample,
+  market: { ...sample.market, quotes: {}, indexQuote: null, now: '2029-12-31T23:00:00Z' },
+};
 const key = ({ account, name, subject }: Omit<NamedFigure, 'portfolio' | 'value'>) =>
   JSON.stringify([account, name, subject]);
 
 test('a figure of the holdings page is missing from the named figures, rounded, or under the wrong account', async () => {
-  const lines = await figures(features, 'ZQMAIN', sample);
+  const lines = await figures(features, 'ZQMAIN', evening);
   const found = new Map(lines.map((one) => [key(one), one]));
-  const market = { ...sample.market, quotes: {}, indexQuote: null, now: '2029-12-31T18:00:00-05:00' };
   function page(accounts: string[]) {
     const { holdings, history } = choose(sample.portfolio, accounts);
-    return calculate({ ...sample, holdings, history, market });
+    return calculate({ ...evening, holdings, history });
   }
   const { sections, total, returns } = page([]);
   const seen: string[] = [];
@@ -67,7 +71,7 @@ test('a return of the holdings alone passes for that of the account, whose own i
   const last = evenings.at(-1);
   assert.ok(last);
   const accounts = { ...sample.portfolio.accounts, [first]: [...evenings.slice(0, -1), { ...last, cash: { USD: 1 } }] };
-  const lines = await figures(features, 'ZQMAIN', { ...sample, portfolio: { ...sample.portfolio, accounts } });
+  const lines = await figures(features, 'ZQMAIN', { ...evening, portfolio: { ...sample.portfolio, accounts } });
   const returns = lines.filter(({ account, name }) => account === first && /^return.*month$/.test(name));
   assert.deepEqual(
     returns.map(({ name, value }) => [name, typeof value]),
@@ -117,8 +121,7 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
     const bytes = parquetWriteBuffer({ columnData, kvMetadata: [{ key: 'collector', value: collector }] });
     writeFileSync(join(folder, `portfolio/${symbol}.parquet`), new Uint8Array(bytes));
   }
-  const quote = { last: 60, day: '2030-01-04', previous: 50, previous_day: days[1], currency: 'USD' };
-  writeFileSync(join(folder, 'quotes.json'), JSON.stringify({ quotes: { ZQA: { ...quote, at: null } } }));
+  writeFileSync(join(folder, 'quotes.json'), 'no quotes can be read');
 
   const account = { portfolio: 'ZQMAIN', taxType: null };
   const row = { symbol: 'ZQA', quantity: 1.5, cost: 60, currency: 'USD', value: null };
@@ -159,12 +162,12 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
     } });`;
   const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url));
   const args = ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, entry, 'figures'];
-  const run = (portfolio: string) =>
-    spawnSync(process.execPath, [...args, '--market', folder, '--portfolio', portfolio], {
+  const run = (...options: string[]) =>
+    spawnSync(process.execPath, [...args, '--market', folder, ...options], {
       encoding: 'utf8',
       env: { ...process.env, METRON_DATABASE_URL: 'ZQTEST' },
     });
-  const { status, stdout, stderr } = run('ZQMAIN');
+  const { status, stdout, stderr } = run('--portfolio', 'ZQMAIN');
   assert.equal(stderr, '{"figures":36,"unknown":18}\n');
   assert.equal(status, 0);
   const lines: NamedFigure[] = stdout
@@ -205,6 +208,9 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
     'all value  95',
   ]);
   assert.ok(lines.every(({ portfolio, value, reason }) => portfolio === 'ZQMAIN' && (value !== null || reason)));
-  const none = run('ZQNOBODY');
+  const none = run('--portfolio', 'ZQNOBODY');
   assert.deepEqual([none.status, none.stdout, none.stderr], [1, '', 'Error: figures reading the portfolio\n']);
+  for (const wrong of [[], ['--portfolio='], ['--portfolio', 'ZQMAIN', '--market', 'ZQOTHER']]) {
+    assert.equal(run(...wrong).stderr, 'Error: figures arguments\n');
+  }
 });
