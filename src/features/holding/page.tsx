@@ -3,7 +3,7 @@ import { Chart } from '../../parts/chart.tsx';
 import { type Column, figure, type Row } from '../../parts/figures.ts';
 import leverage from '../../parts/leverage.ts';
 import position from '../../parts/position.ts';
-import { writeFigure } from '../../parts/table.tsx';
+import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
 import trading, { dividendYield } from '../../parts/trading.ts';
@@ -12,6 +12,14 @@ import { calculate, ranges, sharpeRow } from './calculate.ts';
 import type { HoldingProps } from './feature.ts';
 
 const reportGroups = [valuation, leverage, accounting];
+
+/** What is compared with the other holdings of the sector. */
+const besides = [
+  ...[...valuation.columns, ...leverage.columns].filter(({ key }) =>
+    ['pe', 'evToEbitda', 'debtToEquity'].includes(key),
+  ),
+  { ...dividendYield, title: 'Dividend yield at last close' },
+].map((column) => ({ ...column, phone: column.key !== 'debtToEquity' }));
 
 function complete(value: Row['value'] | undefined) {
   return typeof value === 'object' && !value.reported ? figure(null, value.reason) : value;
@@ -178,6 +186,32 @@ export default function Holding({ query, ...data }: HoldingProps) {
         </>
       )}
       {position && report(position)}
+      {result.sector && (
+        <section>
+          <h2>Same sector: {result.sector.name}</h2>
+          <Table<Row>
+            fixed
+            query={query}
+            sections={[{ rows: result.sector.rows }]}
+            total={null}
+            empty=""
+            columns={[
+              {
+                key: 'name',
+                title: 'Symbol',
+                get: ({ name, description }) => name + (description ? ` ${description}` : ''),
+                detail: ({ name }) =>
+                  name !== symbol && (
+                    <a href={`?${queryParams({ symbol: name, ...selection(query) })}`} aria-label={`View ${name}`}>
+                      View{' '}
+                    </a>
+                  ),
+              },
+              ...besides,
+            ]}
+          />
+        </section>
+      )}
       <h2>Lots</h2>
       {result.incomplete && <p>Incomplete lot history.</p>}
       {lots('Open', open)}
