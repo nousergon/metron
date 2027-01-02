@@ -204,6 +204,21 @@ test('a sale without a known cost has a gain of 0, or a phone hides what a sale 
   );
 });
 
+test('a lot without a day of purchase has a dash that says nothing', () => {
+  const data = purchases(5, [
+    { ...own, symbol: 'ZQB', kind: 'transfer-in', date: '2028-01-02', quantity: 2 },
+    { ...sell, symbol: 'ZQB', date: '2029-02-01', quantity: 1 },
+  ]);
+  const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+  const open = html.indexOf('>Open lots<');
+  for (const part of [html.slice(html.indexOf('>Sold lots<'), html.indexOf('>Open gains<')), html.slice(open)]) {
+    // Each stands in the row, and once more in the details that a phone opens.
+    for (const reason of ['The day of purchase is unknown.', 'Unknown without the day of purchase.'])
+      assert.ok(part.includes(`aria-label="—: unavailable"><span>—</span></summary>${reason}</details>`), reason);
+    assert.doesNotMatch(part, /<span>—<\/span><\/(td|dd)>/);
+  }
+});
+
 test('a phone hides the open gain or leaves out the purchase details', () => {
   const html = renderToStaticMarkup(createElement(Page, { ...purchases(40, [buy]), query: {} }));
   const table = html.slice(html.indexOf('>Open lots<'));
@@ -236,7 +251,8 @@ test('lots without a cost, price or exchange rate appear as zero or vanish from 
   assert.match(html, /Left out of the totals: 3 lots. Missing cost: 1. Missing price: 1. Missing exchange rate: 1/);
   assert.equal(
     html.slice(html.indexOf('>Open lots<')).match(/<td><details><summary aria-label="—: unavailable"/g)?.length,
-    3,
+    // Each gain, and the term of the lot that was transferred.
+    4,
   );
 });
 
