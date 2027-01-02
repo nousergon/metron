@@ -30,6 +30,7 @@ const formats = {
   compact: new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }),
   ratio: new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
   number: new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 }),
+  'two digits': new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }),
   dollars: new Intl.NumberFormat('en-US', { ...dollars, signDisplay: 'negative' }),
   'signed dollars': new Intl.NumberFormat('en-US', { ...dollars, signDisplay: 'exceptZero' }),
   percent: new Intl.NumberFormat('en-US', {

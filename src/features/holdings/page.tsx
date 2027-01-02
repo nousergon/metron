@@ -6,10 +6,10 @@ import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
+import { atClose } from '../../parts/trading.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { groups } from './groups/list.ts';
-import { atClose } from './groups/trading.ts';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
   return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
