@@ -193,6 +193,15 @@ test('a last close of zero or below is a price, so a holding is worth nothing an
         { day: two, close: bad, ...change },
       ];
       assert.deepEqual(priceOf(rows).prices, {});
+      // Neither is a quote from before it, but one of that day or later is.
+      const quoted = (day: string) =>
+        pricesNow({
+          now: '2030-06-05T22:00:00Z',
+          quotes: { ZQAA: { last: 30, day, previous: 20 } },
+          histories: { ZQAA: rows.toReversed() },
+          indexHistory: rows,
+        }).prices.ZQAA?.last;
+      assert.deepEqual([one, two, three].map(quoted), [undefined, 30, 30]);
     }
     assert.deepEqual(priceOf([{ day: one, close: bad }]).prices, {});
   }

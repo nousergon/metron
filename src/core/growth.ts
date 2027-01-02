@@ -78,10 +78,27 @@ function lastRowOnOrBefore(rows: readonly PriceRow[], day: string): number {
   return found;
 }
 
+/** The rows with a price, each with the dividends and splits of the days before it that have none. */
+function withPrice(rows: readonly PriceRow[]): PriceRow[] {
+  const priced: PriceRow[] = [];
+  let shares = 1;
+  let dividends = 0;
+  for (const row of rows) {
+    const more = (row.split ?? 1) * (row.spin_off ?? 1);
+    shares *= more;
+    dividends = dividends / more + (row.dividend ?? 0);
+    if (!(row.close > 0)) continue;
+    priced.push({ day: row.day, close: row.close, split: shares, dividend: dividends });
+    shares = 1;
+    dividends = 0;
+  }
+  return priced;
+}
+
 /** An index's line, with dividends, from 100 on its first asked day that has a close. */
 export function indexLine({ index, days }: IndexLineInput): { line: LinePoint[] } {
   if (days.length === 0) return { line: [] };
-  const rows = index.filter((row) => row.close > 0).toSorted((a, b) => a.day.localeCompare(b.day));
+  const rows = withPrice(index.toSorted((a, b) => a.day.localeCompare(b.day)));
   const changes = dayReturns({ rows }, { dividends: true });
   const line: LinePoint[] = [];
   let value: number | null = null;

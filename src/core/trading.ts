@@ -162,7 +162,8 @@ export function trading({ history, index }: Input) {
   const { closes, volumes, rangeHigh, rangeLow, dividends } = adjusted(history, base);
   const before = closes.at(-21);
   const now = closes.at(-1) ?? null;
-  const known = now === null ? [] : closes.filter((close) => close !== null);
+  // These two go from one day to the next, so they begin after the newest gap.
+  const known = closes.slice(closes.lastIndexOf(null) + 1).filter((close) => close !== null);
   return {
     returnToday: dayReturn(history, history.length - 1, true),
     returnMonth: returnThisMonth(history),

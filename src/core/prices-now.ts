@@ -94,8 +94,8 @@ export function isPrice(value: number | null | undefined): value is number {
 }
 
 /**
- * The newest row with a price and the one before it, whatever the order. None if the shares were split since, because
- * the price is then that of another share. None before it if that day is a gap.
+ * The newest row with a price and the one before it, whatever the order. None before it if that day is a gap. If the
+ * shares were split since, on the day `split`, there is none, because any price from before is that of another share.
  */
 export function newestRows(rows: readonly PriceRow[] | undefined) {
   let newest: PriceRow | undefined;
@@ -103,11 +103,13 @@ export function newestRows(rows: readonly PriceRow[] | undefined) {
     if (isPrice(row.close) && (!newest || row.day > newest.day)) newest = row;
   }
   let before: PriceRow | undefined;
+  let split = '';
   for (const row of rows ?? []) {
-    if (!newest) break;
-    if (row.day > newest.day && (row.split ?? 1) * (row.spin_off ?? 1) !== 1) return {};
-    if (row.day < newest.day && (!before || row.day > before.day)) before = row;
+    if (newest && row.day < newest.day && (!before || row.day > before.day)) before = row;
+    const isSplit = (row.split ?? 1) !== 1 || (row.spin_off ?? 1) !== 1;
+    if (isSplit && row.day > (newest?.day ?? '') && row.day > split) split = row.day;
   }
+  if (split) return { split };
   return { newest, before: isPrice(before?.close) ? before : undefined };
 }
 
@@ -142,8 +144,9 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
 
   const prices = new Map<string, PriceNow>();
   for (const symbol of symbols) {
-    const quote = own(input.quotes, symbol);
-    const { newest, before } = newestRows(own(input.histories, symbol));
+    const { newest, before, split = '' } = newestRows(own(input.histories, symbol));
+    const given = own(input.quotes, symbol);
+    const quote = given && given.day >= split ? given : undefined;
     let last: number;
     let previous: number | null;
     let priceDay: string;

@@ -59,3 +59,18 @@ test('growth: a close of zero or less is a day without a close', () => {
     ],
   });
 });
+
+test('growth: a split or a dividend on a day without a close is lost, so the shares seem to have halved', () => {
+  const days = ['2030-01-02', '2030-01-04'];
+  const over = (gap: object, next: object = {}) =>
+    indexLine({
+      index: [row, { ...row, day: '2030-01-03', close: 0, ...gap }, { ...row, day: '2030-01-04', close: 200, ...next }],
+      days,
+    }).line.at(-1)?.value ?? null;
+  same(over({ split: 2 }), 100);
+  same(over({ spin_off: 2 }), 100);
+  same(over({ split: 2, dividend: 20 }), 110);
+  // The dividend was paid on shares of which each is now two.
+  same(over({ dividend: 40 }, { split: 2, dividend: 20 }), 120);
+  assert.throws(() => over({ split: 0 }), /return/);
+});
