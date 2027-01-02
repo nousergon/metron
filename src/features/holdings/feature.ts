@@ -10,5 +10,4 @@ export default {
   uses,
   page: () => import('./page.tsx'),
   named: () => import('./named.ts'),
-  adds: () => import('./adds.ts'),
 } satisfies Feature<Source>;

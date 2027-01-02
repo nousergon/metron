@@ -94,7 +94,7 @@ test('a return of the holdings alone passes for that of the account, whose own i
   assert.ok(last);
   const accounts = { ...sample.portfolio.accounts, [first]: [...evenings.slice(0, -1), { ...last, cash: { USD: 1 } }] };
   const lines = await figures(features, 'ZQMAIN', { ...evening, portfolio: { ...sample.portfolio, accounts } });
-  const returns = lines.filter(({ account, name }) => account === first && /^return\..*month$/.test(name));
+  const returns = lines.filter(({ account, name }) => account === first && /^return.*month$/.test(name));
   assert.deepEqual(
     returns.map(({ name, value }) => [name, typeof value]),
     [

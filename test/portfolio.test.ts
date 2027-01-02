@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
-import { accountReturn } from '../src/core/account-return.ts';
-import { choose } from '../src/core/choice.ts';
-import { sample } from '../src/data/sample.ts';
 import type { Evening, Statement } from '../src/data/statement.ts';
 import { parsers } from '../src/store/db.ts';
 import { load } from '../src/store/portfolio.ts';
@@ -112,42 +109,4 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
 
   await assert.rejects(load(db, 'ZQNONE'), { message: 'The portfolio has no accounts' });
   assert.equal((await load(db, 'ZQOTHER')).length, 1, 'the error left its transaction open');
-});
-
-test('a price that comes late is a loss of one day and a gain of the next', async (t) => {
-  const db = new PGlite({ parsers });
-  t.after(() => db.close());
-  await upgrade(db);
-  const shares = { ZQA: 1, ZQF: 1 };
-  const evening = { type: 'evening', account: 'ZQ2', cost: 50, cash: 9, shares };
-  const rows = [
-    { ...evening, day: '2030-01-29', value: 90 },
-    { ...evening, day: '2030-01-30', value: 50 },
-    { ...evening, day: '2030-01-31', value: 90 },
-  ];
-  await takeIn(db, [statement, ...rows].map((row) => JSON.stringify(row)).join('\n'));
-  await db.exec(`update evening set without_price = case day when '2030-01-30' then '{ZQF}' when '2030-01-31' then '{}' end
-    ::text[]`);
-  const [stored] = await load(db, 'ZQMAIN');
-  const evenings = stored?.evenings ?? [];
-  assert.deepEqual(
-    evenings.map(({ holdings, cash, shares: held }) => [holdings, cash, held]),
-    [90, null, 90].map((value) => [value, 9, shares]),
-  );
-
-  const { portfolio } = choose(
-    {
-      ...sample.portfolio,
-      accounts: { ZQ: evenings.map((one) => ({ ...one, cash: { USD: one.cash ?? NaN } })) },
-      taxTypes: { ZQ: 'taxable' },
-      holdings: [],
-      transactions: [],
-    },
-    [],
-  );
-  const { days } = accountReturn({ observations: portfolio.observations, transactions: [], ratesByDay: {} });
-  assert.deepEqual(
-    days.map((one) => one.return),
-    [0],
-  );
 });

@@ -5,7 +5,7 @@ import { monthsBefore } from '../../core/periods.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { ratios } from '../../core/ratios.ts';
 import { compounded, returnThisYear } from '../../core/trading.ts';
-import { figure, ratio, sumFigure } from '../../parts/figures.ts';
+import { ratio, sumFigure } from '../../parts/figures.ts';
 import position from '../../parts/position.ts';
 import { heading, isDay, valuation, weight } from '../../parts/positions.ts';
 import todayGroup from '../../parts/today.ts';
@@ -61,9 +61,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const symbol = held[0]?.symbol ?? book.closed[0]?.symbol ?? book.incomplete[0]?.symbol;
   if (!symbol) return null;
   const sections = byAccountRows(holdings, history, data.freshness);
-  const known = sections.every((one) => one.sharesKnown);
-  const value = known ? sumFigure(sections.flatMap((one) => one.rows)) : figure(null, 'Shares unavailable.');
-  const total = { name: 'Total', value };
+  const total = { name: 'Total', value: sumFigure(sections.flatMap((one) => one.rows)) };
   const accounts = sections.flatMap(({ account, rows, stale }) =>
     rows
       .filter((row) => row.price !== undefined && row.name === symbol)

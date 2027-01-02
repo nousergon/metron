@@ -42,7 +42,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, unknown, returns, movers, funds, sections, total } = calculate(data, mode);
+  const { status, returns, movers, funds, sections, total } = calculate(data, mode);
   const held = data.holdings.length > 0;
 
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
@@ -59,12 +59,6 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
-      {unknown.length > 0 && (
-        <p>
-          Nobody knows yet what {unknown.join(', ')} {unknown.length > 1 ? 'hold' : 'holds'}, so the figures of today
-          leave {unknown.length > 1 ? 'them' : 'it'} out.
-        </p>
-      )}
       {held && (
         <dl aria-label="Account summary" className="metron-table">
           {(
@@ -121,7 +115,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           ...(all ? [] : group.columns),
         ]}
         groups={all ? groups : undefined}
-        empty={unknown.length ? 'No known holdings.' : 'No holdings.'}
+        empty="No holdings."
       />
       {held && (
         <section>
@@ -159,7 +153,6 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
             },
             price,
             { ...dayPercent, title: 'Today' },
-            atClose('returnMonth', 'This month at last close'),
             atClose('returnYear', 'This year at last close', 'percent', true),
             atClose('returnTwelveMonths', 'Twelve months at last close'),
           ]}

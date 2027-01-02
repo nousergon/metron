@@ -63,13 +63,7 @@ function compared({ portfolio, market }: Omit<AttributionProps, 'query'>, from: 
   // The evening had a broker's value for some that have no close. What still has none there makes the part smaller.
   const valued = holdings.reduce((sum, { value }) => sum + value, 0);
   const covered = result && (result.covered * valued) / Math.max(valued, evening?.holdings ?? 0);
-  const counted = (result?.stocks ?? []).flatMap(({ symbol, points }) => {
-    const one = holdings.find((holding) => holding.symbol === symbol);
-    return one && one.return !== null ? [{ symbol, value: one.value, return: one.return, points }] : [];
-  });
-  const whole = counted.reduce((sum, { value }) => sum + value, 0);
-  const stocks = counted.map(({ value, ...one }) => ({ ...one, share: value / whole }));
-  return { missing, withoutValue, held: holdings.length + withoutValue.length, covered, result, stocks };
+  return { missing, withoutValue, held: holdings.length + withoutValue.length, covered, result };
 }
 
 export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof typeof spans = defaultSpan) {
@@ -83,7 +77,7 @@ export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof t
   const { result, ...rest } =
     members && period
       ? compared(data, period.from, period.to)
-      : { missing: [], withoutValue: [], held: 0, covered: null, result: null, stocks: [] };
+      : { missing: [], withoutValue: [], held: 0, covered: null, result: null };
   const sectors = (result?.sectors ?? []).map((one) => ({
     name: one.sector,
     ours: one.ours,
@@ -106,4 +100,3 @@ export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof t
 }
 
 export type Sector = ReturnType<typeof calculate>['sectors'][number];
-export type Stock = ReturnType<typeof calculate>['stocks'][number];

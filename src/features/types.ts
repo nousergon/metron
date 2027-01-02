@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import type { Sum } from '../core/adds.ts';
 import type { AccountRestriction, choose } from '../core/choice.ts';
 import type { NamedFigure } from '../core/compare.ts';
 import type { ValuesInput } from '../core/values.ts';
@@ -28,8 +27,6 @@ export type Feature<K extends keyof Data = keyof Data> = {
   accounts?: AccountRestriction;
   uses: readonly K[];
   page: () => Promise<{ default: Page<Props<K>> }>;
-  /** The totals that the page shows with their parts, each under a name without an account or a symbol. */
-  adds?: () => Promise<{ default: (data: Pick<Data, K>) => Sum[] }>;
   /** Names for the figures of one account, or of all together when `account` is null. */
   named?: () => Promise<{
     default: (data: Pick<Data, K>, account: string | null) => Omit<NamedFigure, 'portfolio' | 'account'>[];

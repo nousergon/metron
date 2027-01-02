@@ -17,5 +17,4 @@ Being built. Needs Node 24 or newer.
 3. Export the page component as default in `page.tsx`. The frame reads `?accounts=…` and filters holdings, transactions and evenings for you, with combined evenings in `portfolio.observations`. Set `accounts: "taxable"` in `feature.ts` to limit the choice on that page.
 4. Add `(await import('./{name}/feature.ts')).default,` to `src/features/list.ts`. List order sets the menu and the first page opens at `/`.
 5. To compare the feature's figures with another program's, add `named.ts`, which gives the results of its `calculate.ts` names that stay, and load it in `feature.ts` as `named`.
-6. To have the page's totals checked, add `adds.ts`, which gives each total of its `calculate.ts` with its parts, and load it in `feature.ts` as `adds`.
-7. Run `npm run check`, then `npm run start:web` and visit `http://localhost:3000/{name}`.
+6. Run `npm run check`, then `npm run start:web` and visit `http://localhost:3000/{name}`.

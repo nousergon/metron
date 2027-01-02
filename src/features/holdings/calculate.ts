@@ -3,7 +3,7 @@ import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
 import type { ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
-import { figure, missingRow, type Row, sumFigure } from '../../parts/figures.ts';
+import { figure, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import { groups } from './groups/list.ts';
@@ -71,10 +71,8 @@ export function calculate(
   }
 
   // The prices and the evenings can both lag the actual market date.
-  const chosen = byAccountRows(holdings, history, freshness);
-  const valued = chosen.filter((one) => one.sharesKnown);
-  const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
-  const accounts = new Set(chosen.map((one) => one.account));
+  const valued = byAccountRows(holdings, history, freshness);
+  const accounts = new Set(valued.map((one) => one.account));
   const { recorded = history.accounts } = history;
   let previousTotal: number | null = 0;
   let sections = valued.map(({ account, rows, stale }) => {
@@ -91,14 +89,8 @@ export function calculate(
   const all = sections.flatMap(({ heading, rows }) =>
     rows.map((row, index) => ({ ...row, name: `${heading.name}: ${row.name}`, cash: index === rows.length - 1 })),
   );
-  // The total says whom it leaves out, so no number of it passes for everything.
-  const left = unknown.map((name) => missingRow(name, 'Shares unavailable.'));
-  const subtotal = (cash: boolean) => sumFigure([...all.filter((row) => row.cash === cash), ...left]);
-  const total = {
-    ...heading('Total', [...all, ...left], previousTotal),
-    holdings: subtotal(false),
-    cash: subtotal(true),
-  };
+  const subtotal = (cash: boolean) => sumFigure(all.filter((row) => row.cash === cash));
+  const total = { ...heading('Total', all, previousTotal), holdings: subtotal(false), cash: subtotal(true) };
   const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
   const bySymbol = Map.groupBy(held, (row) => row.name);
   const symbols = Array.from(bySymbol, ([name, rows]) => {
@@ -145,8 +137,6 @@ export function calculate(
   }
   return {
     status,
-    /** The accounts that nothing here counts, except the returns, which come from the evenings. */
-    unknown,
     funds: marketFunds(symbols),
     sections,
     total,

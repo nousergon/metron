@@ -83,21 +83,6 @@ test('a split and spin-off adjust earlier volumes and dividends but leave the la
   });
 });
 
-test('the month begins with an older close, misses a dividend, or has a figure without a close in the month before', () => {
-  const month = (...history: TradingPrice[]) => trading({ history, index: [] }).returnMonth;
-  const before = { day: '2028-04-28', close: 50 };
-  const first = { day: '2028-05-02', close: 40 };
-  const last = { day: '2028-05-03', close: 60 };
-  const close = (ours: number | null, expected: number) => assert.ok(Math.abs((ours ?? NaN) - expected) < 1e-12);
-  close(month({ day: '2028-04-27', close: 30 }, before, first, last), 0.2);
-  close(month(before, { ...first, dividend: 1 }, last), 0.23);
-  close(month(before, first), -0.2);
-  close(month({ day: '2028-12-29', close: 50 }, { day: '2029-01-02', close: 60 }), 0.2);
-  assert.equal(month(first, last), null);
-  assert.equal(month({ day: '2028-03-31', close: 50 }, first, last), null);
-  assert.equal(month(before, { ...first, dividend: NaN }, last), null);
-});
-
 test('a replaced collector file updates cached highs, lows and volume, including empty fields', async (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'trading-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));

@@ -75,10 +75,8 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
          currency
        from lot where ${ours} and closed is not null order by closed, key`,
     );
-    // Without the price of one holding the evening's sum is too low. An evening of another program doesn't say (null).
     const evenings = await rows<Of<Evening>>(
-      `select account, day, case when cardinality(without_price) > 0 then null else value end as holdings, cash, shares
-       from evening where ${ours} order by day`,
+      `select account, day, value as holdings, cash, shares from evening where ${ours} order by day`,
     );
     await db.query('commit');
 

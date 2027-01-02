@@ -60,43 +60,6 @@ test('the page leaves unsaid what its figures count, or what they leave out', ()
   assert.match(page, /The index's shares are those of 2029-12-31, because older ones aren't kept/);
 });
 
-test('the points of the stocks do not add up to the difference at the top, as figures or as they are written', () => {
-  for (const span of Object.keys(spans) as (keyof typeof spans)[]) {
-    const { result, stocks } = calculate(data, span);
-    assert.ok(result && stocks.length > 2);
-    close(
-      stocks.reduce((all, one) => all + one.points, 0),
-      result.difference,
-    );
-    close(
-      stocks.reduce((all, one) => all + one.share, 0),
-      1,
-    );
-    for (const one of stocks) close(one.share * (one.return - result.index), one.points);
-    assert.deepEqual(
-      stocks,
-      stocks.toSorted((a, b) => b.points - a.points),
-    );
-  }
-  const page = text(data);
-  assert.match(page, /Difference from the S&P 500 \+1\.34% .* Total \+1\.34% 100\.0%/);
-  assert.match(page, /SPY did 1\.56 points worse than .* Against SPY, the difference would be that much higher\./);
-});
-
-test('a small difference between SPY and the sectors is told, or a larger one is not', () => {
-  const at = (price: number) => {
-    const indexHistory = (data.market.indexHistory ?? []).map((row) =>
-      row.day === '2029-12-31' ? { ...row, close: price } : row,
-    );
-    return { ...data, market: { ...data.market, indexHistory } };
-  };
-  const first = data.market.indexHistory?.find(({ day }) => day === '2029-11-30')?.close;
-  const index = calculate(data).result?.index;
-  assert.ok(first && index);
-  assert.doesNotMatch(text(at(first * (1.0049 + index))), /SPY did/);
-  assert.match(text(at(first * (1.0051 + index))), /SPY did 0\.51 points better .* that much lower\./);
-});
-
 /** The data with other prices of one symbol. */
 function priced(symbol: string, change: (row: { day: string; close: number }) => object | null): Input {
   const rows = (data.market.histories?.[symbol] ?? []).flatMap((row) => (change(row) as typeof row | null) ?? []);

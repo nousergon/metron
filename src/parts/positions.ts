@@ -103,9 +103,7 @@ export function valuation(
       const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
       rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
       const day = staleDay?.(account);
-      // Only a complete list, which has a day, says that an account holds nothing.
-      const sharesKnown = held.length > 0 || !freshness || own(freshness.sharesAsOf, account) !== undefined;
-      return { account, rows, stale: day && `Stale shares as of ${day}`, sharesKnown };
+      return { account, rows, stale: day && `Stale shares as of ${day}` };
     });
   }
   return { today, securityRows, byAccountRows };
