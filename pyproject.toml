@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "krepis>=0.59.410",
     # Each release brings its own installer.
-    "nousergon-lib[github-app]==0.124.533",
+    "nousergon-lib[github-app]==0.124.657",
 ]
 
 [project.scripts]
@@ -32,4 +32,4 @@ tag_regex = '^metron-version/(?P<version>\d+\.\d+\.\d+)$'
 describe_command = ["git", "describe", "--tags", "--long", "--match", "metron-version/*"]
 
 [dependency-groups]
-release = ["nousergon-lib==0.124.533"]
+release = ["nousergon-lib==0.124.657"]
