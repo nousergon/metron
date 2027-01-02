@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { accountReturn, together } from '../src/core/account-return.ts';
+import type { Transaction } from '../src/core/transactions.ts';
 import { readTransactions } from '../src/core/transactions.ts';
 import { answers, same } from './same.ts';
 
@@ -93,6 +94,32 @@ test('rounding allows one cent and one millionth of a share, plus floating point
   assert.equal(balanced(10.01, 5.000001), true);
   assert.equal(balanced(10.010000001, 5), false);
   assert.equal(balanced(10, 5.0000010001), false);
+});
+
+test('the order of the rows of one day, or a rounding error, decides whether two evenings add up', () => {
+  const trade = (kind: 'buy' | 'sell', quantity: number, price: number) =>
+    ({ account: 'one', currency: 'USD', date: '2030-01-02', symbol: 'ZQAA', kind, quantity, price }) as Transaction;
+  const split = (account: string, ratio = 2): Transaction => {
+    return { account, currency: 'USD', date: '2030-01-02', symbol: 'ZQAA', kind: 'split', ratio };
+  };
+  // The cash and the shares of both evenings. What is missing is always as much as may be.
+  for (const [cash, shares, cashAfter, sharesAfter, ...rows] of [
+    [100, 0, 0.01, 2, trade('buy', 1, 8.21), trade('buy', 1, 91.79)],
+    [8_000_000, 0, 0.01, 200_000, trade('buy', 100_000, 20.0000006), trade('buy', 100_000, 59.9999994)],
+    [10.01, 0, 0.01, 1, ...[0.33333337, 0.33333337, 0.33333326].map((part) => trade('buy', part, 10.01))],
+    [0, 100, 100, 0.000001, trade('sell', 0.02, 1), trade('sell', 99.98, 1)],
+    [50, 5, 40, 11, split('one'), trade('buy', 1, 10)],
+    // Two splits of one account are the same two for the other, which lists only one of them.
+    [0, 5, 0, 20, split('one'), split('one'), split('two')],
+  ] as const) {
+    const observations = [
+      { day: '2030-01-01', holdings: 0, cash, shares: { ZQAA: shares } },
+      { day: '2030-01-03', holdings: 0, cash: cashAfter, shares: { ZQAA: sharesAfter } },
+    ];
+    for (const transactions of [rows, rows.toReversed()]) {
+      assert.equal(accountReturn({ observations, transactions }).days[0]?.addsUp, true, JSON.stringify(transactions));
+    }
+  }
 });
 
 test('a period needs two distinct evenings', () => {
