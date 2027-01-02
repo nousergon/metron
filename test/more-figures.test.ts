@@ -9,6 +9,7 @@ import { sample } from '../src/data/sample.ts';
 import { features } from '../src/features/list.ts';
 import { calculate } from '../src/features/performance/calculate.ts';
 import { calculate as tax } from '../src/features/tax/calculate.ts';
+import income from '../src/features/tax/named.ts';
 import { figures } from '../src/jobs/figures.ts';
 
 const { outputFiles } = buildSync({
@@ -91,8 +92,9 @@ test('income of a year is under another name, or an account that is not taxable 
   const taxable = Object.entries(sample.portfolio.taxTypes).flatMap(([name, type]) => (type === 'taxable' ? name : []));
   for (const account of [null, ...taxable]) {
     const { portfolio } = choose(sample.portfolio, account === null ? [] : [account], 'taxable');
-    const { years } = tax({ ...sample, portfolio });
+    const { years, leftOut } = tax({ ...sample, portfolio });
     assert.ok(years.length > 0);
+    assert.equal(take(`${account ?? 'all'} income.left-out`).value, leftOut);
     for (const row of years) {
       const of = (name: string) => take(`${account ?? 'all'} income.${name} ${row.year}`).value;
       assert.deepEqual(
@@ -102,4 +104,10 @@ test('income of a year is under another name, or an account that is not taxable 
     }
   }
   assert.deepEqual([...lines.keys()], []);
+});
+
+test('a year whose only sale has no known cost disappears without a word', () => {
+  const sale = { account: 'ZQ1', kind: 'sell', date: '2029-02-01', symbol: 'ZQA', quantity: 1, price: 50 } as const;
+  const { portfolio } = choose({ ...sample.portfolio, transactions: [{ ...sale, currency: 'USD' }] }, [], 'taxable');
+  assert.deepEqual(income({ ...sample, portfolio }), [{ name: 'income.left-out', subject: null, value: 1 }]);
 });
