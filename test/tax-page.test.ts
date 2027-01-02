@@ -125,7 +125,7 @@ test('a transaction lacks its amount or has another currency, or its links lose 
   const html = renderToStaticMarkup(createElement(Page, { market, portfolio, query }));
   const part = html.slice(html.indexOf('>Transactions<'));
   const cells = [...part.matchAll(/<tr><th scope="row">.*?<\/tr>/g)].map(([row]) =>
-    [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) => cell?.replace(/<[^>]+>/g, '')),
+    [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) => cell?.replace(/<[^>]+>/g, ' ').trim()),
   );
   assert.deepEqual(cells.slice(0, 6), [
     ['Exchange', '', 'ZQ1', '', '', '90.00 SEK', '', '$9.00'],
@@ -137,6 +137,34 @@ test('a transaction lacks its amount or has another currency, or its links lose 
   ]);
   assert.match(part, /href="\?accounts=ZQ1&amp;accounts=ZQ2&amp;page=2#transactions">Older/);
   assert.doesNotMatch(part, />Newer/);
+});
+
+test('money from a retirement account is missing in the income, or anything else of that account is there', () => {
+  const withdrawal = { account: 'ZQ3', kind: 'withdrawal', amount: 50 } as const;
+  const more = [
+    { ...withdrawal, date: '2029-08-01', currency: 'SEK' },
+    { ...withdrawal, date: '2029-08-02', currency: 'EUR' },
+    { ...withdrawal, date: '2030-02-01', currency: 'USD' },
+    { ...withdrawal, account: 'ZQ1', date: '2029-08-03', currency: 'USD' },
+  ];
+  const transactions = [...sample.portfolio.transactions, ...more];
+  const page = (taxType: 'deferred' | 'free', accounts: string[] = []) => {
+    const taxTypes = { ...sample.portfolio.taxTypes, ZQ3: taxType };
+    return calculate({
+      market,
+      portfolio: choose({ ...sample.portfolio, taxTypes, transactions }, accounts, restriction).portfolio,
+    });
+  };
+  const free = page('free');
+  const deferred = page('deferred');
+  const [year, ...older] = free.years;
+  // 100 in dollars, and 50 kronor at 0.1. The one in euros has no rate.
+  same(deferred.years, [{ ...year, distributions: 105, total: (year?.total ?? Number.NaN) + 105 }, ...older]);
+  assert.equal(year?.distributions, 0);
+  assert.equal(deferred.leftOut, free.leftOut + 1);
+  assert.equal(page('deferred', ['ZQ2']).years[0]?.distributions, 105);
+  assert.deepEqual(deferred, { ...free, years: deferred.years, leftOut: deferred.leftOut });
+  assert.ok(!free.transactions.some(({ account }) => account === 'ZQ3'));
 });
 
 test('a transaction that was reported late is income of the day on which it counts for returns', () => {

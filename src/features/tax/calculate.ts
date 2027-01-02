@@ -21,13 +21,15 @@ export function transactionPage(
 
 /** The accounts are the taxable ones, which the frame has chosen. */
 export function calculate({ market, portfolio }: Input) {
+  const { ratesByDay, deferredWithdrawals = [] } = portfolio;
   const { today } = valuation(market, pricesNow(market));
-  const transactions = portfolio.transactions.filter((one) => one.date <= today);
+  const past = ({ date }: { date: string }) => date <= today;
+  const transactions = portfolio.transactions.filter(past);
   const { closed, incomplete } = lots(transactions);
   const { years, leftOut } = income({
-    transactions,
-    ratesByDay: portfolio.ratesByDay,
-    taxDeferredAccounts: [],
+    transactions: [...transactions, ...deferredWithdrawals.filter(past)],
+    ratesByDay,
+    taxDeferredAccounts: deferredWithdrawals.map((one) => one.account),
     closed,
   });
   // More was sold than the transactions explain: `lots` then has none of the sales of that symbol.

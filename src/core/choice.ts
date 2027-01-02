@@ -90,6 +90,10 @@ export function choose(
       observations,
       accounts: Object.fromEntries(aligned.map(({ name, evenings }) => [name, evenings])),
       taxTypes: Object.fromEntries(Object.entries(taxTypes).filter(([name]) => chosen.includes(name))),
+      /** Taxed as income, whichever accounts are chosen. */
+      deferredWithdrawals: portfolio.transactions.filter(
+        (one) => one.kind === 'withdrawal' && taxTypes[one.account] === 'deferred',
+      ),
     },
     history: {
       ratesByDay,
