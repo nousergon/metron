@@ -17,7 +17,7 @@ for (const one of cases) {
 }
 
 const balance = {
-  concept: 'us-gaap:DebtCurrent',
+  concept: 'us-gaap:LongTermDebtNoncurrent',
   unit: 'USD',
   end: '2030-12-31',
   value: 5,
@@ -36,6 +36,43 @@ test('a balance and a share count exactly 200 days old need neither a year of ea
       leverage: { debt: 5 },
       reasons: { eps: "the company doesn't report it" },
     });
+  }
+});
+
+test('a part of the debt or of the cash passes for all of it', () => {
+  const debts: [Record<string, number>, number | null][] = [
+    [{ DebtCurrent: 15 }, null],
+    [{ LongTermDebtCurrent: 10, CommercialPaper: 5 }, null],
+    [{ LongTermDebtNoncurrent: 80 }, 80],
+    [{ LongTermDebtNoncurrent: 80, LongTermDebtCurrent: 10, ShortTermBorrowings: 5, CommercialPaper: 4 }, 95],
+    [{ LongTermDebtNoncurrent: 80, LongTermDebtCurrent: 10, DebtCurrent: 15 }, 95],
+    [{ LongTermDebtAndCapitalLeaseObligations: 80, DebtCurrent: 15, LongTermDebt: 90 }, 95],
+    [{ LongTermDebt: 90 }, 90],
+    [{ LongTermDebt: 90, LongTermDebtCurrent: 10, CommercialPaper: 5 }, 95],
+    [{ LongTermDebt: 90, CommercialPaper: 5, DebtCurrent: 15 }, 95],
+    [{ LongTermDebt: 90, LongTermDebtCurrent: 10, DebtCurrent: 15 }, 95],
+    [{ LongTermDebt: 90, DebtCurrent: 15 }, null],
+    [{ LongTermDebt: 90, DebtCurrent: 0 }, 90],
+  ];
+  const cash = { ...balance, concept: 'us-gaap:CashAndCashEquivalentsAtCarryingValue', value: 20 };
+  const own = { ...shares, end: balance.end, value: 10 };
+  for (const [values, debt] of debts) {
+    const rows = Object.entries(values).map(([name, value]) => ({ ...balance, concept: `us-gaap:${name}`, value }));
+    const { leverage, valuation, reasons } = company({ facts: [...rows, cash, own], price: 2 });
+    const about = JSON.stringify(values);
+    assert.equal(leverage.debt, debt, about);
+    assert.equal(leverage.netDebt, debt === null ? null : debt - 20, about);
+    assert.equal(valuation.enterpriseValue, debt, about);
+    assert.equal(reasons.debt, debt === null ? "the company doesn't report it" : undefined, about);
+  }
+  for (const name of [
+    'AvailableForSaleSecuritiesDebtSecuritiesCurrent',
+    'DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent',
+  ]) {
+    const held = { ...balance, concept: `us-gaap:${name}`, value: 30 };
+    assert.equal(company({ facts: [cash, held] }).leverage.cash, 50);
+    const known = { ...held, concept: 'us-gaap:ShortTermInvestments', value: 40 };
+    assert.equal(company({ facts: [cash, held, known] }).leverage.cash, 60);
   }
 });
 
