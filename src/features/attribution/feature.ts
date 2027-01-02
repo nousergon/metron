@@ -9,4 +9,5 @@ export default {
   title: 'Attribution',
   uses,
   page: () => import('./page.tsx'),
+  named: () => import('./named.ts'),
 } satisfies Feature<Source>;

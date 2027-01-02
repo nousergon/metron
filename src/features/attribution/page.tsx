@@ -5,31 +5,9 @@ import type { AttributionProps } from './feature.ts';
 
 const share = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-function Missing({ all }: { all: ReturnType<typeof calculate> }) {
-  const { members, period, missing, held } = all;
-  if (!members) return <p>There are no figures, because there is no list of the index's members.</p>;
-  if (!period) return <p>There are no figures, because there are no two evenings after days of trading.</p>;
-  const between = `${period.from} to ${period.to}`;
-  if (missing.length) {
-    return (
-      <p>
-        There are no figures, because these have no price for each day from {between}: {missing.join(', ')}.
-      </p>
-    );
-  }
-  if (!held) return <p>No holdings on {period.from}.</p>;
-  return (
-    <p>
-      There are no figures from {between}. They need a stock with a sector and prices, no share that was sold short, and
-      a sector for each member of the index.
-    </p>
-  );
-}
-
 export default function Attribution({ query, ...data }: AttributionProps) {
   const chosen = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
-  const all = calculate(data, chosen);
-  const { period, result, sectors, total, withoutValue, covered } = all;
+  const { period, result, reason, sectors, total, withoutValue, covered } = calculate(data, chosen);
   return (
     <>
       <h1>Attribution</h1>
@@ -44,7 +22,7 @@ export default function Attribution({ query, ...data }: AttributionProps) {
           );
         })}
       </nav>
-      {!result && <Missing all={all} />}
+      {reason && <p>{reason}</p>}
       {result && period && (
         <>
           <p>

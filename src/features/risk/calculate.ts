@@ -83,6 +83,11 @@ export function calculate({ holdings, market, history, freshness }: Omit<RiskPro
     ofRisk: share,
     market,
   }));
+  let reason = result ? null : 'There are no figures, because no holding is left to measure.';
+  if (missing.length) {
+    reason = `There are no figures, because these have no price on each of the last ${tradingDays} trading days: ${missing.join(', ')}.`;
+  }
+  if (!holdings.length) reason = 'No holdings.';
   const accounts = Object.keys(history.recorded ?? history.accounts);
   const staleDay = staleShares(freshness, marketDate.format(new Date(market.now)));
   return {
@@ -98,8 +103,10 @@ export function calculate({ holdings, market, history, freshness }: Omit<RiskPro
     withoutValue,
     withoutPrices,
     leftOutShare: all === 0 ? 0 : left / all,
-    result,
+    result: holdings.length ? result : null,
     holdings: brings.sort((a, b) => b.ofRisk - a.ofRisk),
+    /** Why there is no result. */
+    reason,
   };
 }
 
