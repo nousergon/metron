@@ -842,8 +842,11 @@ test('a held index fund uses the same live price and day percent but keeps retur
   );
   const html = render(data).split('<table')[2];
   assert.ok(html);
-  assert.match(html, /Fund \(index tracked\).*This year at last close.*Twelve months at last close/);
-  assert.match(html, /SPY \(S&amp;P 500\).*\$55\.00.*\+10\.0%.*\+25\.0%.*\+150\.0%/);
+  assert.match(
+    html,
+    /Fund \(index tracked\).*This month at last close.*This year at last close.*Twelve months at last close/,
+  );
+  assert.match(html, /SPY \(S&amp;P 500\).*\$55\.00.*\+10\.0%.*—.*\+25\.0%.*\+150\.0%/);
   assert.match(html, /DIA \(Dow\).*?—.*?—.*?—.*?—.*?SPY/);
   assert.match(html, /ONEQ \(Nasdaq Composite\).*QQQ \(Nasdaq 100\).*IWM \(Russell 2000\)/);
 });
