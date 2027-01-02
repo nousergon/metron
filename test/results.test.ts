@@ -131,6 +131,27 @@ test('results: ratesByDay is accepted and the input is not changed', () => {
   assert.deepEqual(input, before);
 });
 
+for (const kind of ['buy', 'sell', 'transfer-in', 'transfer-out']) {
+  test(`results: holdings alone use the rate on the day of a ${kind}`, () => {
+    const from = first.day;
+    const date = '2030-01-02';
+    const to = '2030-01-03';
+    const shares = kind === 'sell' || kind === 'transfer-out' ? 9 : 11;
+    const observations = [
+      { day: from, holdings: 50, cash: null, shares: { ZQAA: 10 } },
+      { day: to, holdings: shares * 5, cash: null, shares: { ZQAA: shares } },
+    ];
+    const value = kind.startsWith('transfer') ? { marketValue: 50 } : { price: 50 };
+    const transactions = readTransactions([
+      { date, account: 'one', kind, symbol: 'ZQAA', quantity: 1, currency: 'SEK', ...value },
+    ]);
+    const input = { observations, transactions, from, to };
+    const ratesByDay = { SEK: { [date]: 0.1, [to]: 0.2 } };
+    assert.equal(overPeriod({ ...input, ratesByDay })?.holdingsAlone, 0);
+    assert.equal(overPeriod({ ...input, ratesByDay: { SEK: { [to]: 0.2 } } })?.holdingsAlone, null);
+  });
+}
+
 test('results: a zero purchase price uses the amount less fees for holdings alone', () => {
   const opening = { ...first, cash: 22 };
   const last = { ...first, day: '2030-01-31', holdings: 120, cash: 0, shares: { ZQAA: 6 } };
