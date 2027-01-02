@@ -11,17 +11,19 @@ type Statement = {
   transactions: readonly Transaction[];
 };
 type Amounts = Map<string, number>;
-type Held = { shares: Amounts; cash: Amounts };
+type Held = { shares: Amounts; cash: Amounts; divided: Set<string> };
 
-/** What is left of shares after that many divisions and sums is no share. */
-const NOTHING = 1e-6;
+/** No broker lists finer parts of a share. Rounding to them takes away what sums of binary fractions leave. */
+const exact = (amount: number) => Math.round(amount * 1e9) / 1e9;
+/** A broker rounds what a split gives, so what is left of a divided share is less than this. */
+const REST = 1e-6;
 
 function add(amounts: Amounts, name: string, amount: number) {
-  amounts.set(name, (amounts.get(name) ?? 0) + amount);
+  amounts.set(name, exact((amounts.get(name) ?? 0) + amount));
 }
 
 /** Takes back what a transaction did. An amount that nobody knows makes the cash no number from there on. */
-function undo(one: Transaction, { shares, cash }: Held) {
+function undo(one: Transaction, { shares, cash, divided }: Held) {
   switch (one.kind) {
     case 'buy':
     case 'reinvest':
@@ -48,6 +50,7 @@ function undo(one: Transaction, { shares, cash }: Held) {
       break;
     case 'split':
       shares.set(one.symbol, (shares.get(one.symbol) ?? 0) / one.ratio);
+      divided.add(one.symbol);
       break;
     case 'transfer-in':
       add(shares, one.symbol, -one.quantity);
@@ -67,18 +70,20 @@ export function heldOn({ day: last, holdings, cash, transactions }: Statement, d
     .sort((a, b) => b.date.localeCompare(a.date) || first(b) - first(a));
   // What came before the first transaction isn't in the list, also if nothing is left when all are taken back.
   const since = past.at(-1)?.date ?? last;
-  const held: Held = { shares: new Map(), cash: new Map() };
+  const held: Held = { shares: new Map(), cash: new Map(), divided: new Set() };
   for (const { symbol, quantity } of holdings.rows) add(held.shares, symbol, quantity);
   for (const { currency, amount } of cash ?? []) add(held.cash, currency, amount);
 
-  const result = new Map<string, Held | null>(days.map((day) => [day, null]));
+  const result = new Map<string, Omit<Held, 'divided'> | null>(days.map((day) => [day, null]));
   if (!holdings.complete || cash === null) return result;
   let next = 0;
   for (const day of days.filter((one) => one >= since && one <= last).sort((a, b) => b.localeCompare(a))) {
     for (let one = past[next]; one && one.date > day; one = past[++next]) undo(one, held);
     if (![...held.cash.values(), ...held.shares.values()].every(Number.isFinite)) break;
     result.set(day, {
-      shares: new Map([...held.shares].filter(([, quantity]) => Math.abs(quantity) >= NOTHING)),
+      shares: new Map(
+        [...held.shares].filter(([symbol, quantity]) => Math.abs(quantity) >= (held.divided.has(symbol) ? REST : 1e-9)),
+      ),
       cash: new Map(held.cash),
     });
   }

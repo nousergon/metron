@@ -72,6 +72,16 @@ test('a split of a day is taken back before the purchases of that day', () => {
   }
 });
 
+test('a small part of a share is lost, or sums and a split leave one that nobody has', () => {
+  const small = statement({ ZQA: 1.000001, ZQB: 0.0000001 }, { USD: 0 }, deposit, buy(friday, 1));
+  assert.deepEqual(held(small)[1]?.[0], { ZQA: 0.000001, ZQB: 0.0000001 });
+  const sums = statement({ ZQA: 0.3 }, { USD: 0 }, deposit, buy(friday, 0.1), buy(friday, 0.2));
+  assert.deepEqual(held(sums)[1]?.[0], {});
+  // Ten shares came from 3.333333, as the broker wrote it.
+  const split = on(friday, { kind: 'split', symbol: 'ZQA', ratio: 3 });
+  assert.deepEqual(held(statement({ ZQA: 10 }, { USD: 0 }, deposit, buy(thursday, 3.333333), split))[0]?.[0], {});
+});
+
 test('a day that nobody can know is given as one without shares or cash', () => {
   // Nothing is left before the first deposit, and still nobody knows that nothing was there.
   const five = { ...deposit, date: friday, amount: 5 } as Transaction;
