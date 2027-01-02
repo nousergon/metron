@@ -38,10 +38,12 @@ test('a deposit counts as a return, or the reader does not know the list', () =>
   assert.deepEqual(counts, { returns: 1, unknown: 0 });
 });
 
-test('a day without a known return is a zero, or hides in the return of several days', () => {
+test('a day without a known return is a zero, hides in the return of several days, or is a loss that the reader refuses', () => {
   const last = [{ start: '2028-03-03', end: '2028-03-04', return: 0.5, estimated: false }];
   const cases: Portfolio['accounts'][] = [
     { ZQ1: evenings(10, null, 20, 30) },
+    { ZQ1: evenings(10, 0, 20, 30) },
+    { ZQ1: evenings(10, -5, 20, 30) },
     { ZQ1: evenings(10, 10, 20, 30), ZQ2: evenings(10, '-', 20, 30) },
     { ZQ1: evenings(10, 10, 20, 30).map((one, i) => (i === 1 ? { ...one, cash: null } : one)) },
   ];

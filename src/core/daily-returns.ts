@@ -16,6 +16,8 @@ export function dailyReturns({ portfolio: { observations }, history }: Choice) {
     const start = observations[i]?.day;
     // An evening in between has an unknown value, or only some of the accounts have it.
     if (start === undefined || value === null || evenings.some((day) => start < day && day < end)) return [];
+    // The reader refuses a whole list with a loss of everything or more, which a fee on the last money can make.
+    if (!Number.isFinite(value) || value <= -1) return [];
     return [{ start, end, return: value, estimated: false }];
   });
   return {
