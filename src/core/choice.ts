@@ -111,7 +111,10 @@ export function choose(
     },
     history: {
       ratesByDay,
+      /** For returns: each on the day on which it counts. */
       transactions: counted?.filter(included) ?? transactions,
+      /** Where those differ, for income, lots and sales: all of them, each on its own day. */
+      ...(counted && { reported: transactions }),
       accounts: inDollars(aligned, true),
       /** With the evenings that other accounts lack: what each account was worth last, not a history to add up. */
       recorded: inDollars(

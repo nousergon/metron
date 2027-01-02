@@ -54,9 +54,8 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const { holdings, history, market } = data;
   const { today, byAccountRows } = valuation(market, pricesNow(market));
   const held = holdings.filter((one) => one.symbol === query.symbol);
-  const trades = history.transactions.filter(
-    (one) => 'symbol' in one && one.symbol === query.symbol && one.date <= today,
-  );
+  const { reported = history.transactions } = history;
+  const trades = reported.filter((one) => 'symbol' in one && one.symbol === query.symbol && one.date <= today);
   const book = lots(trades);
   const symbol = held[0]?.symbol ?? book.closed[0]?.symbol ?? book.incomplete[0]?.symbol;
   if (!symbol) return null;

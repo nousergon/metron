@@ -6,7 +6,10 @@ import { type TestContext, test } from 'node:test';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 import { source } from '../src/data/source.ts';
 import type { Statement } from '../src/data/statement.ts';
+import { calculate as accounts } from '../src/features/accounts/calculate.ts';
+import { calculate as holding } from '../src/features/holding/calculate.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
+import { calculate as tax } from '../src/features/tax/calculate.ts';
 import type { Data } from '../src/features/types.ts';
 import type { StoredAccount } from '../src/store/portfolio.ts';
 import { same } from './same.ts';
@@ -119,11 +122,10 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
   assert.deepEqual(data.portfolio.accounts['ZQ Two']?.[0]?.cash, { USD: 10 });
   assert.equal(data.history.transactions[0]?.date, '2030-01-03');
   assert.equal(data.portfolio.transactions[0]?.date, '2030-01-02');
-  assert.deepEqual([data.portfolio.members, data.reports], [null, {}]);
-  assert.deepEqual(data.freshness, {
-    tradingDays: days,
-    sharesAsOf: { 'ZQ One  old': '2030-01-03', 'ZQ Two': '2030-01-03' },
-  });
+  assert.equal(data.portfolio.members, null);
+  assert.deepEqual(Object.keys(data.reports), []);
+  assert.deepEqual(data.freshness.tradingDays, days);
+  assert.deepEqual({ ...data.freshness.sharesAsOf }, { 'ZQ One  old': '2030-01-03', 'ZQ Two': '2030-01-03' });
 });
 
 test('a price or quote in another currency values a holding', async (t) => {
@@ -133,7 +135,69 @@ test('a price or quote in another currency values a holding', async (t) => {
   const stored = [account('ZQ1', 'ZQ One', [row('ZQC', 2, { value: 60 })])];
   const data = await source(stored, { market: folder, now });
   assert.equal(calculate(data).sections[0]?.rows[0]?.value, 60);
-  assert.deepEqual(data.market.quotes, {});
+  assert.deepEqual(Object.keys(data.market.quotes ?? {}), []);
+});
+
+test('a holding in another currency takes the price from the account that it fits', async (t) => {
+  const folder = market(t);
+  prices(folder, 'portfolio/DIA', [60, 70]);
+  const stored = [
+    account('ZQ1', 'ZQ One', [row('ZQC', 2, { currency: 'SEK' }), row('DIA', 1, { currency: 'SEK', value: 200 })]),
+    account('ZQ2', 'ZQ Two', [row('ZQC', 2, { value: 70 })]),
+  ];
+  const { sections, funds } = calculate(await source(stored, { market: folder, now }));
+  same(
+    sections.map(({ rows }) => rows.map(({ value }) => value)),
+    [
+      [60, 20, 20],
+      [70, 20],
+    ],
+  );
+  assert.equal(funds.find(({ name }) => name === 'DIA')?.price, 70);
+});
+
+test('the file of a symbol that nobody holds keeps the portfolio from loading', async (t) => {
+  const folder = market(t);
+  const quote = { last: 60, at: now, day: '2030-01-04', previous: 50, previous_day: days[1], currency: 'USD' };
+  writeFileSync(join(folder, 'quotes.json'), JSON.stringify({ quotes: { ZQA: quote, ZQBAD: quote } }));
+  writeFileSync(join(folder, 'portfolio/ZQBAD.parquet'), 'ZQ');
+  const data = await source([account('ZQ1', 'ZQ One', [row('ZQA', 1)])], { market: folder, now });
+  assert.deepEqual(Object.keys(data.market.quotes ?? {}), ['ZQA']);
+});
+
+test('a symbol or an account named like a property of every object breaks a page or counts as known', async (t) => {
+  const names = ['constructor', '__proto__'];
+  const rows = names.map((name) => row(name, 1));
+  const unread = { ...account('ZQ2', 'constructor', []), statement: null, holdingsDay: null };
+  const data = await source([account('ZQ1', 'ZQ One', rows), unread], { market: market(t), now });
+  const unknown = { value: null, reason: 'Price unavailable.' };
+  assert.deepEqual(
+    calculate(data).sections[0]?.rows.map(({ value }) => value),
+    [unknown, unknown, 20],
+  );
+  for (const symbol of names) assert.deepEqual(holding(data, { symbol })?.accounts[0]?.value, unknown);
+  same(accounts(data).accounts[1]?.value, { value: null, reason: 'Shares unavailable.' });
+});
+
+test('a dividend is taxed in the year in which it counts for returns, or at a rate that cannot be', async (t) => {
+  const folder = market(t);
+  const paid = { account: 'ZQ1', kind: 'dividend', symbol: 'ZQC', amount: 50 } as const;
+  const dividends = [
+    { ...paid, key: 'ZQT1', date: '2029-12-31', currency: 'USD' },
+    { ...paid, key: 'ZQT2', date: '2030-01-03', currency: 'SEK' },
+  ];
+  const one = account('ZQ1', 'ZQ One', [], dividends);
+  const stored = [{ ...one, counted: one.counted.slice(0, 1) }];
+  async function income() {
+    const data = await source(stored, { market: folder, now });
+    const { years, leftOut } = tax(data);
+    return { leftOut, years: years.map(({ year, dividends }) => `${year}: ${dividends}`) };
+  }
+  assert.deepEqual(await income(), { leftOut: 0, years: ['2030: 5', '2029: 50'] });
+  for (const bad of [0, -0.1, 1]) {
+    prices(folder, 'rates/SEK', [bad, bad]);
+    assert.deepEqual(await income(), { leftOut: 1, years: ['2029: 50'] });
+  }
 });
 
 test('a folder without SPY gives pages without a trading calendar', async (t) => {

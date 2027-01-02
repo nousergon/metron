@@ -7,7 +7,8 @@ import type { TaxProps } from './feature.ts';
 /** The accounts are the taxable ones, which the frame has chosen. */
 export function calculate({ history, market }: Omit<TaxProps, 'query'>) {
   const { today } = valuation(market, pricesNow(market));
-  const transactions = history.transactions.filter((one) => one.date <= today);
+  const { reported = history.transactions } = history;
+  const transactions = reported.filter((one) => one.date <= today);
   const { closed, incomplete } = lots(transactions);
   const { years, leftOut } = income({ transactions, ratesByDay: history.ratesByDay, taxDeferredAccounts: [], closed });
   // More was sold than the transactions explain: `lots` then has none of the sales of that symbol.

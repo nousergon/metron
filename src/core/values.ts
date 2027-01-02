@@ -6,6 +6,8 @@ export type Holding = {
   currency: string;
   brokerValue?: number;
   brokerDay?: string;
+  /** The closes and quotes of the symbol are in another currency, so only the broker's value counts. */
+  otherCurrency?: boolean;
 };
 
 /** The last close of a symbol. */
@@ -85,8 +87,8 @@ export function values(input: ValuesInput): ValuesResult {
   let previousValueSum = 0;
 
   for (const holding of input.holdings) {
-    const quote = own(input.quotes, holding.symbol);
-    const close = own(input.closes, holding.symbol);
+    const quote = holding.otherCurrency ? undefined : own(input.quotes, holding.symbol);
+    const close = holding.otherCurrency ? undefined : own(input.closes, holding.symbol);
     const rate = rateOf(holding.currency, input.rates);
 
     let price: number | null = null;

@@ -56,7 +56,9 @@ export function calculate(
   const { today, securityRows, byAccountRows } = valuation(market, current);
   function marketFunds(symbols: readonly Row[]) {
     return indexFunds.map(({ symbol, name, currency }) => {
-      const held = symbols.find((row) => row.name === symbol);
+      // A holding in another currency than the fund's prices has no price to show for the fund.
+      const other = holdings.some((one) => one.symbol === symbol && one.otherCurrency);
+      const held = other ? undefined : symbols.find((row) => row.name === symbol);
       const row = held ?? securityRows([{ symbol, currency, quantity: 1 }], {})[0];
       if (!row) throw new Error('Missing fund valuation');
       return { ...row, description: name };
