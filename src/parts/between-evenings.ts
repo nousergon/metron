@@ -27,7 +27,7 @@ export function betweenEvenings(index: readonly PriceRow[], calendar: readonly s
     const last = line.at(-1)?.value;
     if (first == null || last == null || !Number.isFinite(last)) return null;
     const [opened, ...later] = rows;
-    const closed = later.at(-1);
+    const closed = later.at(-1) ?? opened;
     return {
       line,
       /** Those that were compared, the first one in the shares of the last. */

@@ -11,12 +11,15 @@ type Span = ReturnType<typeof calculate>['returns'][number];
 /** The numbers behind the return of a span, so that they can be checked by hand. */
 export function Worked({ span, compared }: { span: Span; compared: typeof rivals }) {
   const { title, period, largest, funds, alone, gain } = span;
-  const reason = period?.reason;
   const parts = period
     ? ([
         [`Value on ${period.from}`, figure(period.start, 'Cash unknown.'), 'dollars'],
         [`Value on ${period.to}`, figure(period.end, 'Cash unknown.'), 'dollars'],
-        ['Money from outside', figure(reason ? null : period.outsideMoney, reason ?? ''), 'signed dollars'],
+        [
+          'Money from outside',
+          figure(period.outsideKnown ? period.outsideMoney : null, period.reason ?? ''),
+          'signed dollars',
+        ],
         ['Gain: end less start less money from outside', gain, 'signed dollars'],
       ] as const)
     : [];
@@ -40,8 +43,9 @@ export function Worked({ span, compared }: { span: Span; compared: typeof rivals
             return (
               <li key={symbol}>
                 {name} ({symbol}):{' '}
-                {fund?.closes.map(({ day, close }) => (
-                  <Fragment key={day}>
+                {fund?.closes.map(({ day, close }, i) => (
+                  // Both evenings can have the same close.
+                  <Fragment key={String(i)}>
                     {close.toFixed(2)} on <time>{day}</time>,{' '}
                   </Fragment>
                 ))}

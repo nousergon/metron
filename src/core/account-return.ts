@@ -17,6 +17,8 @@ type Day = {
   outsideMoney: number;
   /** The same money on the days it came or went, oldest first. */
   outsideFlows: Flow[];
+  /** False if some of that money has no value in dollars. */
+  outsideKnown: boolean;
   price: number | null;
   return: number | null;
   income: number | null;
@@ -109,6 +111,7 @@ function changes(
   const shares = new Map(Object.entries(from.shares));
   let missingValue = false;
   let outsideMoney = 0;
+  let outsideKnown = true;
   let income = 0;
   let costs = 0;
   // Each account records a split for itself, but the combined shares split only once.
@@ -118,6 +121,7 @@ function changes(
     const rate = one.kind === 'split' ? 1 : rateOn(rates, currency, one.date);
     if (rate === null) {
       missingRate ??= one.date;
+      if (['deposit', 'withdrawal', 'transfer-in', 'transfer-out'].includes(one.kind)) outsideKnown = false;
       continue;
     }
     let outside = 0;
@@ -179,7 +183,8 @@ function changes(
 
   const sharesMatch = matches(shares, new Map(Object.entries(to.shares)), 1e-6);
   const cashMatches = matches(cash, balances(to.cash), 0.01);
-  return { outsideMoney, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
+  if (missingValue) outsideKnown = false;
+  return { outsideMoney, outsideKnown, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
 }
 
 function unavailable(days: Day[], reason: string) {
@@ -229,6 +234,7 @@ export function accountReturn(input: {
       to: to.day,
       outsideMoney,
       outsideFlows: moved,
+      outsideKnown: change.outsideKnown,
       price: null,
       return: null,
       income,

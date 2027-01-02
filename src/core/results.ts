@@ -21,6 +21,8 @@ export type PeriodResult = {
   to: string;
   start: number | null;
   outsideMoney: number;
+  /** False if some of that money has no value in dollars. */
+  outsideKnown: boolean;
   gain: number | null;
   end: number | null;
   costs: number | null;
@@ -158,6 +160,7 @@ export function overPeriod(input: PeriodInput): PeriodResult | null {
     to,
     start,
     outsideMoney,
+    outsideKnown: account.days.every((day) => day.outsideKnown),
     gain: account.gain,
     end,
     costs: account.costs,

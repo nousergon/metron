@@ -239,6 +239,8 @@ test('the parts of a span add up to its gain, and the day to look at is the one 
     { day: from, close: 40 },
     { day: to, close: 40 },
   ]);
+  const weekend = betweenEvenings(halved.slice(0, 1), [from, to])({ from, to: '2029-12-29' });
+  same(weekend, { change: 0, closes: [{ close: 80 }, { close: 80 }] });
 
   // The values are 60, 70, 80, 90 and 100, so each evening moved by more than 8%. Then one doesn't add up.
   const look = /Look at this day first/g;
@@ -258,6 +260,28 @@ test('the parts of a span add up to its gain, and the day to look at is the one 
   assert.deepEqual(
     broken?.largest.map(({ to }) => to),
     ['2029-11-30', '2029-12-31'],
+  );
+});
+
+test('known money from outside vanishes for another reason, or money of an unknown worth counts as zero', () => {
+  const [first, ...rest] = returnHistory.accounts.ZQ1;
+  assert.ok(first);
+  const shows = (moved: object, cash: number | null = 50) => {
+    const transactions = [{ account: 'ZQ1', date: '2029-01-02', ...moved }] as never[];
+    const history = {
+      ...returnHistory,
+      accounts: { ZQ1: [{ ...first, cash: cash as number }, ...rest] },
+      transactions,
+    };
+    const sums = whole({ ...returnData, history }).matchAll(/Money from outside<\/dt><dd>(.*?)<\/dd>/g);
+    return [...sums][1]?.[1]?.replace(/<[^>]*>/g, '');
+  };
+  assert.equal(shows({ kind: 'withdrawal', amount: 5 }, null), '-$5.00');
+  assert.equal(shows({ kind: 'dividend', symbol: 'ZQA', amount: 5, currency: 'ZQX' }), '$0.00');
+  assert.equal(shows({ kind: 'withdrawal', amount: 5, currency: 'ZQX' }), '—2029-01-02 missing exchange rate');
+  assert.equal(
+    shows({ kind: 'transfer-in', symbol: 'ZQA', quantity: 1 }),
+    '—2029-01-02 shares transferred without market value',
   );
 });
 
