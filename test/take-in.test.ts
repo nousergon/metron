@@ -64,13 +64,13 @@ test('replaying statements and evenings does not change the stored rows', async 
   const input = lines(evening, statement);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 1, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 1, differed: 0, incomplete: 0 },
     'first run counts',
   );
   const before = await snapshot(db);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 0, lots: 0, renamed: 0, evenings: 0, differed: 0, incomplete: 0 },
     'replay counts',
   );
   equal(await snapshot(db), before, 'replay changed stored rows');
@@ -185,7 +185,7 @@ test('an older statement only adds missing history without moving the open lot o
   };
   equal(
     await takeIn(db, lines(older)),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 2, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 0, differed: 2, incomplete: 0 },
     'older statement counts',
   );
   equal((await snapshot(db)).slice(0, 3), before, 'older statement changed the current snapshot');
@@ -202,6 +202,77 @@ test('an older statement only adds missing history without moving the open lot o
     ],
     'old transactions were overwritten or counted twice',
   );
+});
+
+const trade = { kind: 'buy', date: '2028-03-01', symbol: 'ZQA', quantity: 3, price: 20, currency: 'USD' };
+/** A statement with such a trade and such a sold lot under each of the keys. */
+const again = (keys: string[], changes: Partial<typeof trade> = {}) => ({
+  ...statement,
+  transactions: keys.map((key) => ({ ...trade, ...changes, key })),
+  closedLots: keys.map((key) => ({ ...sold, key, proceeds: changes.price ?? trade.price })),
+});
+async function keys(db: PGlite) {
+  const { rows } = await db.query<{ key: string }>('select key from "transaction" order by key');
+  const lots = await db.query<{ key: string }>(
+    'select substr(key, 6) as key from lot where closed is not null order by 1',
+  );
+  assert.deepEqual(lots.rows, rows);
+  return rows.map(({ key }) => key).join('');
+}
+
+test('a trade or a sold lot that comes again under another key is stored twice, or a second equal one is lost', async (t) => {
+  const db = await database(t);
+  // Each step is two: one of the trades and one of the sold lots.
+  const run = async (...statements: unknown[]) => {
+    const { renamed, differed } = await takeIn(db, lines(...statements));
+    return [await keys(db), renamed / 2, differed / 2];
+  };
+  await run(again(['a']));
+  await db.query('update "transaction" set counted_on = \'2028-03-02\'');
+  const before = (await db.query('select * from "transaction"')).rows;
+  for (const _ of ['once', 'again']) assert.deepEqual(await run(again(['b'])), ['a', 1, 0]);
+  assert.deepEqual((await db.query('select * from "transaction"')).rows, before);
+  // A correction is one of the trade whose key it has. Both keys in one statement are two trades.
+  assert.deepEqual(await run(again(['a'], { price: 21 })), ['a', 0, 1]);
+  assert.deepEqual(await run(again(['a', 'b'])), ['ab', 0, 0]);
+  assert.deepEqual(await run(again(['c', 'd'])), ['ab', 2, 0]);
+  assert.deepEqual(await run(again(['d', 'c', 'e'])), ['abe', 2, 0]);
+  // One key twice is one trade, and another price under a new key is another.
+  assert.deepEqual(await run(again(['f', 'f'])), ['abe', 1, 0]);
+  assert.deepEqual(await run(again(['f'], { price: 21 })), ['abef', 0, 0]);
+});
+
+test('the order of a statement, or the same input again, changes what is stored', async (t) => {
+  // Two trades that say the same under any of these keys, and one of another price.
+  const statements = [
+    [again(['a']), again(['b', 'c'], { price: 21 })],
+    [again(['b', 'd']), again(['c'], { price: 21 })],
+    [again(['e', 'f', 'g']), again(['b'], { price: 21 })],
+  ].map((parts) => ({
+    ...statement,
+    transactions: parts.flatMap(({ transactions }) => transactions),
+    closedLots: parts.flatMap(({ closedLots }) => closedLots),
+  }));
+  const [first, second] = await Promise.all(
+    [false, true].map(async (reversed) => {
+      const db = await database(t);
+      const input = lines(
+        ...statements.map((one) => ({
+          ...one,
+          transactions: reversed ? one.transactions.toReversed() : one.transactions,
+          closedLots: reversed ? one.closedLots.toReversed() : one.closedLots,
+        })),
+      );
+      await takeIn(db, input);
+      const before = (await snapshot(db)).slice(0, 5);
+      const { transactions, lots } = await takeIn(db, input);
+      assert.deepEqual([transactions, lots], [0, 0]);
+      assert.deepEqual((await snapshot(db)).slice(0, 5), before);
+      return before;
+    }),
+  );
+  const dated = (tables: unknown) => JSON.stringify(tables).replaceAll(/"received_at":"[^"]*"/g, '');
+  assert.equal(dated(first), dated(second));
 });
 
 test('an announcement does not end backdating; the first complete holdings do', async (t) => {
@@ -271,7 +342,7 @@ test('the command does not print rejected input or database error details', () =
   assert.equal(good.status, 0, 'command did not finish the valid import');
   assert.ok(
     good.stdout ===
-      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
+      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
       !good.stderr,
     'success must print only counts',
   );
