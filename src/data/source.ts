@@ -1,5 +1,6 @@
 /** Makes the object that the pages take from a stored portfolio and the folder with the market's files. */
 import { choose } from '../core/choice.ts';
+import { counted } from '../core/counted.ts';
 import { newYorkDay } from '../core/prices-now.ts';
 import { rateOf } from '../core/values.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
@@ -52,7 +53,6 @@ function until(day: string, one: StoredAccount): StoredAccount {
       transactions: statement.transactions.filter(({ date }) => date <= day),
       closedLots: statement.closedLots.filter(({ closed }) => closed <= day),
     },
-    counted: one.counted.filter(({ date }) => date <= day),
     evenings: one.evenings.filter((evening) => evening.day <= day),
   };
 }
@@ -84,8 +84,7 @@ export async function source(
   const of = <T>(rows: (one: StoredAccount) => readonly T[] | undefined) =>
     accounts.flatMap(([account, one]) => (rows(one) ?? []).map((row) => ({ ...row, account })));
   // Each account has its own in order. The pages take them all as one list, oldest first.
-  const inOrder = <T extends { date: string }>(rows: T[]) => rows.sort((a, b) => a.date.localeCompare(b.date));
-  const transactions = inOrder(of(({ statement }) => statement?.transactions));
+  const transactions = of(({ statement }) => statement?.transactions).sort((a, b) => a.date.localeCompare(b.date));
   const held = of(({ statement }) => statement?.holdings.rows);
   const traded = transactions.flatMap((one) => ('quantity' in one ? [one] : []));
   const lots = stored.flatMap(({ statement }) => [
@@ -133,11 +132,14 @@ export async function source(
     accounts: record(
       accounts.map(([name, { evenings }]) => [
         name,
-        evenings.map(({ cash, ...evening }) => ({ ...evening, cash: cash === null ? null : { USD: cash } })),
+        evenings.map(({ cash, onlyDollars: _, ...evening }) => ({
+          ...evening,
+          cash: cash === null ? null : { USD: cash },
+        })),
       ]),
     ),
     transactions,
-    counted: inOrder(of(({ counted }) => counted)),
+    counted: counted(transactions, new Map(accounts.map(([name, { evenings }]) => [name, evenings]))),
     ratesByDay: record(rates.map(([currency, closes]) => [currency, record(closes)])),
     taxTypes: record(accounts.map(([name, { account }]) => [name, account.taxType])),
     holdings: held.map(({ value, ...holding }) => {
@@ -158,12 +160,12 @@ export async function source(
     held.map(({ symbol }) => symbol).filter((symbol) => !unlike.has(symbol)),
     (symbol) => facts(market, symbol),
   );
-  const { holdings, history: counted } = choose(portfolio, []);
+  const { holdings, history: chosen } = choose(portfolio, []);
   return {
     reports: record(reports),
     portfolio,
     holdings,
-    history: counted,
+    history: chosen,
     market: {
       // After the close in New York on that day, in summer and in winter.
       now: saved?.now ?? now ?? `${lastClose}T23:00:00Z`,

@@ -12,14 +12,13 @@ type Counts = {
 };
 type Current = {
   day: string;
-  holdings_day: string | null;
   holdings_complete: boolean;
   lots_complete: boolean;
   has_cash: boolean;
 };
 
-// Only the two callers below supply table and column names. Compare typed SQL values,
-// excluding counted_on: the evening job can change it without changing the trade.
+// Only the two callers below supply table and column names. Compare typed SQL values, without counted_on: only an
+// earlier release reads it, and its evening job changed it.
 async function addHistory(
   db: Db,
   table: '"transaction"' | 'lot',
@@ -51,7 +50,7 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   const {
     rows: [current],
   } = await db.query<Current>(
-    `select day, holdings_day, holdings_complete, lots_complete, cash is not null as has_cash
+    `select day, holdings_complete, lots_complete, cash is not null as has_cash
      from statement where account = $1`,
     [id],
   );
@@ -140,7 +139,7 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       acquired: kind === 'transfer-in' ? transaction.acquired : undefined,
       to_amount: kind === 'exchange' ? transaction.toAmount : undefined,
       to_currency: kind === 'exchange' ? transaction.toCurrency : undefined,
-      counted_on: current?.holdings_day == null ? date : null,
+      counted_on: date,
     });
     counts.transactions += Number(result.added);
     counts.differed += Number(result.differed);

@@ -1,5 +1,5 @@
 import { type Flow, yearlyRate } from './returns.ts';
-import type { Transaction } from './transactions.ts';
+import { cashMoves, sharesAfter, type Transaction } from './transactions.ts';
 
 type Cash = number | Record<string, number> | null;
 type RatesByDay = Readonly<Record<string, Readonly<Record<string, number>>>>;
@@ -88,7 +88,7 @@ export function together(observations: readonly Observation<Cash>[]): Observatio
   return result;
 }
 
-function close(actual: number, expected: number, tolerance: number): boolean {
+export function close(actual: number, expected: number, tolerance: number): boolean {
   return Math.abs(actual - expected) <= tolerance + 1e-12 * Math.max(Math.abs(actual), Math.abs(expected));
 }
 
@@ -120,56 +120,44 @@ function changes(
       missingRate ??= one.date;
       continue;
     }
+    for (const [moved, amount] of cashMoves(one)) add(cash, moved, amount);
     let outside = 0;
     switch (one.kind) {
       case 'deposit':
-      case 'withdrawal': {
-        const amount = one.kind === 'deposit' ? one.amount : -one.amount;
-        add(cash, currency, amount);
-        outside = amount * rate;
+        outside = one.amount * rate;
         break;
-      }
+      case 'withdrawal':
+        outside = -one.amount * rate;
+        break;
       case 'exchange':
         if (rateOn(rates, one.toCurrency, one.date) === null) missingRate ??= one.date;
-        add(cash, currency, -one.amount);
-        add(cash, one.toCurrency, one.toAmount);
         break;
       case 'dividend':
       case 'interest':
-        add(cash, currency, one.amount);
         income += one.amount * rate;
         break;
       case 'fee':
-        add(cash, currency, -one.amount);
         costs += one.amount * rate;
         break;
       case 'split': {
         const split = JSON.stringify([one.date, one.symbol, one.ratio]);
         const account = splits.get(split) ?? one.account;
         splits.set(split, account);
-        if (account === one.account) shares.set(one.symbol, (shares.get(one.symbol) ?? 0) * one.ratio);
+        if (account === one.account) shares.set(one.symbol, sharesAfter(one, shares.get(one.symbol) ?? 0));
         break;
       }
       case 'transfer-in':
-      case 'transfer-out': {
-        const sign = one.kind === 'transfer-in' ? 1 : -1;
-        shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
+      case 'transfer-out':
+        shares.set(one.symbol, sharesAfter(one, shares.get(one.symbol) ?? 0));
         if (one.marketValue === undefined || one.marketValue === null) missingValue = true;
-        else outside = sign * one.marketValue * rate;
+        else outside = (one.kind === 'transfer-in' ? 1 : -1) * one.marketValue * rate;
         break;
-      }
       case 'buy':
       case 'reinvest':
-      case 'sell': {
-        const sign = one.kind === 'sell' ? -1 : 1;
-        shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
-        const fees = one.fees ?? 0;
-        // An amount given in place of a purchase price already includes the fees.
-        const amount = one.price ? sign * one.quantity * one.price + fees : (one.amount ?? 0);
-        add(cash, currency, -amount);
-        costs += fees * rate;
+      case 'sell':
+        shares.set(one.symbol, sharesAfter(one, shares.get(one.symbol) ?? 0));
+        costs += (one.fees ?? 0) * rate;
         break;
-      }
     }
     if (outside !== 0) {
       outsideMoney += outside;
