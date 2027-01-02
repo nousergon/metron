@@ -58,7 +58,7 @@ test('a figure of one side alone is no difference, or a later explanation does n
   mkdirSync(join(folder, 'portfolio'));
   const columnData = [
     { name: 'day', data: may.slice(0, 4) },
-    { name: 'close', data: [50, 50, 50, 50], type: 'DOUBLE' as const },
+    { name: 'close', data: [50, 0, 50, 50], type: 'DOUBLE' as const },
     ...['dividend', 'split', 'spin_off'].map((name) => ({ name, data: Array(4).fill(null), type: 'DOUBLE' as const })),
     { name: 'source', data: Array(4).fill('sample') },
   ];
@@ -82,5 +82,9 @@ test('a figure of one side alone is no difference, or a later explanation does n
   await explain(db, { name: 'cost', account: 'ZQ One', from: '2028-05-02', reason: 'on purpose' });
   const after = await count('ZQMAIN');
   assert.deepEqual([after.days, after.from, after.to, after.stoppedBy], [3, 20280501, 20280503, 'start']);
+  // A day on which SPY has no usable close can't be compared, and it stays a day.
+  await db.query("delete from figure where day = '2028-05-02'");
+  const gap = await count('ZQMAIN');
+  assert.deepEqual([gap.days, gap.stoppedBy], [1, 'not compared']);
   await assert.rejects(count('ZQNONE'));
 });

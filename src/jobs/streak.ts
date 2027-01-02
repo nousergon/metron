@@ -9,7 +9,7 @@ const number = (day: string | null) => day && Number(day.replaceAll('-', ''));
 
 /** Counts what `compare` stored, with the explanations of now. */
 export async function countStreak(db: Db, { market, portfolio }: { market: string; portfolio: string }) {
-  const days = (await history(market, 'SPY'))?.rows.flatMap(({ day, close }) => (close > 0 ? [day] : []));
+  const days = (await history(market, 'SPY'))?.rows.map(({ day }) => day);
   if (!days?.length) throw new Error('No day of trading');
   if (!(await db.query('select 1 from account where portfolio = $1 limit 1', [portfolio])).rows.length) {
     throw new Error('Unknown portfolio');
