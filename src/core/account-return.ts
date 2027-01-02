@@ -32,8 +32,12 @@ function balances(cash: Cash) {
   return new Map(Object.entries(typeof cash === 'number' ? { USD: cash } : (cash ?? {})));
 }
 
-function add(cash: Map<string, number>, currency: string, amount: number) {
-  cash.set(currency, (cash.get(currency) ?? 0) + amount);
+/** No broker lists finer parts of a share or of money. */
+const exact = (amount: number) => Math.round(amount * 1e9) / 1e9;
+
+/** Adds cash or shares. A sum of binary fractions depends on their order, and its last digit can miss a limit. */
+function add(amounts: Map<string, number>, name: string, amount: number) {
+  amounts.set(name, exact(exact(amounts.get(name) ?? 0) + exact(amount)));
 }
 
 export function rateOn(ratesByDay: RatesByDay, currency: string, day: string): number | null {
@@ -74,7 +78,7 @@ export function together(observations: readonly Observation<Cash>[]): Observatio
     holdings += one.holdings;
     for (const [currency, amount] of balances(one.cash)) add(totals, currency, amount);
     for (const [symbol, quantity] of Object.entries(one.shares)) {
-      shares.set(symbol, (shares.get(symbol) ?? 0) + quantity);
+      add(shares, symbol, quantity);
     }
   }
   let cash: Cash = Object.fromEntries(totals);
@@ -126,7 +130,9 @@ function changes(
   let costs = 0;
   // Each account records a split for itself, but the combined shares split only once.
   const splits = new Map<string, string>();
-  for (const one of transactions) {
+  // A split counts before what was traded on its day, in whatever order the rows come.
+  const after = ({ kind }: Transaction) => Number(kind !== 'split');
+  for (const one of transactions.toSorted((a, b) => a.date.localeCompare(b.date) || after(a) - after(b))) {
     const currency = one.currency ?? 'USD';
     const rate = one.kind === 'split' ? 1 : rateOn(rates, currency, one.date);
     outsideReason ??= unknownOutside(one, rate);
@@ -167,7 +173,7 @@ function changes(
       case 'transfer-in':
       case 'transfer-out': {
         const sign = one.kind === 'transfer-in' ? 1 : -1;
-        shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
+        add(shares, one.symbol, sign * one.quantity);
         if (one.marketValue === undefined || one.marketValue === null) missingValue = true;
         else outside = sign * one.marketValue * rate;
         break;
@@ -176,7 +182,7 @@ function changes(
       case 'reinvest':
       case 'sell': {
         const sign = one.kind === 'sell' ? -1 : 1;
-        shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
+        add(shares, one.symbol, sign * one.quantity);
         const fees = one.fees ?? 0;
         // An amount given in place of a purchase price already includes the fees.
         const amount = one.price ? sign * one.quantity * one.price + fees : (one.amount ?? 0);

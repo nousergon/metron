@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { accountReturn, together } from '../src/core/account-return.ts';
+import type { Transaction } from '../src/core/transactions.ts';
 import { readTransactions } from '../src/core/transactions.ts';
 import { answers, same } from './same.ts';
 
@@ -93,6 +94,40 @@ test('rounding allows one cent and one millionth of a share, plus floating point
   assert.equal(balanced(10.01, 5.000001), true);
   assert.equal(balanced(10.010000001, 5), false);
   assert.equal(balanced(10, 5.0000010001), false);
+});
+
+test('the order of the rows of one day decides whether two evenings add up', () => {
+  const day = '2030-01-02';
+  const trade = (kind: 'buy' | 'sell', quantity: number, price: number) =>
+    ({ account: 'one', currency: 'USD', date: day, symbol: 'ZQAA', kind, quantity, price }) as Transaction;
+  const split: Transaction = { account: 'one', currency: 'USD', date: day, symbol: 'ZQAA', kind: 'split', ratio: 2 };
+  const none = { holdings: 0, cash: 0, shares: {} };
+  // The last digit of the sums would differ, and each is at the limit of what may be missing.
+  const paid = [
+    { ...none, cash: 100 },
+    { ...none, cash: 0.01, shares: { ZQAA: 2 } },
+  ] as const;
+  const sold = [
+    { ...none, shares: { ZQAA: 100 } },
+    { ...none, cash: 100, shares: { ZQAA: 0.000001 } },
+  ] as const;
+  const divided = [
+    { ...none, cash: 50, shares: { ZQAA: 5 } },
+    { ...none, cash: 40, shares: { ZQAA: 11 } },
+  ] as const;
+  for (const [[from, to], rows] of [
+    [paid, [trade('buy', 1, 8.21), trade('buy', 1, 91.79)]],
+    [sold, [trade('sell', 0.02, 1), trade('sell', 99.98, 1)]],
+    [divided, [split, trade('buy', 1, 10)]],
+  ] as const) {
+    const observations = [
+      { ...from, day: '2030-01-01' },
+      { ...to, day: '2030-01-03' },
+    ];
+    for (const transactions of [rows, rows.toReversed()]) {
+      assert.equal(accountReturn({ observations, transactions }).days[0]?.addsUp, true);
+    }
+  }
 });
 
 test('a period needs two distinct evenings', () => {
