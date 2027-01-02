@@ -44,7 +44,7 @@ Both take `--quotes FILE`, a saved file of the form of `quotes.json`, and then g
 
 `src/core/trading-days.ts` is the one place that knows which days the market was open. It knows them from the days of the index file alone, without a calendar of holidays. For a day before the first or after the last of them its answer is null, which is not the same as no day missed.
 
-`src/core/daily-returns.ts` gives the portfolio's return from each trading day to the next, for a program that compares it with a strategy. A pair of days whose return is unknown has no row and is counted, so that the gap shows.
+`src/core/daily-returns.ts` gives the portfolio's return from each trading day to the next, for a program that compares it with a strategy. A pair of days whose return is unknown has no row and is counted, so that the gap shows. `node src/main.ts daily-returns --market DIR --portfolio NAME` prints them as one JSON object, up to the index's last close, for all accounts together. Like `figures` it only reads and upgrades nothing. The error output gets one line with the number of `returns` and of `unknown` ones. Without any known return it prints nothing and exits nonzero. It writes no file: where the list goes is the caller's choice.
 
 `src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
 

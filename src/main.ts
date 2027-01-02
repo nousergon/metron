@@ -1,6 +1,9 @@
 import { resourceUsage } from 'node:process';
 import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
+import { choose } from './core/choice.ts';
+import { dailyReturns } from './core/daily-returns.ts';
+import { tradingDays } from './core/trading-days.ts';
 import { savedQuotes } from './data/market.ts';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
@@ -23,6 +26,7 @@ const needs = {
   'adds-up': 'market,portfolio',
   'against-broker': 'market',
   compare: 'market,portfolio',
+  'daily-returns': 'market,portfolio',
   evening: 'market',
   explain: 'from,name,reason',
   figures: 'market,portfolio',
@@ -30,7 +34,7 @@ const needs = {
   sync: '',
   'take-in': '',
 };
-const readsOnly = ['adds-up', 'figures', 'streak'];
+const readsOnly = ['adds-up', 'daily-returns', 'figures', 'streak'];
 /** The one option of a command that can be left out. */
 const optional: Partial<Record<keyof typeof needs, string>> = {
   compare: 'quotes',
@@ -72,12 +76,14 @@ try {
   if (!url) throw new Error();
   const db = await open(url);
   let lines: object[];
+  /** What `lines` has and lacks, for the error output. */
+  let counted: object | undefined;
   try {
     if (!readsOnly.includes(command)) {
       at = 'database upgrade';
       if ((await upgrade(db)).unknown.length) throw new Error();
     }
-    if (command === 'figures' || command === 'compare' || command === 'adds-up') {
+    if (['adds-up', 'compare', 'daily-returns', 'figures'].includes(command)) {
       const other = command === 'compare' ? readFigures(await standardInput(), portfolio) : null;
       at = 'reading the portfolio';
       const stored = await load(db, portfolio);
@@ -87,9 +93,20 @@ try {
       at = 'reading the market';
       const data = await source(stored, { market, saved });
       at = 'calculating';
-      const all = command === 'adds-up' ? [] : await figures(features, portfolio, data);
+      const all = command === 'figures' || other ? await figures(features, portfolio, data) : [];
       const ours = saved ? liveFigures(all) : all;
-      if (command === 'adds-up') {
+      if (command === 'daily-returns') {
+        at = 'finding a known return';
+        const { portfolio: chosen, history } = choose(data.portfolio, []);
+        const { returns, unknown } = dailyReturns(
+          { evenings: chosen.observations, transactions: history.transactions, ratesByDay: history.ratesByDay },
+          tradingDays(data.market.indexHistory.map(({ day }) => day)),
+        );
+        if (!returns.length) throw new Error();
+        // The name and the fields are those that the reader knows.
+        lines = [{ schema_version: 'metron_personal_returns.v1', returns }];
+        counted = { returns: returns.length, unknown };
+      } else if (command === 'adds-up') {
         const result = await addsUp(features, data);
         if (result.wrong) process.exitCode = 1;
         lines = [result];
@@ -101,7 +118,10 @@ try {
         if (!day || !(saved || recorded)) throw new Error();
         at = 'comparing';
         lines = [await storeComparison(db, { day, portfolio, other, ours })];
-      } else lines = ours;
+      } else {
+        lines = ours;
+        counted = { figures: ours.length, unknown: ours.filter((one) => one.value === null).length };
+      }
     } else if (command === 'against-broker') {
       const step = (next: string) => {
         at = next;
@@ -136,10 +156,7 @@ try {
     await db.end();
   }
   console.log(lines.map((line) => JSON.stringify(line)).join('\n'));
-  if (command === 'figures') {
-    const unknown = lines.filter((line) => 'value' in line && line.value === null).length;
-    console.error(JSON.stringify({ figures: lines.length, unknown }));
-  }
+  if (counted) console.error(JSON.stringify(counted));
 } catch (error) {
   if (command === 'sync') console.log(JSON.stringify(failed(at)));
   else {
