@@ -185,8 +185,11 @@ test('the same account name in two portfolios does not merge the accounts', asyn
 const days = (from: string, to: string) => ({ covers: { from, to } });
 const buy = { key: 'a', date: '2030-01-10', kind: 'buy', symbol: 'ZQAA', quantity: 3, price: 20, currency: 'USD' };
 const bought = async (db: PGlite) =>
-  (await db.query<Record<string, unknown>>('select date, quantity, price, counted_on from "transaction" order by key'))
-    .rows;
+  (
+    await db.query<Record<string, unknown>>(
+      'select date, quantity, price, counted_on from "transaction" order by date, price desc, counted_on',
+    )
+  ).rows;
 
 test('an older statement replaces what a newer one covers, or its own days stay empty', async (t) => {
   const db = await database(t);
@@ -261,6 +264,60 @@ test('a late trade counts on the day of its date, or a correction moves it to an
     [3, 21, '2030-01-15'],
     [3, 20, buy.date],
   ]);
+  // Each of two corrected ones keeps its own evening, and a late one beside them has none.
+  await take({ ...buy, key: 'c', quantity: 9 }, { ...buy, price: 22 }, { ...buy, key: 'b', price: 19 });
+  assert.deepEqual(await counted(), [
+    [3, 22, '2030-01-15'],
+    [9, 20, null],
+    [3, 19, buy.date],
+  ]);
+});
+
+test('of two equal trades the one that no evening has yet stays when one is gone', async (t) => {
+  const db = await database(t);
+  const take = (...transactions: object[]) => takeIn(db, lines({ ...statement, transactions }));
+  await take(buy, { ...buy, key: 'b' });
+  await db.query(`update "transaction" set counted_on = null where key = 'a'`);
+  await take(buy);
+  assert.deepEqual(
+    (await bought(db)).map((row) => row.counted_on),
+    [buy.date],
+  );
+});
+
+test('a fee and its correction of another month exchange their evenings', async (t) => {
+  const db = await database(t);
+  const fee = { key: 'a', date: '2030-01-10', kind: 'fee', amount: 5, currency: 'USD' };
+  const correction = { ...fee, key: 'b', amount: 7, listed: '2030-02-10' };
+  const take = (...transactions: object[]) =>
+    takeIn(db, lines({ ...statement, day: '2030-02-28', ...days('2030-01-01', '2030-02-28'), transactions }));
+  await take(fee, correction);
+  await db.query(`update "transaction" set counted_on = '2030-02-10' where amount = 7`);
+  assert.equal((await take({ ...correction, amount: 5 })).differed, 2);
+  const stored = (await db.query('select amount, counted_on from "transaction"')).rows;
+  assert.deepEqual(stored, [{ amount: 5, counted_on: '2030-02-10' }]);
+});
+
+test('what an earlier release stored is lost to an older report, comes twice, or a late trade has no evening to wait for', async (t) => {
+  const db = await database(t);
+  const fee = { key: 'a', date: '2030-01-10', kind: 'fee', amount: 5, currency: 'USD' };
+  const first = { ...fee, key: 'first', date: '2030-01-02' };
+  const last = { ...fee, key: 'last', date: '2030-01-30' };
+  await takeIn(db, lines({ ...statement, transactions: [first, fee, last] }));
+  await db.exec(`update "transaction" set listed = null; update lot set listed = null; update statement set history = '{}';
+    insert into evening (account, day, origin) select id, '2030-01-31', 'own' from account`);
+  const stored = async () =>
+    (
+      await db.query<{ key: string; counted_on: string }>('select key, counted_on from "transaction" order by key')
+    ).rows.map(({ key, counted_on }) => [key, counted_on]);
+  const before = await stored();
+  await takeIn(db, lines({ ...statement, day: '2030-01-25', ...days('2030-01-02', '2030-01-25'), transactions: [] }));
+  assert.deepEqual(await stored(), before);
+  // The broker listed the fee in February, which only this answer says.
+  const late = { ...fee, key: 'late', date: '2030-01-29', listed: '2030-02-03' };
+  const february = { ...statement, day: '2030-02-28', ...days('2030-02-01', '2030-02-28'), closedLots: [] };
+  await takeIn(db, lines({ ...february, transactions: [{ ...fee, listed: '2030-02-02' }, late] }));
+  assert.deepEqual(await stored(), [...before, ['late', null]]);
 });
 
 test('the first report of an account counts its old trades on the next evening, or so does a gap that is filled', async (t) => {
@@ -295,6 +352,21 @@ test('an answer that may lack a transaction empties the history, or what it list
   const { covers: _, ...unsure } = { ...statement, transactions: [buy], closedLots: [] };
   assert.equal((await takeIn(db, lines(unsure))).transactions, 0);
   equal((await snapshot(db)).slice(3, 5), before, 'history changed');
+  // One of its rows could not be read, and that can be the one that seems to be gone. What is there is still corrected.
+  const partial = { ...statement, transactionsComplete: false, transactions: [buy], closedLots: [] };
+  assert.equal((await takeIn(db, lines(partial))).differed, 0);
+  assert.equal((await takeIn(db, lines({ ...partial, transactions: [{ ...buy, price: 21 }] }))).differed, 1);
+  const kept = (
+    await db.query<{ kind: string; price: number | null }>('select kind, price from "transaction" order by date')
+  ).rows;
+  assert.deepEqual(
+    kept.map(({ kind, price }) => [kind, price]),
+    [
+      ['deposit', null],
+      ['buy', 21],
+    ],
+  );
+  assert.equal((await db.query('select 1 from lot where closed is not null')).rows.length, 1);
   for (const wrong of [days('2030-02-01', '2030-01-01'), days('2030-01-11', '2030-01-31')]) {
     await assert.rejects(takeIn(db, lines({ ...unsure, ...wrong })), /take-in line 1$/);
   }

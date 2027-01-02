@@ -78,26 +78,15 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
   };
   const input = [other, second, statement, ...evenings, { ...evenings[0], account: 'ZQ3' }];
   await takeIn(db, input.map((row) => JSON.stringify(row)).join('\n'));
-  // A stored row is known by its day and its place in the answer.
-  const named = <Row extends { key: string }>(rows: Row[], day: (row: Row) => string) =>
-    rows.map((row, index) => {
-      const place = rows.slice(0, index).filter((one) => day(one) === day(row)).length;
-      return { ...row, key: `${day(row)}:00000${place}` };
-    });
-  const { covers: _, ...kept } = {
-    ...statement,
-    transactions: named(statement.transactions, ({ date }) => date),
-    closedLots: named(statement.closedLots, ({ closed }) => closed),
-  };
   await db.query("insert into account (id, portfolio, name, source) values ('ZQ4', 'ZQMAIN', 'ZQ Gamma', 'file')");
 
   const [first, beta, gamma, ...none] = await load(db, 'ZQMAIN');
   assert.deepEqual(none, []);
   assert.deepEqual(first, {
     account: statement.account,
-    statement: { ...kept, covers: null },
+    statement: { ...statement, covers: null },
     holdingsDay: statement.day,
-    counted: kept.transactions,
+    counted: statement.transactions,
     evenings: [
       { day: '2030-01-29', holdings: null, cash: null, shares: null },
       { day: '2030-01-30', holdings: third, cash: 0.1, shares: { ZQA: third } },
@@ -112,21 +101,16 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
   const partial = { ...statement, day: '2030-02-01', cash: null, holdings: { complete: false, rows: [] } };
   await takeIn(db, JSON.stringify(partial));
   await db.query(
-    `update "transaction" set counted_on = case when date = '2030-01-02' then date '2030-01-31' end
-     where account = 'ZQ2' and date in ('2030-01-02', '2030-01-06')`,
+    `update "transaction" set counted_on = case when key = 'ZQT9' then date '2030-01-31' end
+     where account = 'ZQ2' and key in ('ZQT9', 'ZQT5')`,
   );
   const [later] = await load(db, 'ZQMAIN');
-  assert.deepEqual(later?.statement, {
-    ...kept,
-    covers: null,
-    day: partial.day,
-    cash: null,
-    holdings: { ...statement.holdings, complete: false },
-  });
+  const holdings = { ...statement.holdings, complete: false };
+  assert.deepEqual(later?.statement, { ...partial, covers: null, holdings });
   assert.equal(later.holdingsDay, statement.day);
   assert.deepEqual(later.counted.map(({ key, date }) => [key, date]).slice(-2), [
-    ['2030-01-05:000000', '2030-01-05'],
-    ['2030-01-02:000000', '2030-01-31'],
+    ['ZQT4', '2030-01-05'],
+    ['ZQT9', '2030-01-31'],
   ]);
 
   await assert.rejects(load(db, 'ZQNONE'), { message: 'The portfolio has no accounts' });

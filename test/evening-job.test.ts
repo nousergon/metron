@@ -121,8 +121,8 @@ test('a Sunday run takes Friday closes and ignores later prices and transactions
         },
       ],
       transactions: [
-        { key: `${friday}:000000`, counted_on: friday },
-        { key: `${tuesday}:000000`, counted_on: null },
+        { key: deposit.key, counted_on: friday },
+        { key: 'ZQLATER', counted_on: null },
       ],
     },
     'wrong Friday valuation or transaction day',

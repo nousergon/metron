@@ -143,6 +143,7 @@ test('a correction in a later report is stored beside what it corrects, or one o
   // Without the day of its listing nobody can say whether it is there already.
   const undated = await run(reported('20300201').replace(' reportDate="20300210"', ''), statement('ZQU2'));
   assert.equal(undated.complete, 1);
+  assert.deepEqual(await fees(), [6, 7]);
 });
 
 test('no other import can change an account between reading it and counting', async (t) => {

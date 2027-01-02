@@ -30,6 +30,8 @@ export type Statement = {
   cash: { currency: string; amount: number }[] | null;
   /** The days of which every transaction and sold lot is here. Without it they aren't stored. */
   covers?: Days | null;
+  /** Not if a row could not be read: then nothing that is stored is taken away for being absent. */
+  transactionsComplete?: boolean;
   transactions: (Transaction & Listed & { key: string })[];
   openLots: Snapshot<OpenLot>;
   closedLots: ClosedLot[];
@@ -254,6 +256,7 @@ export function readLine(value: unknown): Statement | Evening | Cost {
           })),
     openLots: { complete: openLots.complete, rows: openLots.rows.filter((row) => row.quantity !== 0) },
     covers,
+    ...(row.transactionsComplete === false && { transactionsComplete: false }),
     ...history,
   };
 }

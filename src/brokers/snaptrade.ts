@@ -328,9 +328,12 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
       return [row];
     });
     const whole = fresh && sync?.transactions?.initial_sync_completed === true;
-    const days = [empty.day, ...rows.map((row) => row.date ?? empty.day)].sort();
-    // The answer is all that the service has. What is stored from before its first row stays.
-    const covers = whole ? { from: days[0], to: days.at(-1) } : null;
+    // The answer is all that the service has. What is stored from before its first row stays, and without a row nobody
+    // knows from which day on it has any.
+    const days = rows.flatMap((row) => row.date ?? []).sort();
+    const [from] = days;
+    const read = date(sync?.transactions?.last_successful_sync)?.day ?? [];
+    const covers = whole && from ? { from, to: days.concat(read).sort().at(-1) } : null;
     const statement = readLine({ ...empty, ...snapshot, covers, transactions: rows });
     if (statement.type !== 'statement') throw new Error();
     return {
