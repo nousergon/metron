@@ -141,15 +141,3 @@ test('an account of unknown tax type cannot be chosen, or reaches a page for tax
   assert.deepEqual(taxable.available, ['ZQ1']);
   assert.equal(taxable.excluded, 2);
 });
-
-test('a transaction reported late counts on its own day, or brings in an account that is not chosen', () => {
-  const day = '2029-12-31';
-  const counted = portfolio.transactions.map((one) => ({ ...one, date: day }));
-  const choice = choose({ ...portfolio, counted }, ['ZQ1']);
-  assert.ok(choice.history.transactions.length);
-  assert.ok(choice.history.transactions.every((one) => one.date === day && one.account === 'ZQ1'));
-  assert.deepEqual(choice.portfolio.transactions, choose(portfolio, ['ZQ1']).portfolio.transactions);
-  assert.ok(!('counted' in choice.portfolio));
-  const stranger = counted.map((one) => ({ ...one, account: 'ZQ4' }));
-  assert.throws(() => choose({ ...portfolio, counted: stranger }, ['ZQ1']), /Incomplete account data/);
-});

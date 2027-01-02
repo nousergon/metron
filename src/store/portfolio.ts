@@ -1,4 +1,3 @@
-import type { Transaction } from '../core/transactions.ts';
 import { readLine, type Statement } from '../data/statement.ts';
 import type { Db } from './db.ts';
 
@@ -15,7 +14,7 @@ type Account = {
   lots_complete: boolean;
   holdings_day: string | null;
 };
-type StoredTransaction = Record<string, unknown> & { key: string; counted_on: string | null };
+type StoredTransaction = Record<string, unknown> & { key: string };
 type Evening = {
   day: string;
   holdings: number | null;
@@ -28,8 +27,6 @@ export type StoredAccount = {
   statement: Statement | null;
   /** The day of the holdings, which an incomplete later statement leaves behind. */
   holdingsDay: string | null;
-  /** The transactions that count for returns, dated to the day on which they do. */
-  counted: (Transaction & { key: string })[];
   evenings: Evening[];
 };
 
@@ -66,7 +63,7 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
          coalesce(own.cost_per_share, entered.cost_per_share) as "costPerShare",
          cost_per_share_explicit_null and entered.cost_per_share is null as cost_per_share_explicit_null,
          market_value as "marketValue", coalesce(own.acquired, entered.acquired) as acquired,
-         to_amount as "toAmount", to_currency as "toCurrency", counted_on
+         to_amount as "toAmount", to_currency as "toCurrency"
        from (select * from "transaction" where ${ours}) own left join entered_cost entered
          on kind = 'transfer-in' and own.cost_per_share is null
            and (entered.account, entered.symbol, entered.date) = (own.account, own.symbol, own.date)
@@ -92,8 +89,6 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
       const { id, name, tax_type, source, day, cash, total, holdings_complete, lots_complete, holdings_day } = one;
       const account = { id, portfolio, name, taxType: tax_type };
       const own = <Row>(all: Of<Row>[]) => all.filter((row) => row.account === id);
-      const kept = own(transactions);
-      const countedOn = new Map(kept.map(({ key, counted_on }) => [key, counted_on]));
       const line =
         day === null
           ? null
@@ -105,20 +100,15 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
               holdings: { complete: holdings_complete, rows: own(holdings) },
               cash,
               total,
-              transactions: kept.map(transaction),
+              transactions: own(transactions).map(transaction),
               openLots: { complete: lots_complete, rows: own(open) },
               closedLots: own(closed),
             });
       const statement = line?.type === 'statement' ? line : null;
-      const counted = (statement?.transactions ?? []).flatMap((one) => {
-        const date = countedOn.get(one.key);
-        return date ? [{ ...one, date }] : [];
-      });
       return {
         account,
         statement,
         holdingsDay: holdings_day,
-        counted: counted.sort((a, b) => a.date.localeCompare(b.date)),
         evenings: own(evenings).map(({ account: _, ...evening }) => evening),
       };
     });

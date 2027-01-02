@@ -60,6 +60,7 @@ const statement: Statement = {
     { ...position, key: 'ZQL1', acquired: '2030-01-02', closed: '2030-01-04', proceeds: third },
   ],
 };
+const lines = (...rows: object[]) => rows.map((row) => JSON.stringify(row)).join('\n');
 const evenings: Evening[] = [
   { type: 'evening', account: 'ZQ2', day: '2030-01-30', value: third, cost: 1, cash: 0.1, shares: { ZQA: third } },
   { type: 'evening', account: 'ZQ2', day: '2030-01-29', value: null, cost: null, cash: null, shares: null },
@@ -86,7 +87,6 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
     account: statement.account,
     statement,
     holdingsDay: statement.day,
-    counted: statement.transactions,
     evenings: [
       { day: '2030-01-29', holdings: null, cash: null, shares: null },
       { day: '2030-01-30', holdings: third, cash: 0.1, shares: { ZQA: third } },
@@ -99,18 +99,22 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
 
   // A later statement without its holdings, and trades that are reported late.
   const partial = { ...statement, day: '2030-02-01', cash: null, holdings: { complete: false, rows: [] } };
-  await takeIn(db, JSON.stringify(partial));
-  await db.query(
-    `update "transaction" set counted_on = case when key = 'ZQT9' then date '2030-01-31' end
-     where account = 'ZQ2' and key in ('ZQT9', 'ZQT5')`,
+  const sold = { ...at, key: 'ZQT6', date: '2030-01-31', kind: 'sell', symbol: 'ZQA', quantity: third, price: 1 };
+  const [evening] = evenings;
+  const after = [
+    { ...evening, day: '2030-01-31' },
+    { ...evening, day: '2030-02-01', shares: {} },
+  ];
+  await takeIn(
+    db,
+    lines({ ...partial, transactions: [sold, { ...sold, key: 'ZQT0', date: '2030-02-01', symbol: 'ZQB' }] }, ...after),
   );
   const [later] = await load(db, 'ZQMAIN');
-  assert.deepEqual(later?.statement, { ...partial, holdings: { ...statement.holdings, complete: false } });
-  assert.equal(later.holdingsDay, statement.day);
-  assert.deepEqual(later.counted.map(({ key, date }) => [key, date]).slice(-2), [
-    ['ZQT4', '2030-01-05'],
-    ['ZQT9', '2030-01-31'],
-  ]);
+  const { transactions, ...rest } = later?.statement ?? {};
+  const { transactions: _, ...given } = partial;
+  assert.deepEqual(rest, { ...given, holdings: { ...statement.holdings, complete: false } });
+  assert.equal(transactions?.length, statement.transactions.length + 2);
+  assert.equal(later?.holdingsDay, statement.day);
 
   await assert.rejects(load(db, 'ZQNONE'), { message: 'The portfolio has no accounts' });
   assert.equal((await load(db, 'ZQOTHER')).length, 1, 'the error left its transaction open');
@@ -171,29 +175,29 @@ test('an entered cost is ignored, goes to other shares, or wins over that of the
   const read = async () => {
     const [stored] = await load(db, 'ZQMAIN');
     assert.ok(stored?.statement);
-    return [lots(stored.statement.transactions), lots(stored.counted)];
+    return lots(stored.statement.transactions);
   };
   const first = (await take({ ...statement, transactions: [arrived, sold, ...others], closedLots: [] })).transactions;
   assert.equal(first, 5);
-  const [before] = await read();
+  const before = await read();
   await take({ ...entered, acquired: '2029-12-10' });
-  for (const { open, closed } of await read()) {
-    // The sale takes the oldest lots: these are the shares that arrived.
-    assert.deepEqual(
-      closed.map(({ acquired, quantity, cost, gain }) => [acquired, quantity, cost, gain]),
-      [['2029-12-10', 4, 28, 12]],
-    );
-    const kept = open.map(({ symbol, acquired, cost }) => [symbol, acquired, cost]);
-    assert.deepEqual(kept, [
-      ['ZQA', '2030-01-10', 5],
-      ['ZQA', null, null],
-      ['ZQB', null, null],
-    ]);
-  }
-  assert.ok(before?.closed.some(({ gain }) => gain === null));
+  const { open, closed } = await read();
+  // The sale takes the oldest lots: these are the shares that arrived.
+  assert.deepEqual(
+    closed.map(({ acquired, quantity, cost, gain }) => [acquired, quantity, cost, gain]),
+    [['2029-12-10', 4, 28, 12]],
+  );
+  const kept = open.map(({ symbol, acquired, cost }) => [symbol, acquired, cost]);
+  assert.deepEqual(kept, [
+    ['ZQA', '2030-01-10', 5],
+    ['ZQA', null, null],
+    ['ZQB', null, null],
+  ]);
+  assert.ok(before.closed.some(({ gain }) => gain === null));
 
   await take({ ...entered, acquired: '2029-12-10', costPerShare: 0 });
-  for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.gain], [0, 40]);
+  const [free] = (await read()).closed;
+  assert.deepEqual([free?.cost, free?.gain], [0, 40]);
 
   // The broker gives a cost after all. What isn't the same transfer stays as it is.
   const give = async (...rows: object[]) => (await take({ ...statement, transactions: rows, closedLots: [] })).differed;
@@ -203,13 +207,13 @@ test('an entered cost is ignored, goes to other shares, or wins over that of the
   assert.equal(await give({ ...arrived, ...costs, currency: 'USD' }, { ...others[0], price: undefined, ...costs }), 2);
   assert.deepEqual(await row(), stored);
   assert.equal(await give({ ...arrived, ...costs }), 0);
-  for (const { closed } of await read()) {
-    assert.deepEqual(
-      closed.map(({ quantity, cost }) => [quantity, cost]),
-      [[4, 36]],
-    );
-  }
+  const given = await read();
+  assert.deepEqual(
+    given.closed.map(({ quantity, cost }) => [quantity, cost]),
+    [[4, 36]],
+  );
   await db.exec(`update "transaction" set cost_per_share = null, acquired = '2029-12-20' where key = 'ZQT1'`);
   await give({ ...arrived, ...costs });
-  for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.acquired], [36, '2029-12-20']);
+  const [dated] = (await read()).closed;
+  assert.deepEqual([dated?.cost, dated?.acquired], [36, '2029-12-20']);
 });

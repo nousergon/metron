@@ -7,7 +7,6 @@ import { lockAccountInput } from '../store/take-in.ts';
 
 type Account = { id: string; cash: Statement['cash']; holdings_complete: boolean | null; holdings_day: string | null };
 type Holding = Statement['holdings']['rows'][number];
-type Transaction = { key: string; date: string };
 
 const benchmark = 'SPY';
 /** A price that is still missing after this many days isn't expected any more. */
@@ -121,10 +120,6 @@ export async function recordEvening(db: Db, market: string) {
         'select symbol, quantity, cost, currency, value from holding where account = $1 order by symbol',
         [id],
       );
-      const { rows: transactions } = await db.query<Transaction>(
-        'select key, date from "transaction" where account = $1 and counted_on is null',
-        [id],
-      );
       at = 'reading market closes';
       const closes = new Map<string, Close>();
       for (const { symbol, currency } of rows) {
@@ -149,7 +144,6 @@ export async function recordEvening(db: Db, market: string) {
             : { ...holding, brokerValue: value, brokerDay: holdings_day },
         ),
         cash,
-        transactions,
         closes: Object.fromEntries(closes),
         rates: Object.fromEntries(rates),
       });
@@ -163,15 +157,8 @@ export async function recordEvening(db: Db, market: string) {
     at = 'writing evenings';
     for (const {
       id,
-      result: { value, cost, cash, shares, withoutPrice, counted },
+      result: { value, cost, cash, shares, withoutPrice },
     } of results) {
-      if (counted.length) {
-        await db.query('update "transaction" set counted_on = $2 where account = $1 and key = any($3::text[])', [
-          id,
-          day,
-          counted,
-        ]);
-      }
       await db.query(
         `insert into evening (account, day, value, cost, cash, shares, without_price, origin)
          values ($1, $2, $3, $4, $5, $6, $7, 'own')

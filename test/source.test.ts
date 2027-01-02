@@ -11,13 +11,14 @@ import { calculate as holding } from '../src/features/holding/calculate.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
 import { calculate as tax } from '../src/features/tax/calculate.ts';
 import type { Data } from '../src/features/types.ts';
+import { spans } from '../src/parts/returns.ts';
 import type { StoredAccount } from '../src/store/portfolio.ts';
 import { same } from './same.ts';
 
-const days = ['2030-01-02', '2030-01-03'];
+const days: [string, string] = ['2030-01-02', '2030-01-03'];
 const now = '2030-01-03T20:00:00-05:00';
 
-function prices(folder: string, path: string, closes: readonly number[], currency = 'USD', on = days) {
+function prices(folder: string, path: string, closes: readonly number[], currency = 'USD', on: string[] = days) {
   const nothing = closes.map(() => null);
   const bytes = parquetWriteBuffer({
     columnData: [
@@ -72,7 +73,6 @@ function account(id: string, name: string, rows: Row[], transactions: Statement[
       closedLots: [],
     },
     holdingsDay: '2030-01-03',
-    counted: transactions.map((one) => ({ ...one, date: '2030-01-03' })),
     evenings: [
       { day: '2030-01-02', holdings: 90, cash: 10, shares: {} },
       { day: '2030-01-03', holdings: null, cash: 20, shares: null },
@@ -120,7 +120,6 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
   same(sections[0]?.rows[1], { description: 'ZQ Fund', kind: 'fund', note: 'Broker price' });
   assert.equal(data.market.histories?.ZQOLD?.at(-1)?.close, 8);
   assert.deepEqual(data.portfolio.accounts['ZQ Two']?.[0]?.cash, { USD: 10 });
-  assert.equal(data.history.transactions[0]?.date, '2030-01-03');
   assert.equal(data.portfolio.transactions[0]?.date, '2030-01-02');
   assert.equal(data.portfolio.members, null);
   assert.deepEqual({ ...data.reports }, { ZQA: null, ZQC: null });
@@ -174,15 +173,37 @@ test('a list of transactions goes back in time where the next account begins', a
   const paid = { account: 'ZQ1', kind: 'deposit', currency: 'USD', amount: 5 } as const;
   const stored = ['ZQ1', 'ZQ2'].map((id) => {
     const rows = ['2030-01-02', '2030-01-03'].map((date) => ({ ...paid, key: `${id} ${date}`, date }));
-    return { ...account(id, id, [], rows), counted: rows };
+    return account(id, id, [], rows);
   });
   const { portfolio } = await source(stored, { market: market(t), now });
   const order = ['ZQ1 2030-01-02', 'ZQ2 2030-01-02', 'ZQ1 2030-01-03', 'ZQ2 2030-01-03'];
-  for (const list of [portfolio.transactions, portfolio.counted])
-    same(
-      list,
-      order.map((key) => ({ key })),
+  same(
+    portfolio.transactions,
+    order.map((key) => ({ key })),
+  );
+});
+
+test('the day on which the broker of one account is behind leaves the year without a return', async (t) => {
+  const split = { kind: 'split', symbol: 'ZQA', ratio: 2, currency: 'USD', date: days[0] } as const;
+  const evening = (day: string, quantity: number) => ({ day, holdings: 90, cash: 10, shares: { ZQA: quantity } });
+  const stored = (
+    [
+      ['ZQ1', 2],
+      ['ZQ2', 1],
+    ] as const
+  ).map(([id, known]) => ({
+    ...account(id, id, [row('ZQA', 2)], [{ ...split, account: id, key: id }]),
+    evenings: [evening('2030-01-01', 1), evening(days[0], known), evening(days[1], 2)],
+  }));
+  for (const moment of [{ now }, {}]) {
+    const { portfolio, history } = await source(stored, { market: market(t), ...moment });
+    assert.deepEqual(
+      portfolio.accounts.ZQ2?.map(({ holdings }) => holdings),
+      [90, null, 90],
     );
+    const { year } = spans(history, new Set(['ZQ1', 'ZQ2']), days[1]);
+    assert.deepEqual([year?.afterCosts, year?.holdingsAlone], [0, 0]);
+  }
 });
 
 test('the file of a symbol that nobody holds keeps the portfolio from loading', async (t) => {
@@ -208,7 +229,7 @@ test('a symbol or an account named like a property of every object breaks a page
   same(accounts(data).accounts[1]?.value, { value: null, reason: 'Shares unavailable.' });
 });
 
-test('a dividend is taxed in the year in which it counts for returns, or at a rate that cannot be', async (t) => {
+test('a dividend is taxed at a rate that cannot be', async (t) => {
   const folder = market(t);
   const paid = { account: 'ZQ1', kind: 'dividend', symbol: 'ZQC', amount: 50 } as const;
   const dividends = [
@@ -216,9 +237,8 @@ test('a dividend is taxed in the year in which it counts for returns, or at a ra
     { ...paid, key: 'ZQT2', date: '2030-01-03', currency: 'SEK' },
   ];
   const one = account('ZQ1', 'ZQ One', [], dividends);
-  const stored = [{ ...one, counted: one.counted.slice(0, 1) }];
   async function income() {
-    const data = await source(stored, { market: folder, now });
+    const data = await source([one], { market: folder, now });
     const { years, leftOut } = tax(data);
     return { leftOut, years: years.map(({ year, dividends }) => `${year}: ${dividends}`) };
   }
@@ -264,7 +284,6 @@ test('figures of an evening use a later price, rate, trade or evening, or holdin
   const grown = {
     ...stored,
     statement: { ...statement, transactions },
-    counted: [...stored.counted, ...transactions.slice(1)],
     evenings: [...stored.evenings, { day: later, holdings: 90, cash: 50, shares: {} }],
   };
   assert.deepEqual(await source([grown], { market: folder }), before);
