@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,6 +104,53 @@ test('no holdings, or a write that stops halfway, destroys the file that the col
   await assert.rejects(writeFiles(db, folder, halfway), { message: `Error: files writing ${name}` });
   assert.equal(read(), 'old');
   assert.deepEqual(readdirSync(folder), [name]);
+});
+
+test('a portfolio of bonds alone loses the rates of its currencies', async (t) => {
+  const db = await database(t);
+  const { folder, read } = directory(t);
+  await takeIn(db, statement('ZQONE', ['ZQBOND 5 EUR']));
+  assert.deepEqual(await writeFiles(db, folder), { symbols: 0, currencies: 1, leftOut: 1 });
+  assert.deepEqual(JSON.parse(read()), { holdings: [], currencies: ['EUR'], tickers: [] });
+});
+
+test('everybody on the server can read the holdings, or a reader that the owner let in is shut out', async (t) => {
+  const db = await database(t);
+  const { folder } = directory(t);
+  const path = join(folder, name);
+  await takeIn(db, statement('ZQONE', ['ZQA USD']));
+  const modes: number[] = [];
+  const mode = (file: string) => statSync(file).mode & 0o777;
+  const watched: typeof writeFile = async (file, ...rest) => {
+    await writeFile(file, ...rest);
+    assert.ok(typeof file === 'string');
+    modes.push(mode(file));
+  };
+  await writeFiles(db, folder, watched);
+  modes.push(mode(path));
+  chmodSync(path, 0o640);
+  await writeFiles(db, folder, watched);
+  modes.push(mode(path));
+  assert.deepEqual(modes, [0o600, 0o600, 0o600, 0o640]);
+});
+
+test('an import between the reading and the writing of a slow run leaves an old list', async (t) => {
+  const db = await database(t);
+  const { folder } = directory(t);
+  await takeIn(db, statement('ZQONE', ['ZQA USD']));
+  const held: unknown[] = [];
+  const count = async () => {
+    const { rows } = await db.query<{ count: number }>(
+      "select count(*)::int as count from pg_locks where locktype = 'advisory' and granted",
+    );
+    held.push(rows[0]?.count);
+  };
+  await writeFiles(db, folder, async (...args) => {
+    await count();
+    await writeFile(...args);
+  });
+  await count();
+  assert.deepEqual(held, [1, 0]);
 });
 
 test('the command prints a symbol or an account', (t) => {
