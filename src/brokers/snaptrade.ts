@@ -6,6 +6,7 @@ import type {
   Activity,
   Balance,
 } from 'snaptrade-typescript-sdk';
+import { Snaptrade, SnaptradeAuth } from 'snaptrade-typescript-sdk';
 import { readTransactions } from '../core/transactions.ts';
 import { readLine, type Statement } from '../data/statement.ts';
 import { yahooSymbol } from './symbol.ts';
@@ -55,6 +56,13 @@ type Client<Request> = {
     ): Response<{ data: Entry[]; pagination: AccountTransactionsResponsePagination }>;
   };
 };
+
+/** The day of a draft whose account has never synced, or whose fetch failed: it must not claim today's date. */
+export const neverSynced = '1970-01-01';
+
+export function connect(clientId: string, consumerKey: string) {
+  return new Snaptrade({ auth: SnaptradeAuth.commercialApiKey({ clientId, consumerKey }) });
+}
 
 function retryAfter(headers: Record<string, unknown> | undefined) {
   const value = headers?.['retry-after'] ?? headers?.['Retry-After'];
@@ -273,8 +281,7 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
   const empty: Result = {
     type: 'statement',
     source: 'snaptrade',
-    // A failed or never-synced draft needs a day, but must not claim today's date.
-    day: last?.day ?? '1970-01-01',
+    day: last?.day ?? neverSynced,
     account: { ...account, taxType: taxType(details?.raw_type) },
     holdings: { complete: false, rows: [] },
     cash: null,

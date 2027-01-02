@@ -26,7 +26,8 @@ try {
       counts = await recordEvening(db, market);
     } else if (command === 'sync') {
       counts = await sync(db, process.env);
-      if (counts.failure) process.exitCode = 1;
+      const { flex, snaptrade } = counts;
+      if (flex.failure || (snaptrade !== 'skipped' && snaptrade.failure)) process.exitCode = 1;
     } else {
       at = 'standard input';
       const input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await arrayBuffer(process.stdin));
