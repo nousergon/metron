@@ -108,7 +108,8 @@ function put(amounts: Map<string, Sum>, name: string, amount: number) {
 function inOrder(a: Transaction, b: Transaction) {
   const split = (one: Transaction) => Number(one.kind === 'split');
   const text = (one: Transaction) => JSON.stringify(Object.entries(one).sort());
-  return a.date.localeCompare(b.date) || split(b) - split(a) || (text(a) < text(b) ? -1 : 1);
+  const first = a.date.localeCompare(b.date) || split(b) - split(a);
+  return first || Number(text(a) > text(b)) - Number(text(a) < text(b));
 }
 
 function matches(expected: Map<string, Sum>, actual: Map<string, number>, tolerance: number) {
