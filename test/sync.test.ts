@@ -281,6 +281,27 @@ test('a source or an account that fails does not stop the others and keeps its l
   assert.deepEqual(await quantities(), expected);
 });
 
+test('a whole answer makes an account complete whose stored statement of that day lacks something', async (t) => {
+  const { db } = await database(t);
+  await db.exec(addSnaptrade('ZQS1'));
+  const run = async () =>
+    (
+      await sync(
+        db,
+        { ...snaptradeSettings, METRON_ACCOUNT_KEY: key },
+        () => assert.fail(),
+        client(service(['ZQS1'])).open,
+      )
+    ).snaptrade;
+  assert.partialDeepStrictEqual(await run(), { complete: 1, incomplete: 0 });
+  // Another import brought the lots of that day, which SnapTrade never lists, without the cash or all holdings.
+  for (const lacks of ['cash = null', 'holdings_complete = false']) {
+    await db.exec(`update statement set lots_complete = true, cash = '{"USD":60}', holdings_complete = true`);
+    await db.exec(`update statement set ${lacks}`);
+    assert.partialDeepStrictEqual(await run(), { complete: 0, incomplete: 1 });
+  }
+});
+
 test('SnapTrade is skipped without its settings, and fails with only some of them', async (t) => {
   const { db } = await database(t);
   const fetch = async () => report(statement(number));

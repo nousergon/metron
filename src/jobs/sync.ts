@@ -75,15 +75,20 @@ async function storeAll(
     const store = (some: Statement[]) => takeIn(db, some.map((one) => JSON.stringify(one)).join('\n'));
     const { differed } = await store(statements);
     at('check');
-    const { rows } = await db.query<{ account: string; day: string }>('select account, day from statement');
+    const { rows } = await db.query<{ account: string; day: string }>(
+      `select account, day from statement
+       where holdings_complete and (lots_complete or not $1) and cash is not null`,
+      [source.listsLots],
+    );
+    // The day of each account of which everything is stored.
     const stored = new Map(rows.map(({ account, day }) => [account, day]));
     const known = ({ holdings, openLots, cash }: Statement) =>
       holdings.complete && (openLots.complete || !source.listsLots) && cash !== null;
     let complete = 0;
     for (const id of accounts.keys()) {
       const own = statements.filter((one) => one.account.id === id);
-      // The report may be older than what is stored: both must speak of the same day. What is stored can know more than
-      // the report, from earlier that day.
+      // The report may be older than what is stored: both must speak of the same day. Each can know more than the other,
+      // because take-in keeps an answer from earlier that day if the new one lacks a part of it. So both must be whole.
       const newest = own.filter((one) => one.day === stored.get(id));
       if (!newest.length || !newest.every(known) || !own.every((one) => one.transactionsComplete)) continue;
       // Storing the same again changes nothing, and tells whether the differing history is this account's.
