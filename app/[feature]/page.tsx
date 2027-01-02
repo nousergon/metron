@@ -1,3 +1,4 @@
+import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { choose } from '../../src/core/choice.ts';
@@ -8,6 +9,7 @@ import { Notices } from '../../src/parts/notices.tsx';
 import { Portfolios, portfolioQuery } from '../../src/parts/portfolios.tsx';
 import { type Query, queryParams } from '../../src/parts/table-address.ts';
 import { current } from '../../src/web/portfolio.ts';
+import { withLast } from '../../src/web/view.ts';
 import FeatureError from '../feature-error.tsx';
 
 export default async function Page({
@@ -17,9 +19,12 @@ export default async function Page({
   params: Promise<{ feature?: string }>;
   searchParams: Promise<Query>;
 }) {
-  const feature = findFeature(features, (await params).feature);
+  const { feature: name = '' } = await params;
+  const feature = findFeature(features, name || undefined);
   if (!feature) notFound();
-  const { accounts, symbol, portfolio: wanted, ...others } = { ...(await searchParams) };
+  const jar = await cookies();
+  const query = withLast(`/${name}`, await searchParams, (field) => jar.get(field)?.value);
+  const { accounts, symbol, portfolio: wanted, ...others } = query;
   const { data: all, isSample, ...names } = await current(process.env, wanted);
   const choices = <Portfolios {...names} query={others} />;
   if (!all) {

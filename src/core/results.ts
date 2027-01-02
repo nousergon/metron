@@ -1,5 +1,5 @@
 /** What a span of days brought: start, money from outside, gain, end, and the returns. */
-import { accountReturn, type Observation } from './account-return.ts';
+import { accountReturn, type Observation, rateOn } from './account-return.ts';
 import { returns } from './returns.ts';
 import type { Transaction } from './transactions.ts';
 
@@ -73,7 +73,11 @@ function accountOf(
 }
 
 /** The return of the holdings alone, with shares bought, sold or moved treated as outside money. */
-function holdingsAlone(observations: readonly Observation[], transactions: readonly Transaction[]): number | null {
+function holdingsAlone(
+  observations: readonly Observation[],
+  transactions: readonly Transaction[],
+  rates: RatesByDay = {},
+): number | null {
   const first = observations[0];
   if (!first) return null;
   const sorted = transactions.toSorted((a, b) => a.date.localeCompare(b.date));
@@ -92,20 +96,21 @@ function holdingsAlone(observations: readonly Observation[], transactions: reado
       switch (one.kind) {
         case 'buy':
         case 'reinvest':
-        case 'sell': {
-          const sign = one.kind === 'sell' ? -1 : 1;
-          shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
-          const fees = one.fees ?? 0;
-          const value = one.price ? one.quantity * one.price : (one.amount ?? 0) - fees;
-          flow += sign * value;
-          break;
-        }
+        case 'sell':
         case 'transfer-in':
         case 'transfer-out': {
-          const sign = one.kind === 'transfer-in' ? 1 : -1;
+          const rate = rateOn(rates, one.currency ?? 'USD', one.date);
+          if (rate === null) return null;
+          const sign = one.kind === 'sell' || one.kind === 'transfer-out' ? -1 : 1;
           shares.set(one.symbol, (shares.get(one.symbol) ?? 0) + sign * one.quantity);
-          if (one.marketValue === undefined || one.marketValue === null) return null;
-          flow += sign * one.marketValue;
+          if (one.kind === 'transfer-in' || one.kind === 'transfer-out') {
+            if (one.marketValue === undefined || one.marketValue === null) return null;
+            flow += sign * one.marketValue * rate;
+          } else {
+            const fees = one.fees ?? 0;
+            const value = one.price ? one.quantity * one.price : (one.amount ?? 0) - fees;
+            flow += sign * value * rate;
+          }
           break;
         }
         case 'split': {
@@ -165,7 +170,7 @@ export function overPeriod(input: PeriodInput): PeriodResult | null {
     beforeCosts: account.beforeCosts,
     moneyWeighted,
     moneyWeightedPerYear: days < 30 ? null : rate,
-    holdingsAlone: holdingsAlone(selected, input.transactions),
+    holdingsAlone: holdingsAlone(selected, input.transactions, input.ratesByDay),
     reason: account.reason,
   };
 }

@@ -5,6 +5,8 @@ type Sort = { column: string; direction: 'asc' | 'desc' };
 const sortName = 'sort';
 const directionName = 'direction';
 const foldedName = 'folded';
+/** Names the field of a link that the next visit begins with. */
+export const keepName = 'keep';
 
 /** What every link to another page or view keeps of the address. */
 export function selection({ portfolio, accounts }: Query): Query {

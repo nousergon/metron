@@ -24,6 +24,8 @@ export async function measure(page: Page, address: string) {
   }
   page.on('console', onConsole);
   try {
+    // The choices of the address before would change this one.
+    await page.context().clearCookies();
     const response = await page.goto(address, { waitUntil: 'networkidle' });
     if (response && !response.ok()) throw new Error('Page failed to load');
     const result = await page.evaluate((width) => {
@@ -94,7 +96,8 @@ async function check(browser: Browser) {
     await using page = await phone(browser);
     const origin = `http://${hostname}:${port}`;
     const home = `${origin}${process.env.METRON_BASE_PATH || '/'}`;
-    const addresses = new Set([home]);
+    // No link of a menu leads to the other two.
+    const addresses = new Set([home, `${home}?hide=fund`, `${home}?prices=close`]);
     for (const url of addresses) {
       const { failures, links } = await measure(page, url).catch(() => ({
         failures: ['page measurement failed'],
@@ -106,10 +109,14 @@ async function check(browser: Browser) {
         process.exitCode = 1;
       }
       // Every mix of the other choices is opened for every account, but no mix of accounts: those alone are hundreds.
-      if (new URL(url).searchParams.has('accounts')) continue;
+      // What is hidden, or has no quotes, makes a page shorter, so one address of each is enough.
+      const { searchParams } = new URL(url);
+      if (['accounts', 'hide', 'prices'].some((field) => searchParams.has(field))) continue;
       for (const link of links) {
         const address = new URL(link);
         if (address.origin !== origin) throw new Error('Unexpected navigation');
+        // The mark for the next visit leads to the address without it.
+        address.searchParams.delete('keep');
         // The same choices in another order are the same page.
         address.searchParams.sort();
         addresses.add(address.href);

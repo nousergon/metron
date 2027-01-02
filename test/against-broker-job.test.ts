@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { parquetWriteBuffer } from 'hyparquet-writer';
-import { everyAccount } from '../src/jobs/against-broker.ts';
+import { compareWithBrokers, everyAccount } from '../src/jobs/against-broker.ts';
 import { type Db, parsers } from '../src/store/db.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
@@ -58,7 +58,7 @@ test('an account is compared with the closes of another day, is not counted, or 
   const resolve = (path: string) => JSON.stringify(new URL(path, import.meta.url).href);
   const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url));
   function run(input: string[], market = folder) {
-    // The real entry point, with PGlite in place of the connection. It refuses whatever writes.
+    // The real entry point, with PGlite in place of the connection.
     const source = `import { PGlite } from ${JSON.stringify(import.meta.resolve('@electric-sql/pglite'))};
       import { takeIn } from ${resolve('../src/store/take-in.ts')};
       import { upgrade } from ${resolve('../src/store/upgrade.ts')};
@@ -67,7 +67,6 @@ test('an account is compared with the closes of another day, is not counted, or 
         const db = new PGlite({ parsers });
         await upgrade(db);
         for (const one of ${JSON.stringify(input)}) await takeIn(db, one);
-        await db.exec('set default_transaction_read_only = on');
         return { query: db.query.bind(db), end: () => db.close() };
       }`;
     const hook = `import { registerHooks } from 'node:module';
@@ -95,6 +94,7 @@ test('an account is compared with the closes of another day, is not counted, or 
     values: { same: 2, different: 0, unknown: 0 },
     costs: { same: 1, different: 0, unknown: 1 },
     totals: { same: 1, different: 1, unknown: 0 },
+    differences: { new: 2, still: 0, gone: 0 },
   };
   assert.deepEqual(run(two), [0, `${JSON.stringify(counts)}\n`, '']);
   // The third account had a full list once, and its newest one is incomplete.
@@ -120,4 +120,66 @@ test('an account that moves to another portfolio meanwhile is counted twice or n
   assert.equal((await everyAccount({ query })).length, 2);
   assert.ok(reads.length > 2 && reads.every(Boolean), 'the lock of take-in is not held for all reads');
   assert.equal(await locked(), false);
+});
+
+test('a difference is new each night, or gone because nobody could compare it', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'against-broker-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  mkdirSync(join(folder, 'portfolio'));
+  prices(folder, 'SPY', [50, 50]);
+  prices(folder, 'ZQA', [20, 30]);
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  const unlocked: string[] = [];
+  const query: Db['query'] = async (text, values) => {
+    if (/from account|difference/.test(text)) {
+      const { rows } = await db.query("select from pg_locks where locktype = 'advisory'");
+      if (!rows.length) unlocked.push(text);
+    }
+    return db.query(text, values);
+  };
+  const run = async (...input: string[]) => {
+    for (const one of input) await takeIn(db, one);
+    const { differences: counts } = await compareWithBrokers({ query }, folder, () => {});
+    return [counts.new, counts.still, counts.gone];
+  };
+  const stored = async () =>
+    (await db.query('select account, kind, symbol, first_seen, last_seen, gone from difference order by 1, 2, 4')).rows;
+  const shares = { account: 'ZQ1', kind: 'shares', symbol: 'ZQA', first_seen: thursday, last_seen: thursday };
+
+  const more = { held: 4, value: 80, total: 80 };
+  assert.deepEqual(
+    await run(statement('ZQ1', 'ZQMAIN', thursday, more), statement('ZQ2', 'ZQMAIN', thursday)),
+    [1, 0, 0],
+  );
+  assert.deepEqual(await run(), [0, 1, 0]);
+  // The total differs too, and the list of the other account is not complete.
+  const both = statement('ZQ1', 'ZQMAIN', friday, { held: 4, value: 120, total: 90 });
+  assert.deepEqual(await run(both, statement('ZQ2', 'ZQMAIN', friday, { complete: false })), [1, 1, 0]);
+  assert.deepEqual(await run(statement('ZQ1', 'ZQMAIN', '2030-01-05', { complete: false })), [0, 2, 0]);
+  const total = { ...shares, kind: 'total', symbol: '', first_seen: friday, last_seen: friday };
+  assert.deepEqual(await stored(), [
+    { ...shares, last_seen: friday, gone: null },
+    { ...total, gone: null },
+  ]);
+
+  // Right on Monday, wrong again in a later answer of that day. Then nobody has the symbol any more.
+  const monday = '2030-01-07';
+  assert.deepEqual(await run(statement('ZQ1', 'ZQMAIN', monday)), [0, 0, 2]);
+  assert.deepEqual(await run(statement('ZQ1', 'ZQMAIN', monday, more)), [1, 0, 0]);
+  assert.deepEqual(await run(statement('ZQ1', 'ZQMAIN', monday)), [0, 0, 1]);
+  assert.deepEqual(await run(statement('ZQ1', 'ZQMAIN', monday, more)), [1, 0, 0]);
+  assert.deepEqual((await stored()).slice(0, 2), [
+    { ...shares, last_seen: friday, gone: monday },
+    { ...shares, first_seen: monday, last_seen: monday, gone: null },
+  ]);
+  // More was sold than bought, so nobody knows whether there are shares that the broker lacks.
+  await db.exec(`delete from holding; update statement set total = null;
+    insert into "transaction" (account, key, date, currency, kind, symbol, quantity, price)
+      values ('ZQ1', 'ZQT2', '${friday}', 'USD', 'sell', 'ZQA', 7, 10)`);
+  assert.deepEqual(await run(), [0, 1, 0]);
+  await db.exec('delete from "transaction"');
+  assert.deepEqual(await run(), [0, 0, 1]);
+  assert.deepEqual(unlocked, [], 'a list can come in while the one before it is compared');
 });
