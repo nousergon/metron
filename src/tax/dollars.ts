@@ -23,14 +23,30 @@ export function rateOn(ratesByDay: RatesByDay, currency: string, day: string): n
   return rate === undefined ? null : rate;
 }
 
-/** Each sold lot with its proceeds, cost and gain in dollars, at the rate of the day of each. */
+/**
+ * Each sold lot with its proceeds, cost and gain in dollars, at the rate of the day of each, in whole cents. A lot
+ * gets what the running total of its sale or its purchase grew by, so the parts add up to what was paid, whichever
+ * years and terms they fall in.
+ */
 export function closedInDollars(closed: readonly ClosedLot[], ratesByDay: RatesByDay): ClosedInDollars[] {
+  const totals = new Map<string, number>();
+  function cents(side: 'sale' | 'purchase', lot: ClosedLot, day: string | null, amount: number | null): number | null {
+    const rate = day === null ? null : rateOn(ratesByDay, lot.currency, day);
+    if (amount === null || rate === null) return null;
+    const key = JSON.stringify([side, lot.account, lot.symbol, lot.currency, day]);
+    const before = totals.get(key) ?? 0;
+    const after = before + amount * rate * 100;
+    totals.set(key, after);
+    return wholeCents(after) - wholeCents(before);
+  }
   return closed.map((lot) => {
-    const proceedsRate = rateOn(ratesByDay, lot.currency, lot.closed);
-    const costRate = lot.acquired === null ? null : rateOn(ratesByDay, lot.currency, lot.acquired);
-    const proceeds = proceedsRate === null ? null : lot.proceeds * proceedsRate;
-    const cost = lot.cost === null || costRate === null ? null : lot.cost * costRate;
+    const proceeds = cents('sale', lot, lot.closed, lot.proceeds);
+    const cost = cents('purchase', lot, lot.acquired, lot.cost);
     const gain = lot.gain === null || proceeds === null || cost === null ? null : proceeds - cost;
-    return { ...lot, proceeds, cost, gain };
+    return { ...lot, proceeds: inDollars(proceeds), cost: inDollars(cost), gain: inDollars(gain) };
   });
 }
+
+/** Half a cent goes up, also where a product such as 1.005 * 100 falls just short of it. */
+const wholeCents = (amount: number) => Math.round(Number(amount.toPrecision(12)));
+const inDollars = (cents: number | null) => (cents === null ? null : cents / 100);

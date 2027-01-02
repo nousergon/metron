@@ -127,14 +127,38 @@ test('a sale that no purchase explains is missing in its year', () => {
   assert.equal(leftOut, 2);
 });
 
-test('a part of a cent is rounded away, so the lots as shown do not add up to their fee', () => {
+test('the fee of a purchase or a sale is lost or counted twice, because each lot is rounded alone', () => {
   const lot = { ...own, symbol: 'ZQA', price: 5 };
-  const text = shown([
-    { ...lot, kind: 'buy', date: '2028-06-01', quantity: 2, fees: 0.01 },
-    { ...lot, kind: 'sell', date: '2029-02-01' },
-    { ...lot, kind: 'sell', date: '2029-07-01' },
-  ]);
-  const part = text.slice(text.indexOf('Sold lots'));
-  // Half of the fee is half a cent: one short-term and one long-term loss.
-  assert.equal(part.match(/\$5\.00 +\$5\.005 +-\$0\.005 /g)?.length, 2, part);
+  const buy = { ...lot, kind: 'buy' };
+  const sell = { ...lot, kind: 'sell' };
+  const cases = {
+    'one purchase, sold in two terms': [
+      { ...buy, date: '2028-06-01', quantity: 2, fees: 0.01 },
+      { ...sell, date: '2029-02-01' },
+      { ...sell, date: '2029-07-01' },
+    ],
+    'one purchase, sold in two years': [
+      { ...buy, date: '2028-06-01', quantity: 2, fees: 0.01 },
+      { ...sell, date: '2028-12-01' },
+      { ...sell, date: '2029-02-01' },
+    ],
+    'two purchases, sold at once': [
+      { ...buy, date: '2028-06-01' },
+      { ...buy, date: '2028-07-01' },
+      { ...sell, date: '2029-02-01', quantity: 2, fees: 0.01 },
+    ],
+    'twelve sales of one purchase': [
+      { ...buy, date: '2028-06-01', quantity: 12, fees: 0.01 },
+      ...Array.from({ length: 12 }, (_, i) => ({ ...sell, date: `2029-02-${String(i + 1).padStart(2, '0')}` })),
+    ],
+  };
+  for (const [name, rows] of Object.entries(cases)) {
+    const transactions = readTransactions(rows);
+    const { sold, years } = calculate({ ...taxable(), history: { ...sample.history, transactions } });
+    const gains = sold.flatMap((year) => year.rows.map((one) => one.gain ?? Number.NaN));
+    const cents = (gain: number) => Math.round(gain * 100) / 100;
+    assert.deepEqual(gains, gains.map(cents), name);
+    const sum = (all: number[]) => cents(all.reduce((total, one) => total + one, 0));
+    assert.deepEqual([sum(gains), sum(years.map((year) => year.shortTerm + year.longTerm))], [-0.01, -0.01], name);
+  }
 });

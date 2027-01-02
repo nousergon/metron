@@ -35,14 +35,14 @@ function Sold({ sold, query }: { sold: SoldLots[] } & Pick<TaxProps, 'query'>) {
               {
                 key: 'proceeds',
                 title: 'Proceeds',
-                format: 'exact dollars',
+                format: 'dollars',
                 get: (lot) => figure(lot.proceeds, unknownLot),
               },
-              { key: 'cost', title: 'Cost', format: 'exact dollars', get: (lot) => figure(lot.cost, unknownLot) },
+              { key: 'cost', title: 'Cost', format: 'dollars', get: (lot) => figure(lot.cost, unknownLot) },
               {
                 key: 'gain',
                 title: 'Gain',
-                format: 'signed exact dollars',
+                format: 'signed dollars',
                 phone: true,
                 get: (lot) => figure(lot.gain, unknownLot),
               },

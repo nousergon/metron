@@ -25,16 +25,12 @@ type Props<Row> = {
 };
 
 const dollars = { style: 'currency', currency: 'USD' } as const;
-// A fee that is spread over several lots leaves parts of a cent, and rounded rows would not add up.
-const exact = { ...dollars, maximumFractionDigits: 6 } as const;
 const formats = {
   compact: new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }),
   ratio: new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
   number: new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 }),
   dollars: new Intl.NumberFormat('en-US', { ...dollars, signDisplay: 'negative' }),
   'signed dollars': new Intl.NumberFormat('en-US', { ...dollars, signDisplay: 'exceptZero' }),
-  'exact dollars': new Intl.NumberFormat('en-US', { ...exact, signDisplay: 'negative' }),
-  'signed exact dollars': new Intl.NumberFormat('en-US', { ...exact, signDisplay: 'exceptZero' }),
   percent: new Intl.NumberFormat('en-US', {
     style: 'percent',
     minimumFractionDigits: 1,
@@ -58,7 +54,7 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
   const value = figureValue(figure);
   const parts = value === null ? [] : formats[format].formatToParts(value);
   const sign = parts.find((part) => part.type === 'minusSign' || part.type === 'plusSign')?.type;
-  const signed = format.startsWith('signed') || format === 'percent';
+  const signed = format === 'signed dollars' || format === 'percent';
   const colour = !signed ? undefined : sign === 'minusSign' ? 'loss' : sign === 'plusSign' ? 'gain' : undefined;
   const text =
     value === null ? '—' : parts.map((part) => (part.type === 'compact' ? ` ${part.value}` : part.value)).join('');
