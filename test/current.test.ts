@@ -329,6 +329,18 @@ export { default as Holding } from './src/features/holding/page.tsx';`,
   assert.equal(missing.choice.length, 3);
   used = settings;
   assert.deepEqual((await visit('/holdings')).choice, []);
+
+  const file = join(settings.METRON_MARKET, 'portfolio', 'SPY.parquet');
+  for (const spoil of [
+    () => prices(file.replace('.parquet', ''), [], 'USD'),
+    () => writeFileSync(file, 'no prices'),
+    () => rmSync(file),
+  ]) {
+    spoil();
+    const { html } = await visit('/holdings');
+    assert.match(html, /No prices of the market could be read\./);
+    assert.doesNotMatch(html, /portfolio could not be read/);
+  }
 });
 
 test('a page waits forever for a database that stops answering, or leaves its connection open', async (t) => {

@@ -51,7 +51,30 @@ test('a page speaks of old data when nothing was missed', () => {
   assert.equal(said('2030-01-18T18:00', '2030-01-17'), '');
   // A long weekend has no trading days, whatever the calendar says.
   assert.equal(said('2030-01-22T12:00', friday), '');
-  assert.equal(said('2030-01-22T12:00', friday, {}, []), '');
+});
+
+test('the prices stop and no page says so', () => {
+  const line = (day: string) =>
+    `The prices of the index end on ${day}. Other prices, values and changes of the day can be as old.`;
+  const thursday = '2030-01-17';
+  const upTo = (last: string) => tradingDays.filter((day) => day <= last);
+  const say = (time: string, last: string) => said(time, last, undefined, upTo(last));
+  for (const [time, last, expected] of [
+    // On the Monday only Friday is missing, which can be a holiday. On the Tuesday two weekdays are.
+    ['2030-01-21T23:00', thursday, ''],
+    ['2030-01-22T00:30', thursday, line(thursday)],
+    ['2030-02-10T12:00', thursday, line(thursday)],
+    // A long weekend, by day and in the evening before its close is in the file, and two such days in a row.
+    ['2030-01-19T12:00', friday, ''],
+    ['2030-01-22T09:00', friday, ''],
+    ['2030-01-22T23:00', friday, ''],
+    ['2030-01-23T09:00', friday, line(friday)],
+  ] as const)
+    assert.equal(say(time, last), expected, `${time} after ${last}`);
+  // The order of the list and a day that no calendar has change nothing. The line is gone once the file goes on.
+  assert.equal(said('2030-01-22T12:00', thursday, undefined, [thursday, '2030-01-14', '2030-01-32']), line(thursday));
+  assert.equal(said('2030-01-23T12:00', tuesday), '');
+  for (const list of [[], ['soon']]) assert.equal(said('2030-01-22T12:00', friday, {}, list), '');
 });
 
 test('an evening is missed and no page says so', () => {
