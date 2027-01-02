@@ -64,13 +64,13 @@ test('replaying statements and evenings does not change the stored rows', async 
   const input = lines(evening, statement);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 1, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 1, differed: 0, incomplete: 0 },
     'first run counts',
   );
   const before = await snapshot(db);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 0, lots: 0, renamed: 0, evenings: 0, differed: 0, incomplete: 0 },
     'replay counts',
   );
   equal(await snapshot(db), before, 'replay changed stored rows');
@@ -185,7 +185,7 @@ test('an older statement only adds missing history without moving the open lot o
   };
   equal(
     await takeIn(db, lines(older)),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 2, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 0, differed: 2, incomplete: 0 },
     'older statement counts',
   );
   equal((await snapshot(db)).slice(0, 3), before, 'older statement changed the current snapshot');
@@ -202,6 +202,90 @@ test('an older statement only adds missing history without moving the open lot o
     ],
     'old transactions were overwritten or counted twice',
   );
+});
+
+const trade = { kind: 'buy', date: '2028-03-01', symbol: 'ZQA', quantity: 3, price: 20, currency: 'USD' };
+/** A statement with such a trade and such a sold lot under each of the keys. */
+const again = (keys: string[], changes: Partial<typeof trade> = {}) => ({
+  ...statement,
+  transactions: keys.map((key) => ({ ...trade, ...changes, key })),
+  closedLots: keys.map((key) => ({ ...sold, key, proceeds: changes.price ?? trade.price })),
+});
+async function keys(db: PGlite) {
+  const { rows } = await db.query<{ key: string }>('select key from "transaction" order by key');
+  const lots = await db.query<{ key: string }>(
+    'select substr(key, 6) as key from lot where closed is not null order by 1',
+  );
+  assert.deepEqual(lots.rows, rows);
+  return rows.map(({ key }) => key).join('');
+}
+
+test('a trade or a sold lot that comes again under another key is stored twice, or a second equal one is lost', async (t) => {
+  const db = await database(t);
+  // Each step is two: one of the trades and one of the sold lots.
+  const run = async (...statements: unknown[]) => {
+    const { renamed, differed } = await takeIn(db, lines(...statements));
+    return [await keys(db), renamed / 2, differed / 2];
+  };
+  await run(again(['a']));
+  await db.query('update "transaction" set counted_on = \'2028-03-02\'');
+  const before = (await db.query('select key, counted_on from "transaction"')).rows;
+  assert.deepEqual(await run(again(['b'])), ['a', 1, 0]);
+  assert.deepEqual(await run(again(['b'])), ['a', 0, 0]);
+  assert.deepEqual((await db.query('select key, counted_on from "transaction"')).rows, before);
+  // A correction under the new key is one of the stored trade, as it would be under the first.
+  assert.deepEqual(await run(again(['b'], { price: 21 })), ['a', 0, 1]);
+  // Both keys in one statement are two trades, and another price is another trade.
+  assert.deepEqual(await run(again(['a', 'b'])), ['ab', 0, 0]);
+  assert.deepEqual(await run(again(['c', 'd'])), ['ab', 2, 0]);
+  assert.deepEqual(await run(again(['c', 'd', 'e'])), ['abe', 0, 0]);
+  assert.deepEqual(await run(again(['f'], { price: 21 })), ['abef', 0, 0]);
+});
+
+test('a row that only looks like a stored one takes it from the row whose key it has', async (t) => {
+  const corrected = again(['b'], { price: 21 });
+  for (const [stored, equal] of [
+    [again(['c'], { price: 21 }), again([])],
+    [again([]), again(['c'])],
+  ] as const) {
+    for (const parts of [
+      [corrected, equal],
+      [equal, corrected],
+    ]) {
+      const db = await database(t);
+      await takeIn(db, lines(again(['a']), again(['b']), stored));
+      const input = lines({
+        ...statement,
+        transactions: parts.flatMap(({ transactions }) => transactions),
+        closedLots: parts.flatMap(({ closedLots }) => closedLots),
+      });
+      for (const _ of ['once', 'again']) {
+        const { renamed, differed } = await takeIn(db, input);
+        assert.deepEqual([await keys(db), renamed, differed], ['ac', 0, 2]);
+      }
+    }
+  }
+});
+
+test('the same input again stores something else after a broker mixed up its keys', async (t) => {
+  for (const [stored, ...input] of [
+    // One key for two trades, and then the first of them under another key.
+    [again(['a']), again(['a'], { price: 21 }), again(['b'])],
+    // Two equal trades of which one statement names one and the next gives the other a new key.
+    [again(['a', 'b']), again(['a']), again(['c'])],
+    // One key twice in a statement.
+    [again(['a']), again(['b', 'b', 'c', 'c'])],
+    [again(['b', 'c']), again(['d', 'c']), again(['a', 'd']), again(['d'], { price: 21 }), again(['b', 'd', 'e'])],
+  ]) {
+    const db = await database(t);
+    await takeIn(db, lines(stored));
+    const first = await takeIn(db, lines(...input));
+    const before = await snapshot(db);
+    const { differed, ...rest } = await takeIn(db, lines(...input));
+    assert.equal(differed, first.differed);
+    assert.deepEqual([rest.transactions, rest.lots, rest.renamed], [0, 0, 0]);
+    assert.deepEqual(await snapshot(db), before);
+  }
 });
 
 test('an announcement does not end backdating; the first complete holdings do', async (t) => {
@@ -271,7 +355,7 @@ test('the command does not print rejected input or database error details', () =
   assert.equal(good.status, 0, 'command did not finish the valid import');
   assert.ok(
     good.stdout ===
-      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
+      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
       !good.stderr,
     'success must print only counts',
   );
