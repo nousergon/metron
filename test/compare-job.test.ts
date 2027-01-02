@@ -7,7 +7,7 @@ import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { parquetWriteBuffer } from 'hyparquet-writer';
-import { readFigures, storeComparison } from '../src/jobs/compare.ts';
+import { explain, readFigures, storeComparison } from '../src/jobs/compare.ts';
 import { parsers } from '../src/store/db.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
@@ -30,7 +30,16 @@ test('a second run keeps rows of the first, touches another day, or a run cut sh
   await storeComparison(db, { day: '2030-01-02', portfolio, other: before, ours });
   await storeComparison(db, { day, portfolio, other: before, ours });
   const other = list({ value: 50.001 }, { name: 'cost', value: 30 }, { name: 'price', subject: 'ZQA', value: 7 });
-  const result = { day: 20300103, compared: 2, same: 1, different: 1, onlyOther: 1, onlyOurs: 1, differ: { cost: 1 } };
+  const result = {
+    day: 20300103,
+    compared: 2,
+    same: 1,
+    different: 1,
+    explained: 0,
+    onlyOther: 1,
+    onlyOurs: 1,
+    differ: { cost: 1 },
+  };
   assert.deepEqual(await storeComparison(db, { day, portfolio, other, ours }), result);
   const stored = await figures(db);
   assert.equal(stored.filter((one) => one.day === '2030-01-02').length, 4);
@@ -48,6 +57,31 @@ test('a second run keeps rows of the first, touches another day, or a run cut sh
   await db.exec('alter table figure add check (ours is distinct from 60)');
   await assert.rejects(storeComparison(db, { day, portfolio, other, ours: list({ value: 60 }) }));
   assert.deepEqual(await figures(db), stored);
+});
+
+test('an explanation hides an earlier day, another name or another account, or the difference itself', async (t) => {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  const both = (value: number) =>
+    list({ value }, { account: 'ZQ Two', value }, { name: 'cost', value }, { account: 'ZQ Two', name: 'cost', value });
+  const counts = async (day: string) => {
+    const { different, explained, differ } = await storeComparison(db, {
+      day,
+      portfolio,
+      other: both(20),
+      ours: both(30),
+    });
+    return { different, explained, differ };
+  };
+  await explain(db, { name: 'cost', account: 'ZQ One', from: day, reason: 'first' });
+  await explain(db, { name: 'cost', account: 'ZQ One', from: day, reason: 'second' });
+  assert.deepEqual((await db.query('select reason from explained')).rows, [{ reason: 'second' }]);
+  assert.deepEqual(await counts('2030-01-02'), { different: 4, explained: 0, differ: { cost: 2, value: 2 } });
+  assert.deepEqual(await counts(day), { different: 3, explained: 1, differ: { cost: 1, value: 2 } });
+  assert.equal((await figures(db)).filter((one) => one.day === day && one.same === false).length, 4);
+  await explain(db, { name: 'cost', account: '', from: day, reason: 'all' });
+  assert.deepEqual(await counts('2030-01-04'), { different: 2, explained: 2, differ: { value: 2 } });
 });
 
 function market(t: TestContext) {
@@ -68,7 +102,7 @@ function market(t: TestContext) {
   return folder;
 }
 
-test('the command prints what is private, stores a part of a bad list, or compares a day without an evening', async (t) => {
+test('a command prints what is private, stores a part of bad input, or compares a day without an evening', async (t) => {
   const folder = market(t);
   const data = join(folder, 'database');
   async function database<T>(use: (db: PGlite) => Promise<T>) {
@@ -111,9 +145,8 @@ test('the command prints what is private, stores a part of a bad list, or compar
       return next(url, context);
     } });`;
   const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url));
-  const args = ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, entry, 'compare'];
-  function run(input: string) {
-    const options = ['--market', folder, '--portfolio', portfolio];
+  const args = ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, entry];
+  function run(input: string, options = ['compare', '--market', folder, '--portfolio', portfolio]) {
     const env = { ...process.env, METRON_DATABASE_URL: 'ZQTEST' };
     const { status, stdout, stderr } = spawnSync(process.execPath, [...args, ...options], {
       encoding: 'utf8',
@@ -148,6 +181,29 @@ test('the command prints what is private, stores a part of a bad list, or compar
   const [status, stdout, stderr] = run(good.join('\n'));
   assert.deepEqual([status, stderr], [0, '']);
   const { onlyOurs, ...rest } = JSON.parse(String(stdout));
-  assert.deepEqual(rest, { day: 20300103, compared: 3, same: 1, different: 2, onlyOther: 1, differ: { value: 2 } });
+  assert.deepEqual(rest, {
+    day: 20300103,
+    compared: 3,
+    same: 1,
+    different: 2,
+    explained: 0,
+    onlyOther: 1,
+    differ: { value: 2 },
+  });
   assert.equal((await database(figures)).length, 4 + onlyOurs);
+
+  const why = ['explain', '--name', 'value', '--reason', 'secret'];
+  for (const bad of [
+    why,
+    [...why, '--from', '2030-02-30'],
+    [...why, '--from', day, '--reason', ' '],
+    [...why, '--from', day, '--account', ''],
+    [...why, '--from', day, '--market', folder],
+    ['explain', '--name', 'value', '--reason', ' ', '--from', day],
+  ]) {
+    assert.deepEqual(run('', bad), [1, '', 'Error: explain arguments\n']);
+  }
+  assert.deepEqual(run('', [...why, '--from', day, '--account', 'all']), [0, '{"explained":1}\n', '']);
+  const counted = JSON.parse(String(run(good.join('\n'))[1]));
+  assert.deepEqual([counted.different, counted.explained, counted.differ], [1, 1, { value: 1 }]);
 });
