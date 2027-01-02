@@ -132,7 +132,7 @@ export function calculate(
   const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
   const accounts = new Set(chosen.map((one) => one.account));
   const { recorded = history.accounts } = history;
-  // The percent of the day starts from the evening of this day. An older one lacks what happened since.
+  // The percent of the day starts from the evening of this day alone. Any other is before or after some of the change.
   const pricesDay = status.day ?? '';
   const dayBefore = freshness && tradingDays(freshness.tradingDays.filter((day) => day < pricesDay)).last;
   const missed = figure(null, `The evening of ${dayBefore} is missing, so the day has no percent.`);
@@ -140,16 +140,16 @@ export function calculate(
   let previousTotal: number | null = 0;
   let sections = valued.map(({ account, rows, stale }) => {
     const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
-    const newest = evenings?.findLast(({ day, holdings }) => holdings != null && !!day && day < pricesDay);
-    const isOld = freshness !== undefined && newest?.day !== undefined && newest.day < (dayBefore ?? pricesDay);
-    const evening = isOld ? undefined : newest;
+    const evening = evenings?.findLast(
+      ({ day, holdings }) => holdings != null && !!day && (freshness ? day === dayBefore : day < pricesDay),
+    );
     // An evening has one value for all holdings, so nothing can be left out of it.
     const previous =
       !hidden.length && evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
     const title = heading(account, rows, previous);
     if (stale) title.note = stale;
-    if (isOld && dayBefore && !hidden.length) {
+    if (!evening && dayBefore && !hidden.length) {
       title.dayShare = missed;
       someMissed = true;
     }

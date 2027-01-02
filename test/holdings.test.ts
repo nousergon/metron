@@ -364,7 +364,17 @@ test('the percent of the day starts from an evening of an earlier week, or is lo
   assert.equal(sample.freshness.tradingDays.at(-1), day);
 
   const reason = `The evening of ${day} is missing, so the day has no percent.`;
-  for (const evenings of [ZQ1.slice(0, -1), ZQ1.slice(0, 1), [...ZQ1.slice(0, -1), { ...last, holdings: null }]]) {
+  const earlier = ZQ1.slice(0, -1);
+  const unvalued = { ...last, holdings: null };
+  for (const evenings of [
+    earlier,
+    ZQ1.slice(0, 1),
+    [...earlier, unvalued],
+    [],
+    [unvalued],
+    [{ ...last, day: '2030-01-02' }],
+    [...earlier, { ...last, day: '2030-01-09' }],
+  ]) {
     const { total, dayChange, first, others, day } = shares(evenings);
     assert.deepEqual([total, first?.dayShare, day.value], Array(3).fill({ value: null, reason }));
     for (const lead of Object.values(day.leads)) assert.deepEqual(lead, { value: null, reason });
@@ -372,21 +382,25 @@ test('the percent of the day starts from an evening of an earlier week, or is lo
     assert.deepEqual([dayChange, first?.dayChange, others], [whole.dayChange, whole.first.dayChange, whole.others]);
   }
 
-  // After a weekend or a holiday the last trading day is days ago. A later evening is as good as its own.
+  // After a weekend or a holiday the last trading day is days ago. An evening in between doesn't replace its own.
   const withDays = (tradingDays: string[]) => ({ freshness: { ...sample.freshness, tradingDays } });
-  const old = ZQ1.slice(0, -1);
-  const before = old.at(-1)?.day;
+  const before = earlier.at(-1)?.day;
   assert.ok(before);
   for (const days of [[before], [before, '2030-01-02', '2030-01-03'], ['2029-02-30', before]]) {
-    assert.ok(typeof shares(old, withDays(days)).first?.dayShare === 'number', String(days));
-    assert.deepEqual(shares(ZQ1, withDays(days)).first?.dayShare, whole.first.dayShare);
+    const own = shares(earlier, withDays(days)).first?.dayShare;
+    assert.ok(typeof own === 'number', String(days));
+    assert.deepEqual(shares([...earlier, { ...last, holdings: 5 }], withDays(days)).first?.dayShare, own);
+    same(shares([last], withDays(days)).first?.dayShare, {
+      value: null,
+      reason: `The evening of ${before} is missing, so the day has no percent.`,
+    });
   }
   // Without a trading day before nobody knows which evening it is. Without the list at all it is the newest.
   for (const days of [[], ['2030-01-02']]) {
     const { total, first } = shares(ZQ1, withDays(days));
     for (const share of [total, first?.dayShare]) same(share, { value: null });
   }
-  assert.ok(typeof shares(old, { freshness: undefined }).first?.dayShare === 'number');
+  assert.ok(typeof shares(earlier, { freshness: undefined }).first?.dayShare === 'number');
 });
 
 test('late prices refresh every minute like live prices, and closing prices every fifteen minutes', () => {
