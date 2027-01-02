@@ -3,6 +3,7 @@ import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
+import { AccountError, addAccount } from './jobs/account.ts';
 import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
@@ -15,6 +16,7 @@ import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
 const needs = {
+  account: '',
   compare: 'market,portfolio',
   evening: 'market',
   explain: 'from,name,reason',
@@ -89,6 +91,10 @@ try {
       at = 'explaining';
       await explain(db, { name, account, from, reason });
       lines = [{ explained: 1 }];
+    } else if (command === 'account') {
+      const input = await standardInput();
+      at = 'adding';
+      lines = [await addAccount(db, input, process.env.METRON_ACCOUNT_KEY)];
     } else if (command === 'sync') {
       const counts = await sync(db, process.env);
       if (counts.failure) process.exitCode = 1;
@@ -110,7 +116,7 @@ try {
 } catch (error) {
   if (command === 'sync') console.log(JSON.stringify(failed(at)));
   else {
-    const named = [TakeInError, EveningJobError, SnapshotError].some((kind) => error instanceof kind);
+    const named = [AccountError, TakeInError, EveningJobError, SnapshotError].some((kind) => error instanceof kind);
     console.error(named ? (error as Error).message : `Error: ${command} ${at}`);
   }
   process.exitCode = 1;

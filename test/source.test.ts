@@ -208,6 +208,12 @@ test('a symbol or an account named like a property of every object breaks a page
   same(accounts(data).accounts[1]?.value, { value: null, reason: 'Shares unavailable.' });
 });
 
+test('an account named all takes the name of the whole portfolio, and every named figure fails', async (t) => {
+  const stored = [account('ZQ1', 'all', [row('ZQA', 1)]), account('ZQ2', 'all', [row('ZQA', 1)])];
+  const { portfolio } = await source(stored, { market: market(t), now });
+  assert.deepEqual(Object.keys(portfolio.accounts), ['all 2', 'all 3']);
+});
+
 test('a dividend is taxed in the year in which it counts for returns, or at a rate that cannot be', async (t) => {
   const folder = market(t);
   const paid = { account: 'ZQ1', kind: 'dividend', symbol: 'ZQC', amount: 50 } as const;

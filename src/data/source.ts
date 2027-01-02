@@ -9,13 +9,13 @@ import { factorFunds, indexFunds, sectorFunds } from './sample.ts';
 
 const index = 'SPY';
 
-/** Each account under the name that the pages show and the address lists between commas. */
+/** Each account under the name that the pages show and the address lists between commas. `all` is that of the whole portfolio. */
 function named(stored: readonly StoredAccount[]) {
   const accounts = new Map<string, StoredAccount>();
   for (const one of stored) {
     const wanted = one.account.name.replaceAll(',', ' ');
     let name = wanted;
-    for (let count = 2; accounts.has(name); count++) name = `${wanted} ${count}`;
+    for (let count = 2; name === 'all' || accounts.has(name); count++) name = `${wanted} ${count}`;
     accounts.set(name, one);
   }
   return [...accounts];
