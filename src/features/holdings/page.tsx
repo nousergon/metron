@@ -75,7 +75,10 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               ...[...gains, day, dayPercent].map(
                 (column) => [column.title, writeFigure(column.get(total), column.format)] as const,
               ),
-              ...returns.map(({ label, value }) => [label, writeFigure(value, 'percent')] as const),
+              ...returns.flatMap(({ title, label, value, gain }) => [
+                [`${title} ($)`, writeFigure(gain, 'signed dollars')] as const,
+                [label, writeFigure(value, 'percent')] as const,
+              ]),
             ] as const
           ).map(([label, written]) => (
             <div key={label}>

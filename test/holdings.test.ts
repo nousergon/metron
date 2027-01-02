@@ -136,6 +136,28 @@ test('the twelve-month window advances with the market date even when neither ev
   same(result.returns[2]?.value, 100 / 80 - 1);
 });
 
+test('a deposit is no gain, and evenings that do not add up have no gain either', () => {
+  const evening = (day: string, holdings: number, cash: number, ZQA = 1) => ({ day, holdings, cash, shares: { ZQA } });
+  const gains = (...evenings: ReturnType<typeof evening>[]) =>
+    calculate({
+      ...returnData,
+      history: {
+        ...returnHistory,
+        accounts: { ZQ1: evenings },
+        transactions: [{ kind: 'deposit', account: 'ZQ1', date: '2029-01-03', amount: 10, currency: 'USD' }],
+      },
+    }).returns;
+  const before = [evening('2028-12-31', 10, 50), evening('2029-11-30', 40, 60)];
+  same(
+    gains(...before, evening('2029-12-31', 50, 60)).map(({ gain }) => gain),
+    [10, 40, 40],
+  );
+  for (const { gain, account } of gains(...before, evening('2029-12-31', 50, 60, 2))) {
+    assert.deepEqual(gain, { value: null, reason: '2029-12-31 shares do not add up' });
+    assert.deepEqual(account, gain);
+  }
+});
+
 test('the summary preserves Total explanations and names the holdings-only fallback', () => {
   const top = render().split('<table')[0] ?? '';
   const { total, returns } = calculate(sample);
