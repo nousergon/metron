@@ -25,7 +25,14 @@ a {
   color: inherit;
 }
 
-:is(a, summary):focus-visible {
+/* A phone zooms in on a field with smaller letters. Without the smallest height, some fonts make a list too low to tap. */
+:is(input, select) {
+  font: inherit;
+  min-block-size: 24px;
+  max-width: 100%;
+}
+
+:is(a, summary, input, select):focus-visible {
   outline: 2px solid currentColor;
 }
 
