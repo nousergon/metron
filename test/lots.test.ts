@@ -53,6 +53,26 @@ test('a position weighs days held by shares and has no cost if one lot has none'
   ]);
 });
 
+test('a cost in kronor is taken from dollars, or added to them', () => {
+  const one = { account: 'one', symbol: 'ZQAA', quantity: 2 };
+  const result = lots(
+    readTransactions([
+      { ...one, date: '2030-01-07', kind: 'buy', price: 10, currency: 'SEK' },
+      { ...one, date: '2030-01-08', kind: 'buy', price: 20, currency: 'USD' },
+      { ...one, date: '2030-01-09', kind: 'transfer-in', costPerShare: 7, currency: 'SEK' },
+      { ...one, date: '2030-02-07', kind: 'sell', price: 30, currency: 'USD' },
+    ]),
+  );
+  same(result.closed, [{ acquired: '2030-01-07', currency: 'USD', proceeds: 60, cost: null, gain: null }]);
+  same(result.open, [
+    { currency: 'USD', cost: 40 },
+    { currency: 'SEK', cost: 14 },
+  ]);
+  same(positions(result, '2030-02-08'), [{ shares: 4, cost: null, averageCost: null }]);
+  const dollars = { open: result.open.slice(0, 1) };
+  same(positions(dollars, '2030-02-08'), [{ shares: 2, cost: 40, averageCost: 20 }]);
+});
+
 test('less than 1e-9 of a share is never bought, sold or brought back by a split', () => {
   const one = { account: 'one', symbol: 'ZQAA' };
   const result = lots(
