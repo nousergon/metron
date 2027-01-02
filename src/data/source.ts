@@ -5,7 +5,7 @@ import type { StoredAccount } from '../store/portfolio.ts';
 import { facts } from './filings.ts';
 import { about, canNameFile, history, quotes, rate } from './market.ts';
 import { members } from './members.ts';
-import { indexFunds } from './sample.ts';
+import { factorFunds, indexFunds } from './sample.ts';
 
 const index = 'SPY';
 
@@ -49,7 +49,7 @@ export async function source(stored: readonly StoredAccount[], { market, now }: 
     ...(statement?.closedLots ?? []),
   ]);
 
-  const uses = [...held, ...lots, ...traded, ...indexFunds];
+  const uses = [...held, ...lots, ...traded, ...indexFunds, ...factorFunds];
   const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], (symbol) => history(market, symbol));
   const indexHistory = files.get(index)?.rows;
   if (!indexHistory?.length) throw new Error('Missing prices of the index');
