@@ -17,6 +17,8 @@ type Day = {
   outsideMoney: number;
   /** The same money on the days it came or went, oldest first. */
   outsideFlows: Flow[];
+  /** Which of that money or those shares has no known value in dollars, or null. Nothing else counts here. */
+  outsideReason: string | null;
   price: number | null;
   return: number | null;
   income: number | null;
@@ -97,6 +99,16 @@ function matches(expected: Map<string, number>, actual: Map<string, number>, tol
   return Array.from(keys).every((key) => close(actual.get(key) ?? 0, expected.get(key) ?? 0, tolerance));
 }
 
+/** Why money or shares from outside have no value in dollars; null for a known value and for anything else. */
+function unknownOutside(one: Transaction, rate: number | null): string | null {
+  const transfer = one.kind === 'transfer-in' || one.kind === 'transfer-out';
+  if (!transfer && one.kind !== 'deposit' && one.kind !== 'withdrawal') return null;
+  if (transfer && (one.marketValue === undefined || one.marketValue === null)) {
+    return `${one.date} shares transferred without market value`;
+  }
+  return rate === null ? `${one.date} missing exchange rate` : null;
+}
+
 function changes(
   from: Observation<Cash>,
   to: Observation<Cash>,
@@ -109,6 +121,7 @@ function changes(
   const shares = new Map(Object.entries(from.shares));
   let missingValue = false;
   let outsideMoney = 0;
+  let outsideReason: string | null = null;
   let income = 0;
   let costs = 0;
   // Each account records a split for itself, but the combined shares split only once.
@@ -116,6 +129,7 @@ function changes(
   for (const one of transactions) {
     const currency = one.currency ?? 'USD';
     const rate = one.kind === 'split' ? 1 : rateOn(rates, currency, one.date);
+    outsideReason ??= unknownOutside(one, rate);
     if (rate === null) {
       missingRate ??= one.date;
       continue;
@@ -179,7 +193,7 @@ function changes(
 
   const sharesMatch = matches(shares, new Map(Object.entries(to.shares)), 1e-6);
   const cashMatches = matches(cash, balances(to.cash), 0.01);
-  return { outsideMoney, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
+  return { outsideMoney, outsideReason, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
 }
 
 function unavailable(days: Day[], reason: string) {
@@ -229,6 +243,7 @@ export function accountReturn(input: {
       to: to.day,
       outsideMoney,
       outsideFlows: moved,
+      outsideReason: change.outsideReason,
       price: null,
       return: null,
       income,

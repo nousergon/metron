@@ -9,8 +9,10 @@ import type { Statement } from '../src/data/statement.ts';
 import { calculate as accounts } from '../src/features/accounts/calculate.ts';
 import { calculate as holding } from '../src/features/holding/calculate.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
+import { features } from '../src/features/list.ts';
 import { calculate as tax } from '../src/features/tax/calculate.ts';
 import type { Data } from '../src/features/types.ts';
+import { figures } from '../src/jobs/figures.ts';
 import type { StoredAccount } from '../src/store/portfolio.ts';
 import { same } from './same.ts';
 
@@ -206,6 +208,14 @@ test('a symbol or an account named like a property of every object breaks a page
   );
   for (const symbol of names) assert.deepEqual(holding(data, { symbol })?.accounts[0]?.value, unknown);
   same(accounts(data).accounts[1]?.value, { value: null, reason: 'Shares unavailable.' });
+});
+
+test('an account named all takes the name of the whole portfolio, and every named figure fails', async (t) => {
+  const stored = [account('ZQ1', 'all', [row('ZQA', 1)]), account('ZQ2', 'all', [row('ZQA', 1)])];
+  const data = await source(stored, { market: market(t), now });
+  assert.deepEqual(Object.keys(data.portfolio.accounts), ['all 2', 'all 3']);
+  const listed = new Set((await figures(features, 'ZQ', data)).map((one) => one.account));
+  assert.deepEqual([...listed].sort(), ['all', 'all 2', 'all 3']);
 });
 
 test('a dividend is taxed in the year in which it counts for returns, or at a rate that cannot be', async (t) => {

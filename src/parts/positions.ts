@@ -1,11 +1,13 @@
 import { stale } from '../core/old.ts';
 import type { PricesNowInput, PricesNowResult } from '../core/prices-now.ts';
 import { trading } from '../core/trading.ts';
+import { isDay } from '../core/trading-days.ts';
 import { type Holding, type HoldingValue, own, rateOf, type ValuesInput, values } from '../core/values.ts';
 import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './figures.ts';
 
 /** The evenings of each account: those that all share, and all that were recorded where that is more. */
 export type Evenings<T> = { accounts: Record<string, readonly T[]>; recorded?: Record<string, readonly T[]> };
+export { isDay };
 export type Security = Holding & { kind?: string; name?: string | undefined };
 
 export const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
@@ -24,21 +26,14 @@ export function heading(
   return result;
 }
 
-export function isDay(day: string | undefined): day is string {
-  if (!day) return false;
-  const time = Date.parse(day);
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
-}
-
 /** The day of an account's shares, if the market has had more than one close since. */
 export function staleShares(
   { tradingDays, sharesAsOf }: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> },
   today: string,
 ) {
-  const days = tradingDays.filter(isDay);
   return (account: string) => {
     const day = own(sharesAsOf, account);
-    return isDay(day) && stale(day, days, today) ? day : undefined;
+    return isDay(day) && stale(day, tradingDays, today) ? day : undefined;
   };
 }
 
