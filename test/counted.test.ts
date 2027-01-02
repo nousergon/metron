@@ -55,13 +55,33 @@ test('of the trades of one day the wrong one waits, or the order changes', () =>
   ]);
 });
 
-test('a split that the holdings show a day late is applied twice or never', () => {
+test('a split waits for holdings that are late, though the price of its day has it', () => {
   const split: Transaction = { ...usd, kind: 'split', date: monday, symbol: 'ZQA', ratio: 2 };
   const evenings = [start, at(monday, 100, { ZQA: 10 }), at(tuesday, 60, { ZQA: 24 })];
   assert.deepEqual(days([split, buy(4, tuesday, 'ZQA')], evenings), [
-    [2, tuesday],
+    [2, monday],
     [4, tuesday],
   ]);
+  // Too many others to try them all.
+  const many = Array.from({ length: 11 }, (_, i) => deposit(2 ** i / 100));
+  assert.equal(counted([...many, split], [start, at(monday, 100, { ZQA: 10 })]).at(-1)?.date, monday);
+});
+
+test('a cent of difference is taken, though another choice is exact', () => {
+  const dividend: Transaction = { ...usd, kind: 'dividend', date: monday, symbol: 'ZQA', amount: 10 };
+  const evenings = [start, at(monday, 110, { ZQA: 10 }), at(tuesday, 120.01, { ZQA: 10 })];
+  assert.deepEqual(days([deposit(10.01), dividend], evenings), [
+    [10, monday],
+    [10.01, tuesday],
+  ]);
+  // One of a cent waits too. A rounded sum explains the evening if nothing is exact.
+  assert.deepEqual(days([deposit(0.01)], [start, at(monday, 100, { ZQA: 10 })]), []);
+  assert.deepEqual(days([deposit(7.01)], [start, at(monday, 107, { ZQA: 10 })]), [[7.01, monday]]);
+});
+
+test('a symbol that is also a name of the language is held before it is bought', () => {
+  const evenings = [start, at(monday, 100, { ZQA: 10 }), at(tuesday, 90, { ZQA: 10, constructor: 1 })];
+  assert.deepEqual(days([buy(1, monday, 'constructor')], evenings), [[1, tuesday]]);
 });
 
 test('a transaction that no evening explains is put off for good', () => {
@@ -170,4 +190,18 @@ test('a purchase of one account counts after the split that another account had 
     accountReturn({ observations, transactions }).days.map((one) => one.reason),
     [null, null],
   );
+});
+
+test('two accounts split the same shares twice, because the holdings of one are late', () => {
+  const split: Transaction = { ...usd, kind: 'split', date: monday, symbol: 'ZQA', ratio: 2 };
+  const ends = { ZQ1: at(tuesday, 100, { ZQA: 20 }), ZQ2: at(tuesday, 100, { ZQA: 20 }) };
+  const between = { ZQ1: at(monday, 100, { ZQA: 20 }), ZQ2: at(monday, 100, { ZQA: 10 }) };
+  const evenings = new Map((['ZQ1', 'ZQ2'] as const).map((name) => [name, [start, between[name], ends[name]]]));
+  const transactions = ofAll([split, { ...split, account: 'ZQ2' }], evenings);
+  // Monday has no price, so no return goes up to it.
+  const observations = [friday, tuesday].map((day, i) => {
+    const both = [...evenings.values()].map((all) => ({ cash: 0, shares: {}, ...all[i * 2], day, holdings: 100 }));
+    return together(both as Observation[]);
+  });
+  assert.equal(accountReturn({ observations, transactions }).reason, null);
 });

@@ -1,5 +1,6 @@
 import { close } from './account-return.ts';
 import { cashMoves, movesShares, sharesAfter, type Transaction } from './transactions.ts';
+import { own } from './values.ts';
 
 type Evening = {
   day: string;
@@ -14,9 +15,10 @@ type Way<Row> = { shares: number; cash: number; cost: number; left: { one: Row; 
 
 /** With more ways than this to explain an evening, only the newest transactions can be left. */
 const most = 1024;
+/** Sums of rounded amounts can differ by a cent. That only counts if nothing is exact. */
+const [exact, rounded] = [0.001, 0.01];
 
 const sharesMatch = (actual: number, expected: number) => close(actual, expected, 1e-6);
-const cashMatches = (actual: number, expected: number) => close(actual, expected, 0.01);
 const cashOf = (one: Transaction) => cashMoves(one).reduce((sum, [, amount]) => sum + amount, 0);
 
 function dayAfter(day: string) {
@@ -33,13 +35,13 @@ export function counted<Row extends Transaction>(
   evenings: ReadonlyMap<string, readonly Evening[]>,
 ): Row[] {
   const byDate = (a: Row, b: Row) => a.date.localeCompare(b.date);
-  const own = transactions.toSorted(byDate);
+  const sorted = transactions.toSorted(byDate);
   const days = new Map<Row, string>();
-  for (const [account, rows] of Map.groupBy(own, (one) => one.account)) {
+  for (const [account, rows] of Map.groupBy(sorted, (one) => one.account)) {
     for (const [one, day] of daysOf(rows, evenings.get(account) ?? [])) days.set(one, day);
   }
   // Those of one day stay in their own order, whichever account waited: a purchase before a split is still before it.
-  return own
+  return sorted
     .flatMap((one) => {
       const date = days.get(one);
       return date === undefined ? [] : [{ ...one, date }];
@@ -74,41 +76,46 @@ function lacking<Row extends Transaction>(due: readonly Row[], before: Evening, 
   if (!before.onlyDollars || !evening.onlyDollars || foreign) return new Set();
   const from = { cash: before.cash, shares: before.shares };
   const to = { cash: evening.cash, shares: evening.shares };
-  const first = firstOnes(due, from, to);
-  return first === due.length ? new Set() : (fewestLeft(due, from, to) ?? new Set(due.slice(first ?? due.length)));
+  const exactly = firstOnes(due, from, to, exact);
+  if (exactly === due.length) return new Set();
+  return fewestLeft(due, from, to) ?? new Set(due.slice(exactly ?? firstOnes(due, from, to, rounded) ?? due.length));
 }
 
-/** How many of them, from the oldest on, explain the evening. */
-function firstOnes(due: readonly Transaction[], from: Known, to: Known): number | null {
+/** How many of them, from the oldest on, explain the evening. None of the others is a split. */
+function firstOnes(due: readonly Transaction[], from: Known, to: Known, tolerance: number): number | null {
   const shares = new Map(Object.entries(from.shares));
   const wrong = new Set<string>();
   const check = (symbol: string) => {
-    if (sharesMatch(to.shares[symbol] ?? 0, shares.get(symbol) ?? 0)) wrong.delete(symbol);
+    if (sharesMatch(own(to.shares, symbol) ?? 0, shares.get(symbol) ?? 0)) wrong.delete(symbol);
     else wrong.add(symbol);
   };
   for (const symbol of [...shares.keys(), ...Object.keys(to.shares)]) check(symbol);
   let { cash } = from;
-  let found = !wrong.size && cashMatches(to.cash, cash) ? 0 : null;
+  let found = !wrong.size && close(to.cash, cash, tolerance) ? 0 : null;
   for (const [index, one] of due.entries()) {
+    if (one.kind === 'split') found = null;
     cash += cashOf(one);
     if (movesShares(one)) {
       shares.set(one.symbol, sharesAfter(one, shares.get(one.symbol) ?? 0));
       check(one.symbol);
     }
-    if (!wrong.size && cashMatches(to.cash, cash)) found = index + 1;
+    if (!wrong.size && close(to.cash, cash, tolerance)) found = index + 1;
   }
   return found;
 }
 
-/** Tries every choice, one symbol after the other. Those with the same shares and cash go on as one. */
-function fewestLeft<Row extends Transaction>(due: readonly Row[], from: Known, to: Known): Set<Row> | null {
+/**
+ * Tries every choice, one symbol after the other. Those with the same shares and cash go on as one. A split is never
+ * left: the price of its day already has it.
+ */
+function fewestLeft<Row extends Transaction>(due: readonly Row[], from: Known, to: Known) {
   let ways: Way<Row>[] = [{ shares: 0, cash: from.cash, cost: 0, left: null }];
   // The older ones are left last, if as few others would do.
   const costs = new Map(due.map((one, i) => [one, 1 + (due.length - i) / (due.length * (due.length + 1))]));
   const groups = Map.groupBy(due, (one) => (movesShares(one) ? one.symbol : null));
   const symbols = new Set([null, ...Object.keys(from.shares), ...Object.keys(to.shares), ...groups.keys()]);
   for (const symbol of symbols) {
-    const [start, end] = symbol === null ? [0, 0] : [from.shares[symbol] ?? 0, to.shares[symbol] ?? 0];
+    const [start, end] = symbol === null ? [0, 0] : [own(from.shares, symbol) ?? 0, own(to.shares, symbol) ?? 0];
     ways = ways.map((way) => ({ ...way, shares: start }));
     for (const one of groups.get(symbol) ?? []) {
       const best = new Map<string, Way<Row>>();
@@ -117,8 +124,8 @@ function fewestLeft<Row extends Transaction>(due: readonly Row[], from: Known, t
         const shares = movesShares(one) ? sharesAfter(one, way.shares) : way.shares;
         const taken = { ...way, shares, cash: way.cash + moved };
         const left = { ...way, cost: way.cost + (costs.get(one) ?? 1), left: { one, more: way.left } };
-        for (const next of [taken, left]) {
-          const key = `${Math.round(next.shares * 1e7)} ${Math.round(next.cash * 1e4)}`;
+        for (const next of one.kind === 'split' ? [taken] : [taken, left]) {
+          const key = `${Math.round(next.shares * 1e7)} ${Math.round(next.cash * 1e6)}`;
           if (next.cost < (best.get(key)?.cost ?? Number.POSITIVE_INFINITY)) best.set(key, next);
         }
       }
@@ -127,8 +134,12 @@ function fewestLeft<Row extends Transaction>(due: readonly Row[], from: Known, t
     }
     ways = ways.filter(({ shares }) => sharesMatch(end, shares));
   }
-  const [found] = ways.filter(({ cash }) => cashMatches(to.cash, cash)).sort((a, b) => a.cost - b.cost);
+  const isRough = ({ cash }: Way<Row>) => Number(!close(to.cash, cash, exact));
+  const [found] = ways
+    .filter(({ cash }) => close(to.cash, cash, rounded))
+    .sort((a, b) => isRough(a) - isRough(b) || a.cost - b.cost);
+  if (!found) return null;
   const result = new Set<Row>();
-  for (let left = found?.left; left; left = left.more) result.add(left.one);
+  for (let left = found.left; left; left = left.more) result.add(left.one);
   return result;
 }
