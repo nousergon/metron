@@ -8,7 +8,8 @@ const most = 10;
 
 /**
  * The evenings of one account on which its broker was behind. Holdings or a transaction can come days late: then the
- * evening before and the transactions since don't give this one, but they give a later one.
+ * evening before and the transactions since don't give this one, but they give a later one. So it is with an evening of
+ * unknown cash or shares.
  */
 export function lateEvenings(
   evenings: readonly Evening[],

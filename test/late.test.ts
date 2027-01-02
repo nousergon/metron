@@ -46,6 +46,10 @@ test('money that came and went weeks later takes all evenings between', () => {
   assert.equal(late([], ...evenings(11)).length, 0);
 });
 
+test('an evening of unknown cash between two that add up leaves the whole span without a return', () => {
+  assert.deepEqual(late([buy], start, at(monday, null, { ZQA: 10, ZQB: 5 }), bought(tuesday)), [monday]);
+});
+
 test('an evening without cash or shares explains another', () => {
   for (const unknown of [at(tuesday, null, { ZQA: 10, ZQB: 5 }), at(tuesday, 50, null)]) {
     assert.deepEqual(late([buy], start, { ...start, day: monday }, unknown), []);
