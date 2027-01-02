@@ -7,6 +7,7 @@ export const features: Feature[] = [
   (await import('./performance/feature.ts')).default,
   (await import('./tax/feature.ts')).default,
   (await import('./risk/feature.ts')).default,
+  (await import('./attribution/feature.ts')).default,
   (await import('./accounts/feature.ts')).default,
   (await import('./about/feature.ts')).default,
   (await import('./holding/feature.ts')).default,

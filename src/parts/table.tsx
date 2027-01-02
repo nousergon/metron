@@ -37,6 +37,14 @@ const formats = {
     maximumFractionDigits: 1,
     signDisplay: 'exceptZero',
   }),
+  share: new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  // Two digits, so that a column of small parts adds up as shown.
+  points: new Intl.NumberFormat('en-US', {
+    style: 'percent',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    signDisplay: 'exceptZero',
+  }),
 };
 
 function figureValue(figure: Figure | undefined) {
@@ -54,7 +62,7 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
   const value = figureValue(figure);
   const parts = value === null ? [] : formats[format].formatToParts(value);
   const sign = parts.find((part) => part.type === 'minusSign' || part.type === 'plusSign')?.type;
-  const signed = format === 'signed dollars' || format === 'percent';
+  const signed = format === 'signed dollars' || format === 'percent' || format === 'points';
   const colour = !signed ? undefined : sign === 'minusSign' ? 'loss' : sign === 'plusSign' ? 'gain' : undefined;
   const text =
     value === null ? '—' : parts.map((part) => (part.type === 'compact' ? ` ${part.value}` : part.value)).join('');

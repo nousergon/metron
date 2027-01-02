@@ -4,6 +4,7 @@ import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
 import { byYear, overPeriod, since } from '../../core/results.ts';
+import { marketDate } from '../../parts/positions.ts';
 import type { PerformanceProps } from './feature.ts';
 
 export const spans = {
@@ -17,8 +18,6 @@ export const defaultSpan = 'year';
 export const minimumRiskDays = 20;
 export const mostAccounts = 4;
 export const mostEvenings = 60;
-
-const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
 type Members = PerformanceProps['portfolio']['members'];
 type Input = Omit<PerformanceProps, 'query' | 'history' | 'portfolio'> & {

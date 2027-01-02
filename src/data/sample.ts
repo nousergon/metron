@@ -1,3 +1,4 @@
+import { funds } from '../attribution/span.ts';
 import type { Observation } from '../core/account-return.ts';
 import type { Facts } from '../core/company.ts';
 import { dayReturn, type PriceRow } from '../core/growth.ts';
@@ -23,13 +24,16 @@ export const factorFunds = [
   { symbol: 'SIZE', name: 'Smaller companies' },
 ].map((fund) => ({ ...fund, currency: 'USD' }));
 
+/** One fund for each of the eleven sectors. */
+export const sectorFunds = Object.entries(funds).map(([symbol, [name]]) => ({ symbol, name, currency: 'USD' }));
+
 const securities = [
-  { account: 'ZQ1', symbol: 'ZQA', kind: 'stock', currency: 'USD', price: 50 },
+  { account: 'ZQ1', symbol: 'ZQA', kind: 'stock', sector: 'Technology', currency: 'USD', price: 50 },
   { account: 'ZQ1', symbol: 'ZQB', kind: 'bond', currency: 'USD', price: 100 },
-  { account: 'ZQ1', symbol: 'ZQC', kind: 'stock', currency: 'SEK', price: 300 },
-  { account: 'ZQ2', symbol: 'ZQD', kind: 'stock', currency: 'USD', price: 80 },
+  { account: 'ZQ1', symbol: 'ZQC', kind: 'stock', sector: 'Industrials', currency: 'SEK', price: 300 },
+  { account: 'ZQ2', symbol: 'ZQD', kind: 'stock', sector: 'Healthcare', currency: 'USD', price: 80 },
   { account: 'ZQ2', symbol: 'ZQE', name: 'ZQ Index Fund', kind: 'fund', currency: 'USD', price: 25 },
-  { account: 'ZQ3', symbol: 'ZQF', kind: 'stock', currency: 'USD', price: 40 },
+  { account: 'ZQ3', symbol: 'ZQF', kind: 'stock', sector: 'Energy', currency: 'USD', price: 40 },
 ];
 
 function report(shares: number, earnings: number): Facts {
@@ -195,6 +199,10 @@ function portfolio(seed: number) {
       { symbol: 'ZQG', weight: 1 - weight, return: (indexReturn - weight * stockReturn) / (1 - weight) },
     ],
   };
+  const sectorMembers = {
+    day: last.day,
+    rows: sectorFunds.map(({ name }, i) => ({ symbol: `ZQM${i}`, sector: name, weight: (i + 1) / 66 })),
+  };
   const freshness = {
     tradingDays,
     sharesAsOf: { ZQ1: last.day, ZQ2: '2029-12-27', ZQ3: last.day },
@@ -209,6 +217,10 @@ function portfolio(seed: number) {
       taxTypes,
       holdings: all,
       members,
+      sectorMembers,
+      securities: Object.fromEntries(
+        securities.map(({ symbol, kind, sector = null }) => [symbol, { kind, sector }] as const),
+      ),
       indexHistory,
     },
     holdings: all.filter(({ account }) => accounts[account]),
@@ -231,6 +243,9 @@ export function sampleAt(moment: PricesNowResult['state'], seed = 42) {
   }
   for (const [i, { symbol }] of factorFunds.entries()) {
     histories[symbol] = data.market.indexHistory.map(({ day }, n) => ({ day, close: 50 + i + Math.sin(n * (i + 2)) }));
+  }
+  for (const [i, { symbol }] of sectorFunds.entries()) {
+    histories[symbol] = data.market.indexHistory.map(({ day }, n) => ({ day, close: 60 + i + Math.sin(n + 2 * i) }));
   }
   for (const { symbol, currency } of [...securities, ...indexFunds]) {
     const close = histories[symbol]?.at(-1);

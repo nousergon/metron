@@ -24,6 +24,11 @@ export type SectorResult = {
     selection: number;
     interaction: number;
     total: number;
+    /** Our part of the covered value and the index's, and their returns. Null where one of them has nothing. */
+    ours: number;
+    theirs: number;
+    ourReturn: number | null;
+    theirReturn: number | null;
   }>;
   covered: number;
   leftOut: string[];
@@ -124,6 +129,10 @@ export function bySector(input: SectorInput): SectorResult {
       selection,
       interaction,
       total: allocation + selection + interaction,
+      ours: p,
+      theirs: b,
+      ourReturn: own !== undefined && own.value !== 0 ? rp : null,
+      theirReturn: b > 0 ? rb : null,
     };
   });
 
