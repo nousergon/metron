@@ -85,6 +85,7 @@ function* lines(): Generator<Statement | Evening> {
         }),
       },
       cash: [],
+      covers: { from: '2028-01-01', to: '2031-12-31' },
       transactions: transactions
         .filter(of)
         .map((one, index) => ({ ...one, key: `ZQT${String(index).padStart(4, '0')}` })),

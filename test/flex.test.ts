@@ -18,7 +18,7 @@ const date = 'dateTime="20300102;120000"';
 const activities = '<Trades/><CashTransactions/><Transfers/>';
 
 function statement(rows: string, id: string = first) {
-  return `<FlexStatement accountId="${id}" toDate="20300131">${rows}</FlexStatement>`;
+  return `<FlexStatement accountId="${id}" fromDate="20300101" toDate="20300131">${rows}</FlexStatement>`;
 }
 
 function report(rows: string) {

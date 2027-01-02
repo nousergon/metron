@@ -327,11 +327,15 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
       used.add(row.key);
       return [row];
     });
-    const statement = readLine({ ...empty, ...snapshot, transactions: rows });
+    const whole = fresh && sync?.transactions?.initial_sync_completed === true;
+    const days = [empty.day, ...rows.map((row) => row.date ?? empty.day)].sort();
+    // The answer is all that the service has. What is stored from before its first row stays.
+    const covers = whole ? { from: days[0], to: days.at(-1) } : null;
+    const statement = readLine({ ...empty, ...snapshot, covers, transactions: rows });
     if (statement.type !== 'statement') throw new Error();
     return {
       ...statement,
-      transactionsComplete: fresh && sync?.transactions?.initial_sync_completed === true && !unknown.size,
+      transactionsComplete: whole && !unknown.size,
       unknownTypes: Object.fromEntries(unknown),
     };
   } catch {

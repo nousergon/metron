@@ -140,6 +140,16 @@ function statement({ fields, children }: Element, account: Statement['account'])
   }
 
   const sections = new Set(children.map((section) => section.name));
+  const from = day(fields.fromDate);
+  const to = day(fields.toDate);
+  const whole = ['Trades', 'CashTransactions', 'Transfers'].every((name) => sections.has(name));
+  const covers = from && to && whole ? { from, to } : null;
+  // A report lists a correction under the day on which it was made, and not under that of what it corrects.
+  const listed = (row: Fields) => day(row.reportDate || row.tradeDate || row.dateTime || row.date);
+  const isCovered = (row: Fields) => {
+    const one = listed(row);
+    return !covers || one === undefined || (one >= covers.from && one <= covers.to);
+  };
   const holdings = [];
   const openLots = [];
   const closedLots = [];
@@ -182,7 +192,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
         if (currency !== 'BASE_SUMMARY') cash.push({ currency, amount: money(row.endingCash) });
         continue;
       }
-      if (name === 'Lot' || (name === 'Trade' && level === 'CLOSED_LOT')) {
+      if ((name === 'Lot' || (name === 'Trade' && level === 'CLOSED_LOT')) && isCovered(row)) {
         if (name === 'Trade' && hasLots) continue;
         const cost = money(row.cost);
         const gain = money(row.fifoPnlRealized);
@@ -193,18 +203,19 @@ function statement({ fields, children }: Element, account: Statement['account'])
           quantity: Math.abs(money(row.quantity) ?? Number.NaN),
           acquired: day(row.openDateTime) || null,
           closed: day(row.dateTime),
+          listed: listed(row),
           cost,
           proceeds: cost === null || gain === null ? null : cost + gain,
         });
         continue;
       }
-      const details = transaction(name, row, symbol);
+      const details = isCovered(row) ? transaction(name, row, symbol) : [];
       if (details.length) {
         const id = key(name, row);
         const date = day(row.dateTime || row.date || row.tradeDate);
         for (const [index, one] of details.entries()) {
           // The second one is the commission of the same trade.
-          transactions.push({ key: index ? `${id}:commission` : id, date, currency, ...one });
+          transactions.push({ key: index ? `${id}:commission` : id, date, listed: listed(row), currency, ...one });
         }
         continue;
       }
@@ -219,7 +230,8 @@ function statement({ fields, children }: Element, account: Statement['account'])
     type: 'statement',
     source: 'flex',
     account,
-    day: day(fields.toDate),
+    day: to,
+    covers,
     holdings: { complete: positionsKnown && (holdings.length > 0 || !openLots.length), rows: holdings },
     openLots: { complete: positionsKnown && (openLots.length > 0 || !holdings.length), rows: openLots },
     cash: cashKnown ? cash : null,
@@ -227,8 +239,7 @@ function statement({ fields, children }: Element, account: Statement['account'])
     transactions,
   });
   if (result.type !== 'statement') throw new Error('Invalid Flex statement');
-  const transactionsComplete =
-    !unknown.size && ['Trades', 'CashTransactions', 'Transfers'].every((name) => sections.has(name));
+  const transactionsComplete = covers !== null && !unknown.size;
   return { ...result, transactionsComplete, unknownTypes: Object.fromEntries(unknown) };
 }
 

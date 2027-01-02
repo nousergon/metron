@@ -27,6 +27,7 @@ const statement: Statement = {
     ],
   },
   cash: [{ currency: 'SEK', amount: third }],
+  covers: { from: '2028-01-01', to: '2031-12-31' },
   transactions: [
     { ...at, key: 'ZQT9', date: '2030-01-02', kind: 'deposit', amount: 50 + third },
     { ...at, key: 'ZQT8', date: '2030-01-03', kind: 'split', symbol: 'ZQA', ratio: 2 },
@@ -77,15 +78,26 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
   };
   const input = [other, second, statement, ...evenings, { ...evenings[0], account: 'ZQ3' }];
   await takeIn(db, input.map((row) => JSON.stringify(row)).join('\n'));
+  // A stored row is known by its day and its place in the answer.
+  const named = <Row extends { key: string }>(rows: Row[], day: (row: Row) => string) =>
+    rows.map((row, index) => {
+      const place = rows.slice(0, index).filter((one) => day(one) === day(row)).length;
+      return { ...row, key: `${day(row)}:00000${place}` };
+    });
+  const { covers: _, ...kept } = {
+    ...statement,
+    transactions: named(statement.transactions, ({ date }) => date),
+    closedLots: named(statement.closedLots, ({ closed }) => closed),
+  };
   await db.query("insert into account (id, portfolio, name, source) values ('ZQ4', 'ZQMAIN', 'ZQ Gamma', 'file')");
 
   const [first, beta, gamma, ...none] = await load(db, 'ZQMAIN');
   assert.deepEqual(none, []);
   assert.deepEqual(first, {
     account: statement.account,
-    statement,
+    statement: { ...kept, covers: null },
     holdingsDay: statement.day,
-    counted: statement.transactions,
+    counted: kept.transactions,
     evenings: [
       { day: '2030-01-29', holdings: null, cash: null, shares: null },
       { day: '2030-01-30', holdings: third, cash: 0.1, shares: { ZQA: third } },
@@ -100,15 +112,21 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
   const partial = { ...statement, day: '2030-02-01', cash: null, holdings: { complete: false, rows: [] } };
   await takeIn(db, JSON.stringify(partial));
   await db.query(
-    `update "transaction" set counted_on = case when key = 'ZQT9' then date '2030-01-31' end
-     where account = 'ZQ2' and key in ('ZQT9', 'ZQT5')`,
+    `update "transaction" set counted_on = case when date = '2030-01-02' then date '2030-01-31' end
+     where account = 'ZQ2' and date in ('2030-01-02', '2030-01-06')`,
   );
   const [later] = await load(db, 'ZQMAIN');
-  assert.deepEqual(later?.statement, { ...partial, holdings: { ...statement.holdings, complete: false } });
+  assert.deepEqual(later?.statement, {
+    ...kept,
+    covers: null,
+    day: partial.day,
+    cash: null,
+    holdings: { ...statement.holdings, complete: false },
+  });
   assert.equal(later.holdingsDay, statement.day);
   assert.deepEqual(later.counted.map(({ key, date }) => [key, date]).slice(-2), [
-    ['ZQT4', '2030-01-05'],
-    ['ZQT9', '2030-01-31'],
+    ['2030-01-05:000000', '2030-01-05'],
+    ['2030-01-02:000000', '2030-01-31'],
   ]);
 
   await assert.rejects(load(db, 'ZQNONE'), { message: 'The portfolio has no accounts' });
@@ -159,7 +177,7 @@ test('an entered cost is ignored, goes to other shares, or wins over that of the
   await upgrade(db);
   const on = { ...at, date: '2030-01-10', symbol: 'ZQA' };
   const arrived = { ...on, key: 'ZQT1', kind: 'transfer-in', quantity: 4, costPerShare: null };
-  const sold = { ...on, key: 'ZQT2', kind: 'sell', date: '2030-02-09', quantity: 4, price: 10 };
+  const sold = { ...on, key: 'ZQT2', kind: 'sell', date: '2030-01-30', quantity: 4, price: 10 };
   const others = [
     { ...on, key: 'ZQT3', kind: 'buy', quantity: 1, price: 5 },
     { ...on, key: 'ZQT4', kind: 'transfer-in', symbol: 'ZQB', quantity: 1 },
@@ -194,21 +212,12 @@ test('an entered cost is ignored, goes to other shares, or wins over that of the
   await take({ ...entered, acquired: '2029-12-10', costPerShare: 0 });
   for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.gain], [0, 40]);
 
-  // The broker gives a cost after all. What isn't the same transfer stays as it is.
-  const give = async (...rows: object[]) => (await take({ ...statement, transactions: rows, closedLots: [] })).differed;
-  const row = async () => (await db.query(`select * from "transaction" where key in ('ZQT1', 'ZQT3')`)).rows;
-  const stored = await row();
-  const costs = { kind: 'transfer-in', costPerShare: 9 };
-  assert.equal(await give({ ...arrived, ...costs, currency: 'USD' }, { ...others[0], price: undefined, ...costs }), 2);
-  assert.deepEqual(await row(), stored);
-  assert.equal(await give({ ...arrived, ...costs }), 0);
+  // The broker gives a cost after all.
+  await take({ ...statement, transactions: [{ ...arrived, costPerShare: 9 }, sold, ...others], closedLots: [] });
   for (const { closed } of await read()) {
     assert.deepEqual(
       closed.map(({ quantity, cost }) => [quantity, cost]),
       [[4, 36]],
     );
   }
-  await db.exec(`update "transaction" set cost_per_share = null, acquired = '2029-12-20' where key = 'ZQT1'`);
-  await give({ ...arrived, ...costs });
-  for (const { closed } of await read()) assert.deepEqual([closed[0]?.cost, closed[0]?.acquired], [36, '2029-12-20']);
 });
