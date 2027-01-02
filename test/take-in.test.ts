@@ -64,13 +64,13 @@ test('replaying statements and evenings does not change the stored rows', async 
   const input = lines(evening, statement);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 1, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, evenings: 1, costs: 0, differed: 0, incomplete: 0 },
     'first run counts',
   );
   const before = await snapshot(db);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 0, lots: 0, evenings: 0, costs: 0, differed: 0, incomplete: 0 },
     'replay counts',
   );
   equal(await snapshot(db), before, 'replay changed stored rows');
@@ -185,7 +185,7 @@ test('an older statement only adds missing history without moving the open lot o
   };
   equal(
     await takeIn(db, lines(older)),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 2, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, evenings: 0, costs: 0, differed: 2, incomplete: 0 },
     'older statement counts',
   );
   equal((await snapshot(db)).slice(0, 3), before, 'older statement changed the current snapshot');
@@ -246,6 +246,30 @@ test('a transfer changing from missing to explicit unknown cost counts as differ
   equal(await snapshot(db), before, 'differing transfer changed history');
 });
 
+test('an entered cost is stored twice, without its account, or with a cost or day that cannot be', async (t) => {
+  const db = await database(t);
+  const cost = { type: 'cost', account: account.id, symbol: 'ZQAA', date: '2030-01-05', acquired: '2029-12-03' };
+  const stored = async () =>
+    (await db.query<{ cost_per_share: number }>('select * from entered_cost')).rows.map((row) => row.cost_per_share);
+  const enter = async (...prices: number[]) =>
+    (await takeIn(db, lines(...prices.map((costPerShare) => ({ ...cost, costPerShare })), statement))).costs;
+  assert.equal(await enter(7, 8), 1);
+  assert.deepEqual(await stored(), [8]);
+  assert.equal(await enter(8), 0);
+  assert.equal(await enter(0), 1);
+  for (const wrong of [
+    { ...cost, costPerShare: -1 },
+    { ...cost, costPerShare: 1, acquired: '2030-01-06' },
+    { ...cost, costPerShare: 1, account: 'ZQNONE' },
+  ]) {
+    await assert.rejects(takeIn(db, lines({ ...cost, costPerShare: 9 }, { ...evening, day: '2030-01-01' }, wrong)), {
+      message: 'Error: take-in line 3',
+    });
+  }
+  assert.deepEqual(await stored(), [0]);
+  assert.equal((await db.query('select 1 from evening')).rows.length, 0);
+});
+
 test('the command does not print rejected input or database error details', () => {
   // Start the real entry point with PGlite replacing only the connection factory.
   const dbUrl = new URL('../src/store/db.ts', import.meta.url).href;
@@ -271,7 +295,7 @@ test('the command does not print rejected input or database error details', () =
   assert.equal(good.status, 0, 'command did not finish the valid import');
   assert.ok(
     good.stdout ===
-      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
+      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, evenings: 0, costs: 0, differed: 0, incomplete: 0 })}\n` &&
       !good.stderr,
     'success must print only counts',
   );
