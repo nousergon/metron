@@ -79,8 +79,12 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const combined = accounts.length > 1 ? heading([position, todayGroup], symbol, accounts, null, true) : accounts[0];
   const note = [...new Set(accounts.map((one) => one.note).filter(Boolean))].join(', ');
   const current: Row | undefined = combined && { ...combined, name: symbol, note, weight: weight(combined, total) };
-  const kind = accounts[0]?.kind;
-  if (current && kind !== 'fund') current.company = reportOf({ ...current, kind }, reports, market, today);
+  if (current && accounts[0]) {
+    // What is known of the stock itself is the same in every account.
+    const { kind, trading, closeDay } = accounts[0];
+    Object.assign(current, { trading, closeDay });
+    if (kind !== 'fund') current.company = reportOf({ ...current, kind }, reports, market, today);
+  }
   const { ratesByDay } = history;
   const open = held.flatMap(({ account, currency }) => {
     const price = accounts.find((one) => one.name === account)?.localPrice;

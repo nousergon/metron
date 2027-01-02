@@ -1,4 +1,4 @@
-import { atClose } from './trading.ts';
+import { atClose, dividendYield } from '../../../parts/trading.ts';
 
 export default {
   name: 'Returns',
@@ -8,6 +8,6 @@ export default {
     atClose('returnMonth', 'This month'),
     atClose('returnYear', 'This year', 'percent', true),
     atClose('returnTwelveMonths', 'Twelve months', 'percent', true),
-    atClose('dividendYield', 'Dividend yield'),
+    dividendYield,
   ],
 };

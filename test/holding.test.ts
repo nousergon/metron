@@ -32,7 +32,7 @@ test('the position agrees exactly with Holdings and its accounts', () => {
   }
 });
 
-test('a company has the figures of its row on Holdings, also in two accounts, and a fund has none', () => {
+test('a stock has the figures of its row on Holdings, also in two accounts, and a fund has no report', () => {
   const [one] = sample.holdings;
   assert.ok(one);
   const data = { ...sample, holdings: [...sample.holdings, { ...one, account: 'ZQ2' }] };
@@ -40,6 +40,7 @@ test('a company has the figures of its row on Holdings, also in two accounts, an
     if (row.price === undefined) continue;
     const position = calculate(data, { symbol: row.name })?.position;
     assert.deepEqual(position?.company, row.kind === 'fund' ? undefined : row.company);
+    assert.deepEqual([position?.trading, position?.closeDay], [row.trading, row.closeDay]);
   }
 });
 
