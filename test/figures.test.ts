@@ -272,6 +272,12 @@ test('a command writes to the database, uses a quote or the clock, or leaves out
     [bad.status, bad.stdout, bad.stderr],
     [1, '{"right":3,"wrong":3,"unknown":0,"names":{"zq.one":3}}\n', ''],
   );
+  const second = start('second-way', ['--portfolio', 'ZQMAIN']);
+  assert.deepEqual([second.status, second.stderr], [0, '']);
+  assert.deepEqual(JSON.parse(second.stdout), {
+    evenings: { same: 0, different: 0, unknown: 1 },
+    ...Object.fromEntries(['month', 'year', 'twelveMonths'].map((span) => [span, 'unknown'])),
+  });
   const empty = start('adds-up', ['--portfolio', 'ZQMAIN'], { ZQFEATURES: 'export const features = [];' });
   assert.deepEqual([empty.status, empty.stdout, empty.stderr], [1, '', 'Error: adds-up calculating\n']);
   const nobody = start('adds-up', ['--portfolio', 'ZQNOBODY']);
