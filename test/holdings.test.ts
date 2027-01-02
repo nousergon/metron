@@ -214,6 +214,61 @@ test('a lead counts the dividend of its fund, and one missing close takes only t
   assert.deepEqual(follow(shown), { without: 'ZQX' });
 });
 
+test('a holding without a quote of today passes for live, or nobody can see which one and why', () => {
+  const day = '2030-01-02';
+  const quote = { day, last: 10, previous: 10 };
+  const held = (symbol: string, more = {}) => ({
+    account: 'ZQ1',
+    symbol,
+    cost: null,
+    kind: 'Stock',
+    name: undefined,
+    currency: 'USD',
+    quantity: 1,
+    ...more,
+  });
+  const data = {
+    ...sample,
+    holdings: [
+      held('ZQA', { quantity: 12 }),
+      held('ZQA', { account: 'ZQ2', quantity: -4 }),
+      held('ZQB'),
+      held('ZQB', { account: 'ZQ2' }),
+      held('ZQC'),
+      held('ZQD'),
+      held('ZQE', { brokerValue: 50, brokerDay: '2029-12-31' }),
+      held('ZQE', { account: 'ZQ2', quantity: -1, brokerValue: -50, brokerDay: '2029-12-28' }),
+      held('ZQF', { currency: 'ZQX' }),
+      held('ZQG'),
+    ],
+    market: {
+      ...sample.market,
+      quotes: {
+        ZQA: quote,
+        ZQB: { ...quote, suspect: true },
+        ZQC: { ...quote, day: '2029-12-31' },
+        ZQE: quote,
+        ZQF: quote,
+      },
+      histories: { ZQD: [{ day: '2029-12-31', close: 10 }] },
+    },
+  };
+  // 120 and -40 of these and 10, 10, 10, 10, 50 and -50, each without its sign.
+  assert.deepEqual(calculate(data).live, {
+    share: 160 / 300,
+    others: [
+      { name: 'ZQB', reason: 'The quote is doubtful.' },
+      { name: 'ZQC', reason: 'The quote is of 2029-12-31.' },
+      { name: 'ZQD', reason: 'No quote, so the close of 2029-12-31.' },
+      { name: 'ZQE', reason: 'The broker’s value of 2029-12-31. The broker’s value of 2029-12-28.' },
+      { name: 'ZQF', reason: 'No exchange rate, so no value in dollars.' },
+      { name: 'ZQG', reason: 'No price.' },
+    ],
+  });
+  assert.match(whole(data), /<summary>Quotes of today for <span>53\.3%<\/span> of the value of the holdings\.</);
+  assert.equal(calculate({ ...data, market: { ...data.market, now: '2030-01-02T17:00:00-05:00' } }).live, null);
+});
+
 test('the lead over the S&P 500 is the difference to SPY that the page Performance shows', () => {
   const [, year] = calculate(sample).returns;
   const { difference } = performance(sample, 'year');
