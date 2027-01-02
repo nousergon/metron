@@ -371,6 +371,8 @@ test('the names do not add up to the difference to the index, or a foreign one i
   );
   // The fund has only its broker's price.
   assert.equal(withoutReturn, 1);
+  Object.assign(data.market.currencies ?? {}, { ZQC: 'USD' });
+  assert.equal(calculate(data).why.withoutReturn, 2, 'prices of another listing make a return');
 });
 
 test('the names of another day explain the difference, or names that do not explain it are shown', () => {

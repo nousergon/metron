@@ -1,7 +1,7 @@
 import { company, type Facts } from '../../core/company.ts';
 import { type PricesNowInput, pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
-import type { ValuesInput } from '../../core/values.ts';
+import { own, type ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
 import { figure, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
@@ -12,7 +12,7 @@ export type { Row };
 
 type Input = {
   holdings: readonly (Security & { account: string })[];
-  market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
+  market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates' | 'currencies'>;
   history: History;
   reports?: Readonly<Record<string, Facts | null>>;
   freshness?: { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
@@ -47,6 +47,23 @@ function movers(symbols: readonly Row[]) {
   return { rows: [...top(1), ...top(-1)], unknown: symbols.length - known.length };
 }
 
+/** The rows of one symbol in several accounts as one. */
+function oneRow(name: string, rows: readonly Row[]): Row {
+  const [first] = rows;
+  if (!first) throw new Error('Empty symbol group');
+  if (rows.length === 1) return first;
+  // An account that holds it in another currency than its prices has none of these.
+  const { trading, closeDay } = rows.find((row) => row.closeDay) ?? first;
+  return {
+    ...heading(name, rows, null, true),
+    trading,
+    closeDay,
+    kind: rows.every((row) => row.kind === first.kind) ? first.kind : undefined,
+    description: rows.find((row) => row.description)?.description,
+    note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
+  };
+}
+
 export function calculate(
   { holdings, market, history, freshness, reports }: Input,
   mode: keyof typeof modes = 'account',
@@ -54,17 +71,16 @@ export function calculate(
   const current = pricesNow(market);
   const { prices, ...status } = current;
   const { today, securityRows, byAccountRows } = valuation(market, current);
-  function marketFunds(symbols: readonly Row[]) {
-    return indexFunds.map(({ symbol, name, currency }) => {
-      const held = symbols.find((row) => row.name === symbol);
-      const row = held ?? securityRows([{ symbol, currency, quantity: 1 }], {})[0];
-      if (!row) throw new Error('Missing fund valuation');
-      return { ...row, description: name };
-    });
-  }
+  // A fund's row shows its price as it is held in the fund's own currency, or as the market has it.
+  const funds = indexFunds.map(({ symbol, name, currency }) => {
+    const held = securityRows(holdings.filter((one) => one.symbol === symbol && one.currency === currency));
+    const row = held.length ? oneRow(symbol, held) : securityRows([{ symbol, currency, quantity: 1 }], {})[0];
+    if (!row) throw new Error('Missing fund valuation');
+    return { ...row, description: name };
+  });
 
   if (holdings.length === 0) {
-    return { status, funds: marketFunds([]), sections: [], total: null, returns: [], movers: null };
+    return { status, funds, sections: [], total: null, returns: [], movers: null };
   }
 
   // The prices and the evenings can both lag the actual market date.
@@ -88,19 +104,7 @@ export function calculate(
   const total = { ...heading('Total', all, previousTotal), holdings: subtotal(false), cash: subtotal(true) };
   const held = sections.flatMap(({ rows }) => rows.slice(0, -1));
   const bySymbol = Map.groupBy(held, (row) => row.name);
-  const symbols = Array.from(bySymbol, ([name, rows]) => {
-    const [first] = rows;
-    if (!first) throw new Error('Empty symbol group');
-    if (rows.length === 1) return first;
-    return {
-      ...heading(name, rows, null, true),
-      trading: first.trading,
-      closeDay: first.closeDay,
-      kind: rows.every((row) => row.kind === first.kind) ? first.kind : undefined,
-      description: rows.find((row) => row.description)?.description,
-      note: [...new Set(rows.map((row) => row.note).filter(Boolean))].join(', '),
-    };
-  });
+  const symbols = Array.from(bySymbol, ([name, rows]) => oneRow(name, rows));
   if (mode !== 'account') {
     const cash = { name: 'Cash', value: total.cash };
     total.note = sections.flatMap(({ heading: { name, note } }) => (note ? [`${name}: ${note}`] : [])).join(', ');
@@ -117,8 +121,8 @@ export function calculate(
   for (const row of [total, ...sections.flatMap(({ heading, rows }) => [heading, ...rows])]) {
     // Use the displayed dollar price, including when accounts have no common price.
     if (row.price !== undefined) {
-      const facts = reports && Object.hasOwn(reports, row.name) ? reports[row.name] : undefined;
-      const splits = market.histories?.[row.name]?.flatMap(({ day, split }) =>
+      const facts = own(reports, row.name);
+      const splits = own(market.histories, row.name)?.flatMap(({ day, split }) =>
         split != null && split !== 1 && day <= today ? [{ day, ratio: split }] : [],
       );
       row.company = company({
@@ -132,7 +136,7 @@ export function calculate(
   }
   return {
     status,
-    funds: marketFunds(symbols),
+    funds,
     sections,
     total,
     movers: movers(symbols),

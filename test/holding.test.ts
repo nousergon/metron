@@ -66,6 +66,17 @@ test('a broker price keeps the lots without inventing price history', () => {
   assert.equal(calculate(sample, { symbol: '<ZQ>' }), null);
 });
 
+test('the chart shows the prices of another listing, or a symbol named constructor breaks the page', () => {
+  const symbol = 'ZQC';
+  assert.equal(calculate(sample, { symbol })?.lines.length, 2);
+  const market = { ...sample.market, currencies: { ZQC: 'USD' } };
+  const other = calculate({ ...sample, market }, { symbol });
+  assert.deepEqual(other?.lines, []);
+  assert.equal(other.performance['One year'], null);
+  const holdings = sample.holdings.map((one) => (one.symbol === symbol ? { ...one, symbol: 'constructor' } : one));
+  assert.deepEqual(calculate({ ...sample, holdings }, { symbol: 'constructor' })?.lines, []);
+});
+
 test('a complete statement without dividends does not imply a zero yield', () => {
   const result = calculate(sample, { symbol: 'ZQA' });
   assert.equal(result?.incomplete, false);

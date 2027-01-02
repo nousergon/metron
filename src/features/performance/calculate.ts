@@ -4,6 +4,7 @@ import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
 import { byYear, overPeriod, since } from '../../core/results.ts';
+import { own, pricedIn } from '../../core/values.ts';
 import type { PerformanceProps } from './feature.ts';
 
 export const spans = {
@@ -125,11 +126,12 @@ function why(
   }
   const shares = input.observations.find((one) => one.day === from)?.shares ?? {};
   const held = Object.entries(shares).map(([symbol, quantity]) => {
-    const rows = market.histories?.[symbol] ?? [];
+    const currency = currencies.get(symbol) ?? '';
+    const rows = (pricedIn(market.currencies, { symbol, currency }) && own(market.histories, symbol)) || [];
     const row = rows.findIndex((one) => one.day === day);
     const close = rows[row - 1]?.close;
     const change = dayReturn(rows, row, false);
-    const [before, after] = [from, day].map((one) => rateOn(history.ratesByDay, currencies.get(symbol) ?? '', one));
+    const [before, after] = [from, day].map((one) => rateOn(history.ratesByDay, currency, one));
     if (close === undefined || change === null || !before || !after) return { symbol, value: 0, return: null };
     return { symbol, value: quantity * close * before, return: ((1 + change) * after) / before - 1 };
   });

@@ -5,6 +5,7 @@ import { monthsBefore } from '../../core/periods.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { ratios } from '../../core/ratios.ts';
 import { compounded, returnThisYear } from '../../core/trading.ts';
+import { own, pricedIn } from '../../core/values.ts';
 import { ratio, sumFigure } from '../../parts/figures.ts';
 import position from '../../parts/position.ts';
 import { heading, isDay, valuation, weight } from '../../parts/positions.ts';
@@ -110,7 +111,8 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
         : (accounts.find((one) => one.stale)?.stale ?? null);
   const yieldShare = yieldReason ? null : ratio(sumFigure(amounts), current?.value);
 
-  const rows = usableHistory(market.histories?.[symbol] ?? []);
+  const fits = (held.length ? held : trades).some(({ currency }) => pricedIn(market.currencies, { symbol, currency }));
+  const rows = usableHistory((fits && own(market.histories, symbol)) || []);
   const fund = market.histories?.SPY ?? [];
   const end = rows.at(-1)?.day ?? fund.at(-1)?.day ?? today;
   const spy = usableHistory(fund.filter((row) => row.day <= end));
