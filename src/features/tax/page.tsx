@@ -1,6 +1,8 @@
 import type { Transaction } from '../../core/transactions.ts';
+import { figure } from '../../parts/figures.ts';
 import { Table } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
+import type { OpenLotInDollars } from '../../tax/open-lots.ts';
 import { calculate, transactionPage, type Year } from './calculate.ts';
 import type { TaxProps } from './feature.ts';
 
@@ -75,7 +77,14 @@ function Transactions({ transactions, query }: { transactions: Transaction[] } &
 }
 
 export default function Tax({ query, ...data }: TaxProps) {
-  const { years, leftOut, transactions } = calculate(data);
+  const { years, leftOut, transactions, open, incomplete } = calculate(data);
+  const omitted = open.withoutCost + open.withoutPrice + open.withoutRate;
+  const gains = [
+    { name: 'Total', gain: open.total },
+    { name: 'Short-term', gain: open.shortTerm },
+    { name: 'Long-term', gain: open.longTerm },
+    { name: 'Losses', gain: open.losses },
+  ];
   return (
     <>
       <h1>Tax</h1>
@@ -117,6 +126,64 @@ export default function Tax({ query, ...data }: TaxProps) {
         A loss may not count if the same share was bought again within 30 days (a wash sale). That is not worked out
         here. The tax form of your broker decides.
       </p>
+      <h2>Open gains</h2>
+      {incomplete.length > 0 && (
+        <p>
+          Incomplete transaction history for{' '}
+          {incomplete.map(({ symbol, account }) => `${symbol} (${account})`).join(', ')}.
+        </p>
+      )}
+      {omitted > 0 && (
+        <p>
+          Left out of the totals: {omitted} {omitted === 1 ? 'lot' : 'lots'}. Missing cost: {open.withoutCost}. Missing
+          price: {open.withoutPrice}. Missing exchange rate: {open.withoutRate}.
+        </p>
+      )}
+      <Table
+        fixed
+        query={query}
+        sections={open.lots.length > omitted ? [{ rows: gains }] : []}
+        total={null}
+        empty="No open gains could be calculated."
+        columns={[
+          { key: 'name', title: 'Category', get: (row) => row.name },
+          { key: 'gain', title: 'Amount', format: 'signed dollars', get: (row) => row.gain },
+        ]}
+      />
+      <h2>Open lots</h2>
+      <Table<OpenLotInDollars>
+        fixed
+        query={query}
+        sections={open.lots.length ? [{ rows: open.lots }] : []}
+        total={null}
+        empty="No open lots."
+        columns={[
+          { key: 'symbol', title: 'Symbol', get: (lot) => lot.symbol },
+          { key: 'term', title: 'Term', get: (lot) => (lot.term === 'unknown' ? '—' : lot.term) },
+          { key: 'acquired', title: 'Bought on', get: (lot) => lot.acquired ?? '—' },
+          { key: 'shares', title: 'Shares', format: 'number', get: (lot) => lot.quantity },
+          {
+            key: 'cost',
+            title: 'Cost',
+            format: 'dollars',
+            get: (lot) => figure(lot.cost, 'Cost or exchange rate unavailable.'),
+          },
+          {
+            key: 'value',
+            title: 'Value',
+            format: 'dollars',
+            get: (lot) => figure(lot.value, 'Price or exchange rate unavailable.'),
+          },
+          {
+            key: 'gain',
+            title: 'Gain',
+            format: 'signed dollars',
+            phone: true,
+            get: (lot) => figure(lot.gain, 'Cost or value unavailable.'),
+          },
+        ]}
+      />
+      <p>Each figure is rounded by itself, so the cents may not add up.</p>
       <Transactions transactions={transactions} query={query} />
     </>
   );

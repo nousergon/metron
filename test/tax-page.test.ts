@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
 import { readTransactions } from '../src/core/transactions.ts';
 import { sample } from '../src/data/sample.ts';
+import { calculate as holdings } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
 import { calculate, transactionPage } from '../src/features/tax/calculate.ts';
 import { same } from './same.ts';
@@ -64,6 +65,108 @@ function shown(transactions: readonly object[], query = {}) {
 
 const own = { account: 'ZQ1', quantity: 1 };
 
+const buy = { ...own, symbol: 'ZQA', kind: 'buy', date: '2028-01-02', price: 30 };
+
+function purchases(last: number, rows: readonly object[]) {
+  return {
+    market: { ...market, histories: {}, quotes: { ZQA: { day: '2030-01-02', last } } },
+    portfolio: { ...taxable().portfolio, transactions: readTransactions(rows) },
+  };
+}
+
+test('half cents are assigned to one lot or rounded before the gain is worked out', () => {
+  const half = { ...buy, quantity: 0.5, price: 10.01 };
+  const data = purchases(half.price, [half, half]);
+  const lot = { cost: 5.005, value: 5.005, gain: 0 };
+  same(calculate(data).open, { lots: [lot, lot], total: 0 });
+  const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+  const table = html.slice(html.indexOf('>Open lots<'), html.indexOf('>Transactions<'));
+  assert.equal(table.match(/<td class="wide-only"><span>\$5\.01<\/span><\/td>/g)?.length, 4);
+  assert.match(table, /Each figure is rounded by itself, so the cents may not add up\./);
+});
+
+test('an open loss increases gains or goes to the wrong term', () => {
+  const data = purchases(40, [
+    { ...buy, quantity: 2 },
+    { ...buy, date: '2029-12-01', price: 50 },
+  ]);
+  same(calculate(data).open, {
+    lots: [{ gain: 20 }, { gain: -10 }],
+    longTerm: 20,
+    shortTerm: -10,
+    total: 10,
+    losses: -10,
+  });
+});
+
+test('an open lot uses the currency of the holding or the same rate for both days', () => {
+  const data = purchases(30, [{ ...buy, quantity: 3, price: 20, currency: 'SEK' }]);
+  data.portfolio.ratesByDay = { SEK: { [buy.date]: 0.1, '2030-01-02': 0.2 } };
+  same(calculate(data).open.lots, [{ cost: 6, value: 18, gain: 12 }]);
+});
+
+test('a sold or discarded purchase changes the currency of another lot bought that day', () => {
+  const data = purchases(40, [
+    { ...buy, currency: 'EUR' },
+    buy,
+    { ...buy, currency: 'EUR', quantity: 1e-10 },
+    { ...buy, kind: 'sell', date: '2029-01-02' },
+  ]);
+  same(calculate(data).open.lots, [{ cost: 30, value: 40, gain: 10 }]);
+});
+
+test('open gains differ from the lots or priced lots with complete histories differ from holdings', () => {
+  const data = { market, ...choose(sample.portfolio, [], restriction) };
+  const { lots, total, withoutCost, withoutPrice } = calculate(data).open;
+  assert.equal(withoutCost, 1);
+  assert.equal(withoutPrice, 24);
+  assert.ok(Math.abs(lots.reduce((sum, one) => sum + (one.gain ?? 0), 0) - total) < 1e-9);
+  const rows = holdings(data, 'symbol').sections[0]?.rows;
+  // ZQB lacks a transfer in the statement and ZQE has only a broker value.
+  for (const symbol of ['ZQA', 'ZQC', 'ZQD']) {
+    const held = lots.filter((one) => one.symbol === symbol);
+    const value = rows?.find((row) => row.name === symbol)?.value;
+    assert.ok(typeof value === 'number');
+    assert.ok(Math.abs(held.reduce((sum, one) => sum + (one.value ?? Number.NaN), 0) - value) < 1e-9);
+  }
+});
+
+test('a phone hides the open gain or leaves out the purchase details', () => {
+  const html = renderToStaticMarkup(createElement(Page, { ...purchases(40, [buy]), query: {} }));
+  const table = html.slice(html.indexOf('>Open lots<'), html.indexOf('>Transactions<'));
+  assert.deepEqual(
+    [...table.matchAll(/<th scope="col">([^<]+)</g)].map((match) => match[1]),
+    ['Symbol', 'Term', 'Gain'],
+  );
+  assert.match(table, /<summary aria-controls="[^"]+">ZQA<\/summary>/);
+  assert.match(table, /<td><span>long<\/span><\/td>.*<td><span class="gain">\+\$10\.00<\/span><\/td>/);
+  assert.deepEqual(
+    [...table.matchAll(/<dt>([^<]+)</g)].map((match) => match[1]),
+    ['Bought on', 'Shares', 'Cost', 'Value'],
+  );
+});
+
+test('lots without a cost, price or exchange rate appear as zero or vanish from the counts', () => {
+  const data = purchases(40, [
+    { ...own, symbol: 'ZQA', kind: 'transfer-in', date: buy.date },
+    { ...buy, symbol: 'ZQB' },
+    { ...buy, currency: 'EUR', account: 'ZQ2' },
+    { ...buy, date: '2031-01-02' },
+  ]);
+  same(calculate(data).open.lots, [
+    { symbol: 'ZQA', account: 'ZQ1', cost: null, gain: null },
+    { symbol: 'ZQA', account: 'ZQ2', value: null, gain: null },
+    { symbol: 'ZQB', value: null, gain: null },
+  ]);
+  const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+  assert.match(html, /No open gains could be calculated/);
+  assert.match(html, /Left out of the totals: 3 lots. Missing cost: 1. Missing price: 1. Missing exchange rate: 1/);
+  assert.equal(
+    html.slice(html.indexOf('>Open lots<')).match(/<td><details><summary aria-label="—: unavailable"/g)?.length,
+    3,
+  );
+});
+
 test('a sale that no purchase explains disappears without a word', () => {
   const text = shown([
     { ...own, kind: 'transfer-in', date: '2029-01-02', symbol: 'ZQA' },
@@ -71,6 +174,7 @@ test('a sale that no purchase explains disappears without a word', () => {
     { ...own, kind: 'sell', date: '2029-03-01', symbol: 'ZQB', price: 50 },
     { account: 'ZQ1', kind: 'interest', date: '2029-03-02', amount: 5 },
   ]);
+  assert.match(text, /Incomplete transaction history for ZQB/);
   assert.match(text, /Left out because .* unknown: 2 sales or payments/);
   assert.match(text, /\$5\.00/);
 });
