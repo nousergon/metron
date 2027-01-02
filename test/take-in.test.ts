@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { PGlite } from '@electric-sql/pglite';
 import { parsers } from '../src/store/db.ts';
+import { load } from '../src/store/portfolio.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
 
@@ -64,13 +65,13 @@ test('replaying statements and evenings does not change the stored rows', async 
   const input = lines(evening, statement);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 1, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 1, differed: 0, incomplete: 0 },
     'first run counts',
   );
   const before = await snapshot(db);
   equal(
     await takeIn(db, input),
-    { accounts: 1, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 },
+    { accounts: 1, transactions: 0, lots: 0, renamed: 0, evenings: 0, differed: 0, incomplete: 0 },
     'replay counts',
   );
   equal(await snapshot(db), before, 'replay changed stored rows');
@@ -185,7 +186,7 @@ test('an older statement only adds missing history without moving the open lot o
   };
   equal(
     await takeIn(db, lines(older)),
-    { accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 2, incomplete: 0 },
+    { accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 0, differed: 2, incomplete: 0 },
     'older statement counts',
   );
   equal((await snapshot(db)).slice(0, 3), before, 'older statement changed the current snapshot');
@@ -202,6 +203,72 @@ test('an older statement only adds missing history without moving the open lot o
     ],
     'old transactions were overwritten or counted twice',
   );
+});
+
+test('a trade or a sold lot that comes again under another key is stored twice, or a second equal one is lost', async (t) => {
+  const db = await database(t);
+  const trade = { kind: 'buy', date: '2028-03-01', symbol: 'ZQA', quantity: 3, price: 20, currency: 'USD' };
+  const run = async (keys: string[], changes = {}, lots: string[] = []) => {
+    const transactions = keys.map((key) => ({ ...trade, ...changes, key }));
+    const { renamed } = await takeIn(
+      db,
+      lines({ ...statement, transactions, closedLots: lots.map((key) => ({ ...sold, key })) }),
+    );
+    const { rows } = await db.query<{ key: string }>('select key from "transaction" order by key');
+    return [renamed, ...rows.map(({ key }) => key)];
+  };
+  await run(['a']);
+  await db.query('update "transaction" set counted_on = \'2028-03-02\'');
+  assert.deepEqual(await run(['b']), [1, 'b']);
+  assert.deepEqual((await db.query('select counted_on from "transaction"')).rows, [{ counted_on: '2028-03-02' }]);
+  assert.deepEqual(await run(['b']), [0, 'b']);
+  // Both keys in one statement are two trades, and another price is another trade.
+  assert.deepEqual(await run(['a', 'b']), [0, 'a', 'b']);
+  assert.deepEqual(await run(['c', 'd']), [2, 'c', 'd']);
+  assert.deepEqual(await run(['e']), [1, 'd', 'e']);
+  assert.deepEqual(await run(['d', 'f'], { price: 21 }), [0, 'd', 'e', 'f']);
+
+  await run([], {}, ['a']);
+  assert.deepEqual((await run([], {}, ['b']))[0], 1);
+  assert.deepEqual((await db.query('select key from lot where closed is not null')).rows, [{ key: 'sold:b' }]);
+});
+
+test('the same input again stores other rows after a broker used one key for two trades', async (t) => {
+  const db = await database(t);
+  const trade = { kind: 'buy', date: '2028-03-01', symbol: 'ZQA', quantity: 3, price: 20, currency: 'USD' };
+  const day = (key: string, price: number, day: string) => ({
+    ...statement,
+    day,
+    transactions: [{ ...trade, key, price }],
+    closedLots: [{ ...sold, key, proceeds: price }],
+  });
+  await takeIn(db, lines(day('a', 20, '2030-01-01')));
+  const input = lines(day('a', 21, '2030-01-02'), day('b', 20, '2030-01-03'));
+  const first = await takeIn(db, input);
+  assert.deepEqual([first.renamed, first.differed, first.transactions, first.lots], [0, 2, 1, 1]);
+  const before = await snapshot(db);
+  assert.equal((await takeIn(db, input)).differed, 2);
+  assert.deepEqual(await snapshot(db), before);
+});
+
+test('a new key changes which of two purchases of a day is sold first', async (t) => {
+  const db = await database(t);
+  const trade = { kind: 'buy', date: '2028-03-01', symbol: 'ZQA', quantity: 3, currency: 'USD' };
+  for (const key of ['a', 'c']) {
+    const transactions = [
+      { ...trade, key, price: 20 },
+      { ...trade, key: 'b', price: 30 },
+    ];
+    await takeIn(db, lines({ ...statement, transactions }));
+    const [stored] = await load(db, account.portfolio);
+    assert.deepEqual(
+      stored?.counted.map((one) => [one.key, 'price' in one && one.price]),
+      [
+        [key, 20],
+        ['b', 30],
+      ],
+    );
+  }
 });
 
 test('an announcement does not end backdating; the first complete holdings do', async (t) => {
@@ -271,7 +338,7 @@ test('the command does not print rejected input or database error details', () =
   assert.equal(good.status, 0, 'command did not finish the valid import');
   assert.ok(
     good.stdout ===
-      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
+      `${JSON.stringify({ accounts: 1, transactions: 1, lots: 1, renamed: 0, evenings: 0, differed: 0, incomplete: 0 })}\n` &&
       !good.stderr,
     'success must print only counts',
   );

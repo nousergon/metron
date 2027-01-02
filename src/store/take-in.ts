@@ -5,19 +5,19 @@ type Counts = {
   accounts: number;
   transactions: number;
   lots: number;
+  /** The transactions and sold lots that were stored under another key. */
+  renamed: number;
   evenings: number;
   differed: number;
   incomplete: number;
 };
 type Current = { day: string; holdings_day: string | null; holdings_complete: boolean; lots_complete: boolean };
 
+type History = Record<string, string | number | boolean | null | undefined>;
+
 // Only the two callers below supply table and column names. Compare typed SQL values,
 // excluding counted_on: the evening job can change it without changing the trade.
-async function addHistory(
-  db: Db,
-  table: '"transaction"' | 'lot',
-  values: Record<string, string | number | boolean | null | undefined>,
-) {
+async function addOne(db: Db, table: Table, values: History) {
   const columns = Object.keys(values);
   const compared = columns.filter((name) => name !== 'counted_on');
   const { rows } = await db.query<{ added: boolean; differed: boolean }>(
@@ -38,7 +38,83 @@ async function addHistory(
   return result;
 }
 
-async function takeStatement(db: Db, statement: Statement, counts: Counts) {
+const tables = ['"transaction"', 'lot'] as const;
+type Table = (typeof tables)[number];
+type Histories = Record<Table, History[]>;
+
+/**
+ * A broker can give a stored row another key. A row is that one if it says the same and its key is gone: not in the
+ * statement, and not in another one of the same input with something else to say. Of several that say the same, each
+ * takes the key of another. The first key stays, because the order within a day comes from it.
+ */
+async function renameKeys(db: Db, table: Table, account: string, rows: History[], input: History[]) {
+  const said = (row: string) => `to_jsonb(${row}) - array['key', 'first_key', 'counted_on']`;
+  const { rows: renamed } = await db.query(
+    `with incoming as (
+        select key, ${said('one')} as said from jsonb_populate_recordset(null::${table}, $2) one
+      ), other as (
+        select key, ${said('one')} as said from jsonb_populate_recordset(null::${table}, $3) one
+      ), own as (
+        select key, ${said('one')} as said from ${table} one where account = $1
+      ), fresh as (
+        select key, said, row_number() over (partition by said order by key) as place from incoming
+        where key not in (select key from own)
+      ), gone as (
+        select key, said, row_number() over (partition by said order by key) as place from own
+        where key not in (select key from incoming)
+          and not exists (select from other where other.key = own.key and other.said <> own.said)
+      )
+      update ${table} stored set key = fresh.key, first_key = coalesce(stored.first_key, stored.key)
+      from gone join fresh using (said, place)
+      where stored.account = $1 and stored.key = gone.key returning 1`,
+    [account, JSON.stringify(rows), JSON.stringify(input)],
+  );
+  return renamed.length;
+}
+
+async function addHistory(db: Db, table: Table, account: string, rows: History[], input: History[], counts: Counts) {
+  if (!rows.length) return 0;
+  counts.renamed += await renameKeys(db, table, account, rows, input);
+  let added = 0;
+  for (const row of rows) {
+    const result = await addOne(db, table, row);
+    added += Number(result.added);
+    counts.differed += Number(result.differed);
+  }
+  return added;
+}
+
+/** What a statement says of the past, in the columns of the tables. */
+function historyOf({ account: { id: account }, transactions, closedLots }: Statement): Histories {
+  return {
+    '"transaction"': transactions.map((transaction) => {
+      const { key, date, currency, kind } = transaction;
+      return {
+        account,
+        key,
+        date,
+        currency,
+        kind,
+        symbol: 'symbol' in transaction ? transaction.symbol : undefined,
+        quantity: 'quantity' in transaction ? transaction.quantity : undefined,
+        price: 'price' in transaction ? transaction.price : undefined,
+        amount: 'amount' in transaction ? transaction.amount : undefined,
+        fees: 'fees' in transaction ? transaction.fees : undefined,
+        ratio: 'ratio' in transaction ? transaction.ratio : undefined,
+        cost_per_share: kind === 'transfer-in' ? transaction.costPerShare : undefined,
+        cost_per_share_explicit_null: kind === 'transfer-in' && transaction.costPerShare === null,
+        market_value: 'marketValue' in transaction ? transaction.marketValue : undefined,
+        acquired: kind === 'transfer-in' ? transaction.acquired : undefined,
+        to_amount: kind === 'exchange' ? transaction.toAmount : undefined,
+        to_currency: kind === 'exchange' ? transaction.toCurrency : undefined,
+      };
+    }),
+    lot: closedLots.map(({ key, ...row }) => ({ account, key: `sold:${key}`, ...row })),
+  };
+}
+
+/** `input` is the history of this account in all statements of the run. */
+async function takeStatement(db: Db, statement: Statement, input: Histories, counts: Counts) {
   const { account, day, cash, holdings, openLots } = statement;
   const id = account.id;
   const {
@@ -92,36 +168,11 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       }
     }
   }
-  for (const transaction of statement.transactions) {
-    const { key, date, currency, kind } = transaction;
-    const result = await addHistory(db, '"transaction"', {
-      account: id,
-      key,
-      date,
-      currency,
-      kind,
-      symbol: 'symbol' in transaction ? transaction.symbol : undefined,
-      quantity: 'quantity' in transaction ? transaction.quantity : undefined,
-      price: 'price' in transaction ? transaction.price : undefined,
-      amount: 'amount' in transaction ? transaction.amount : undefined,
-      fees: 'fees' in transaction ? transaction.fees : undefined,
-      ratio: 'ratio' in transaction ? transaction.ratio : undefined,
-      cost_per_share: kind === 'transfer-in' ? transaction.costPerShare : undefined,
-      cost_per_share_explicit_null: kind === 'transfer-in' && transaction.costPerShare === null,
-      market_value: 'marketValue' in transaction ? transaction.marketValue : undefined,
-      acquired: kind === 'transfer-in' ? transaction.acquired : undefined,
-      to_amount: kind === 'exchange' ? transaction.toAmount : undefined,
-      to_currency: kind === 'exchange' ? transaction.toCurrency : undefined,
-      counted_on: current?.holdings_day == null ? date : null,
-    });
-    counts.transactions += Number(result.added);
-    counts.differed += Number(result.differed);
-  }
-  for (const { key, ...row } of statement.closedLots) {
-    const result = await addHistory(db, 'lot', { account: id, key: `sold:${key}`, ...row });
-    counts.lots += Number(result.added);
-    counts.differed += Number(result.differed);
-  }
+  const history = historyOf(statement);
+  const counted = (row: History) => ({ ...row, counted_on: current?.holdings_day == null ? row.date : null });
+  const transactions = history['"transaction"'].map(counted);
+  counts.transactions += await addHistory(db, '"transaction"', id, transactions, input['"transaction"'], counts);
+  counts.lots += await addHistory(db, 'lot', id, history.lot, input.lot, counts);
   return older ? !current.holdings_complete || !current.lots_complete : !holdings.complete || !openLots.complete;
 }
 
@@ -159,9 +210,11 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
   if (!input) throw new TakeInError('Error: take-in empty input');
   const lines = input.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
-  const counts = { accounts: 0, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 };
+  const counts = { accounts: 0, transactions: 0, lots: 0, renamed: 0, evenings: 0, differed: 0, incomplete: 0 };
   const accounts = new Map<string, boolean>();
+  const statements: { line: number; row: Statement }[] = [];
   const evenings: { line: number; row: Evening }[] = [];
+  const histories = new Map<string, Histories>();
   let at = 'starting transaction';
   try {
     await db.query('begin isolation level read committed');
@@ -169,8 +222,20 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
     for (const [index, text] of lines.entries()) {
       at = `line ${index + 1}`;
       const row = readLine(JSON.parse(text));
-      if (row.type === 'statement') accounts.set(row.account.id, await takeStatement(db, row, counts));
-      else evenings.push({ line: index + 1, row });
+      if (row.type === 'evening') {
+        evenings.push({ line: index + 1, row });
+        continue;
+      }
+      statements.push({ line: index + 1, row });
+      const own = histories.get(row.account.id) ?? { '"transaction"': [], lot: [] };
+      histories.set(row.account.id, own);
+      const more = historyOf(row);
+      for (const table of tables) own[table].push(...more[table]);
+    }
+    for (const { line, row } of statements) {
+      at = `line ${line}`;
+      const { id } = row.account;
+      accounts.set(id, await takeStatement(db, row, histories.get(id) ?? historyOf(row), counts));
     }
     // An evening can precede the statement that introduces its account in the same input.
     for (const { line, row } of evenings) {
