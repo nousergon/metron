@@ -56,3 +56,16 @@ test('a total is right although an account lacks its cash', async () => {
     assert.deepEqual(sums?.default(data).map(adds), ['unknown', 'right', 'right', 'unknown'], page);
   }
 });
+
+test('income that lacks a payment without an exchange rate adds up', async () => {
+  const sums = await features.find(({ name }) => name === 'tax')?.adds?.();
+  const payment = { account: 'ZQ1', kind: 'interest', amount: 10 } as const;
+  const judge = (...currencies: ('USD' | 'SEK')[]) => {
+    const transactions = currencies.map((currency) => ({ ...payment, currency, date: '2028-03-01' }));
+    const portfolio = { ...sample.portfolio, transactions, ratesByDay: { SEK: {} }, deferredWithdrawals: [] };
+    return sums?.default({ ...sample, portfolio }).map(adds);
+  };
+  assert.deepEqual(judge('USD'), ['right']);
+  assert.deepEqual(judge('USD', 'SEK'), ['unknown']);
+  assert.deepEqual(judge('SEK'), ['unknown']);
+});
