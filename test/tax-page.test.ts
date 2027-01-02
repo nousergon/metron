@@ -192,7 +192,7 @@ test('a sale without a known cost has a gain of 0, or a phone hides what a sale 
   const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
   const part = html.slice(html.indexOf('>Sold lots<'), html.indexOf('>Open gains<'));
   assert.match(part, /<details open=""><summary>2030 so far<\/summary>.*<details><summary>2029<\/summary>/);
-  assert.match(part.replaceAll(/<[^>]*>/g, ''), /2029The gain is unknown for 1 of 1 lot\./);
+  assert.match(part, /2029<\/summary>.*The gain is unknown for 1 of 1 lot\./);
   const [first = ''] = part.match(/<table.*?<\/table>/) ?? [];
   assert.deepEqual(
     [...first.matchAll(/<th scope="col">([^<]+)</g)].map((match) => match[1]),
