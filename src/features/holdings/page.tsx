@@ -6,10 +6,10 @@ import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
+import { atClose } from '../../parts/trading.ts';
 import { calculate, modes, type Row } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { groups } from './groups/list.ts';
-import { atClose } from './groups/trading.ts';
 
 export function refreshPauseMs(state: PricesNowResult['state']) {
   return (state === 'open' || state === 'late' ? 1 : 15) * 60_000;
@@ -75,7 +75,10 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               ...[...gains, day, dayPercent].map(
                 (column) => [column.title, writeFigure(column.get(total), column.format)] as const,
               ),
-              ...returns.map(({ label, value }) => [label, writeFigure(value, 'percent')] as const),
+              ...returns.flatMap(({ title, label, value, gain }) => [
+                [`${title} ($)`, writeFigure(gain, 'signed dollars')] as const,
+                [label, writeFigure(value, 'percent')] as const,
+              ]),
             ] as const
           ).map(([label, written]) => (
             <div key={label}>

@@ -24,15 +24,18 @@ function accountReturns(history: History, accounts: ReadonlySet<string>, today: 
   const { month, year, twelveMonths } = spans(history, accounts, today);
   const titles = spanTitles(history, today);
   function result(span: 'month' | 'year' | 'twelve-months', title: string, period: PeriodResult | null) {
-    const account = figure(period?.afterCosts, period?.reason ?? incompleteHistory);
+    const reason = period?.reason ?? incompleteHistory;
+    const account = figure(period?.afterCosts, reason);
     const holdings = period?.holdingsAlone;
     const alone = typeof account !== 'number' && Number.isFinite(holdings) ? holdings : null;
     return {
       span,
+      title,
       label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
       value: alone ?? account,
       account,
       alone,
+      gain: figure(period?.gain, reason),
     };
   }
   return [

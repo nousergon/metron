@@ -1,13 +1,14 @@
 import accounting from '../../parts/accounting.ts';
 import { Chart } from '../../parts/chart.tsx';
-import { figure, type Row } from '../../parts/figures.ts';
+import { type Column, figure, type Row } from '../../parts/figures.ts';
 import leverage from '../../parts/leverage.ts';
 import position from '../../parts/position.ts';
 import { writeFigure } from '../../parts/table.tsx';
 import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
+import trading, { dividendYield } from '../../parts/trading.ts';
 import valuation from '../../parts/valuation.ts';
-import { calculate, ranges } from './calculate.ts';
+import { calculate, ranges, sharpeRow } from './calculate.ts';
 import type { HoldingProps } from './feature.ts';
 
 const reportGroups = [valuation, leverage, accounting];
@@ -36,6 +37,24 @@ function summary(row: Row) {
   );
 }
 
+function list(row: Row, columns: readonly Column[]) {
+  return (
+    <dl className="metron-table">
+      {columns.map(({ key, title, get, format }) => {
+        const figure = get(row);
+        // The line above has the day, so only a missing figure needs a reason.
+        const known = typeof figure === 'object' ? figure.value : null;
+        return (
+          <div key={key}>
+            <dt>{title}</dt>
+            <dd>{writeFigure(known ?? figure, format)}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
 function report(row: Row) {
   const { company } = row;
   if (!company) return null;
@@ -52,27 +71,17 @@ function report(row: Row) {
         reportGroups.map(({ name, columns }) => (
           <section key={name}>
             <h3>{name}</h3>
-            <dl className="metron-table">
-              {columns.map(({ key, title, get, format }) => {
-                const figure = get(row);
-                // The line above has the day, so only a missing figure needs a reason.
-                const known = typeof figure === 'object' ? figure.value : null;
-                return (
-                  <div key={key}>
-                    <dt>{title}</dt>
-                    <dd>{writeFigure(known ?? figure, format)}</dd>
-                  </div>
-                );
-              })}
-            </dl>
+            {list(row, columns)}
           </section>
         ))}
     </>
   );
 }
 
-function percent(value: number | null | undefined) {
-  return writeFigure(figure(value, 'Insufficient price history.'), 'percent');
+function performed(label: string, value: number | null | undefined) {
+  return label === sharpeRow
+    ? writeFigure(figure(value, 'Insufficient price history, or prices that never changed.'), 'ratio')
+    : writeFigure(figure(value, 'Insufficient price history.'), 'percent');
 }
 
 export default function Holding({ query, ...data }: HoldingProps) {
@@ -150,12 +159,24 @@ export default function Holding({ query, ...data }: HoldingProps) {
           {(Object.keys(performance) as (keyof typeof performance)[]).map((label) => (
             <tr key={label}>
               <th scope="row">{label}</th>
-              <td>{percent(performance[label])}</td>
-              <td>{percent(spy[label])}</td>
+              <td>{performed(label, performance[label])}</td>
+              <td>{performed(label, spy[label])}</td>
             </tr>
           ))}
+          <tr>
+            <th scope="row">Lead over SPY (one year)</th>
+            <td>{writeFigure(result.lead, 'percent')}</td>
+            <td />
+          </tr>
         </tbody>
       </table>
+      {position?.closeDay && (
+        <>
+          <h2>{trading.name}</h2>
+          <p>At the close of {position.closeDay}</p>
+          {list(position, [...trading.columns, dividendYield])}
+        </>
+      )}
       {position && report(position)}
       <h2>Lots</h2>
       {result.incomplete && <p>Incomplete lot history.</p>}
