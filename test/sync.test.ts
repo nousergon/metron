@@ -113,6 +113,9 @@ test('an older report does not make a newer stored statement complete', async (t
     [older, 0],
     [older + newer, 1],
     [withoutTransfers(older) + newer, 0],
+    // What is stored of that day stays whole, but the newest answer wasn't.
+    [withoutCash(newer), 0],
+    [newer, 1],
   ] as const) {
     assert.equal((await run(xml)).complete, complete);
   }
@@ -133,7 +136,7 @@ test('no other import can change an account between reading it and counting', as
   const locked = async () => (await db.query("select from pg_locks where locktype = 'advisory'")).rows.length > 0;
   const watched: Db = {
     async query(text, values) {
-      if (/from account where|^begin|from statement where holdings/.test(text)) held.push(await locked());
+      if (/from account where|^begin|^select account, day from statement/.test(text)) held.push(await locked());
       return db.query(text, values);
     },
   };

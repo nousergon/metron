@@ -10,7 +10,13 @@ type Counts = {
   differed: number;
   incomplete: number;
 };
-type Current = { day: string; holdings_day: string | null; holdings_complete: boolean; lots_complete: boolean };
+type Current = {
+  day: string;
+  holdings_day: string | null;
+  holdings_complete: boolean;
+  lots_complete: boolean;
+  has_cash: boolean;
+};
 
 // Only the two callers below supply table and column names. Compare typed SQL values,
 // excluding counted_on: the evening job can change it without changing the trade.
@@ -45,10 +51,19 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   const {
     rows: [current],
   } = await db.query<Current>(
-    'select day, holdings_day, holdings_complete, lots_complete from statement where account = $1',
+    `select day, holdings_day, holdings_complete, lots_complete, cash is not null as has_cash
+     from statement where account = $1`,
     [id],
   );
   const older = current !== undefined && day < current.day;
+  // A later statement of the same day that lacks a part replaces none: holdings of one hour and cash of another would
+  // not add up.
+  const lacks =
+    current?.day === day &&
+    ((current.holdings_complete && !holdings.complete) ||
+      (current.lots_complete && !openLots.complete) ||
+      (current.has_cash && cash === null));
+  const keeps = older || lacks;
   // Even an older input must pass the account constraints. Flex drafts call their source ibkr.
   await db.query(
     `insert into account (id, portfolio, name, tax_type, source) values ($1, $2, $3, $4, $5)
@@ -63,7 +78,7 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       older,
     ],
   );
-  if (!older) {
+  if (!keeps) {
     await db.query(
       `insert into statement (account, day, cash, holdings_complete, lots_complete, holdings_day, lots_day)
        values ($1, $2::date, $3, $4, $5, case when $4 then $2::date end, case when $5 then $2::date end)
@@ -135,7 +150,6 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
     counts.lots += Number(result.added);
     counts.differed += Number(result.differed);
   }
-  return older ? !current.holdings_complete || !current.lots_complete : !holdings.complete || !openLots.complete;
 }
 
 async function takeEvening(db: Db, row: Evening) {
@@ -186,7 +200,7 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
   const lines = input.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
   const counts = { accounts: 0, transactions: 0, lots: 0, evenings: 0, costs: 0, differed: 0, incomplete: 0 };
-  const accounts = new Map<string, boolean>();
+  const accounts = new Set<string>();
   const evenings: { line: number; row: Evening }[] = [];
   const costs = new Map<string, { line: number; row: Cost }>();
   let at = 'starting transaction';
@@ -196,8 +210,10 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
     for (const [index, text] of lines.entries()) {
       at = `line ${index + 1}`;
       const row = readLine(JSON.parse(text));
-      if (row.type === 'statement') accounts.set(row.account.id, await takeStatement(db, row, counts));
-      else if (row.type === 'evening') evenings.push({ line: index + 1, row });
+      if (row.type === 'statement') {
+        await takeStatement(db, row, counts);
+        accounts.add(row.account.id);
+      } else if (row.type === 'evening') evenings.push({ line: index + 1, row });
       // The last line for a transfer counts, so that one row is never changed twice.
       else costs.set(JSON.stringify([row.account, row.symbol, row.date]), { line: index + 1, row });
     }
@@ -211,7 +227,13 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
       counts.costs += await takeCost(db, row);
     }
     counts.accounts = accounts.size;
-    for (const incomplete of accounts.values()) counts.incomplete += Number(incomplete);
+    at = 'counting';
+    const { rows } = await db.query(
+      `select 1 from statement
+       where account = any($1) and not (holdings_complete and lots_complete and cash is not null)`,
+      [[...accounts]],
+    );
+    counts.incomplete = rows.length;
     at = 'committing transaction';
     await db.query('commit');
     return counts;
