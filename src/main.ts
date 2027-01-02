@@ -5,6 +5,7 @@ import { savedQuotes } from './data/market.ts';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
 import { AccountError, addAccount } from './jobs/account.ts';
+import { addsUp } from './jobs/adds-up.ts';
 import { againstBrokers, everyAccount } from './jobs/against-broker.ts';
 import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
@@ -19,6 +20,7 @@ import { upgrade } from './store/upgrade.ts';
 
 const needs = {
   account: '',
+  'adds-up': 'market,portfolio',
   'against-broker': 'market',
   compare: 'market,portfolio',
   evening: 'market',
@@ -28,7 +30,7 @@ const needs = {
   sync: '',
   'take-in': '',
 };
-const readsOnly = ['against-broker', 'figures', 'streak'];
+const readsOnly = ['adds-up', 'against-broker', 'figures', 'streak'];
 /** The one option of a command that can be left out. */
 const optional: Partial<Record<keyof typeof needs, string>> = {
   compare: 'quotes',
@@ -75,7 +77,7 @@ try {
       at = 'database upgrade';
       if ((await upgrade(db)).unknown.length) throw new Error();
     }
-    if (command === 'figures' || command === 'compare') {
+    if (command === 'figures' || command === 'compare' || command === 'adds-up') {
       const other = command === 'compare' ? readFigures(await standardInput(), portfolio) : null;
       at = 'reading the portfolio';
       const stored = await load(db, portfolio);
@@ -85,9 +87,13 @@ try {
       at = 'reading the market';
       const data = await source(stored, { market, saved });
       at = 'calculating';
-      const all = await figures(features, portfolio, data);
+      const all = command === 'adds-up' ? [] : await figures(features, portfolio, data);
       const ours = saved ? liveFigures(all) : all;
-      if (other) {
+      if (command === 'adds-up') {
+        const result = await addsUp(features, data);
+        if (result.wrong) process.exitCode = 1;
+        lines = [result];
+      } else if (other) {
         at = 'finding the evening';
         const day = saved?.day ?? data.market.indexHistory.at(-1)?.day;
         const evenings = Object.values(data.portfolio.accounts);
