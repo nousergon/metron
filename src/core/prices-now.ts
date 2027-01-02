@@ -122,22 +122,23 @@ function stateOf(
 }
 
 /**
- * The last close of a fund, moved like the fund that it follows. Undefined if the two don't start from the same day, or
- * if the other one has no price of the day that is shown.
+ * The last recorded close of a fund, moved like the fund that it follows today. Undefined unless both are known to start
+ * from the close of the same day.
  */
 function estimate(
   input: PricesNowInput,
   [symbol, like]: [string, string],
-  { day, prices }: { day: string | null; prices: ReadonlyMap<string, PriceNow> },
+  { today, prices }: { today: string; prices: ReadonlyMap<string, PriceNow> },
 ) {
   const fund = prices.get(symbol);
   const other = prices.get(like);
-  if (!fund || !other?.previous || other.day !== day || day <= fund.day) return undefined;
+  // The days of the files and quotes can all be old, so the day is that of the clock.
+  if (fund?.from !== 'close' || other?.day !== today || fund.day >= today) return undefined;
   const quote = own(input.quotes, like);
   if (quote?.suspect || own(input.quotes, symbol)?.suspect) return undefined;
-  const { newest, before } = newestRows(own(input.histories, like));
-  const start = other.from === 'quote' ? (quote?.previous_day ?? newest?.day) : before?.day;
-  if (start !== fund.day) return undefined;
+  const start = other.from === 'quote' ? quote?.previous_day : newestRows(own(input.histories, like)).before?.day;
+  const known = [fund.last, other.last, other.previous].every((price) => Number.isFinite(price) && Number(price) > 0);
+  if (start !== fund.day || !other.previous || !known) return undefined;
   return { ...other, last: fund.last * (other.last / other.previous), previous: fund.last, from: 'estimate' as const };
 }
 
@@ -202,7 +203,7 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
   }
 
   const estimates = Object.entries(input.follows ?? {}).flatMap(([symbol, like]) => {
-    const price = like && estimate(input, [symbol, like], { day, prices });
+    const price = like && estimate(input, [symbol, like], { today: newYorkTime(nowMs).day, prices });
     return price ? [[symbol, price] as const] : [];
   });
   return { state, at, day, prices: Object.fromEntries([...prices, ...estimates]) };

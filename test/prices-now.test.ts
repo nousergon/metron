@@ -196,6 +196,16 @@ test('a fund with one price a day stands still all day, or an estimate skips a d
   assert.partialDeepStrictEqual(fund({ quotes: { ZQI: { ...quote, suspect: true } } }), own);
   assert.partialDeepStrictEqual(fund({ quotes: { ZQI: { ...quote, previous: null } } }), own);
   assert.partialDeepStrictEqual(fund({ follows: { ZQF: 'ZQNONE' } }), own);
+  // A day later nothing new came, for the index neither.
+  assert.partialDeepStrictEqual(fund({ now: '2030-06-05T15:00:00Z' }), own);
+  // Nobody says of which day the price before is.
+  const { previous_day: _, ...undated } = quote;
+  assert.partialDeepStrictEqual(fund({ quotes: { ZQI: undated } }), own);
+  for (const last of [Number.NaN, -110, 0, null as unknown as number])
+    assert.partialDeepStrictEqual(fund({ quotes: { ZQI: { ...quote, last } } }), own, `${last}`);
+  // A quote of Monday is no recorded close.
+  const quoted = { histories: late, quotes: { ZQI: quote, ZQF: { last: 51, day: monday } } };
+  assert.partialDeepStrictEqual(fund(quoted), { from: 'quote', day: monday, last: 51 });
   const priced = { ...input.histories, ZQF: closes([monday, 50], [tuesday, 52]) };
   assert.partialDeepStrictEqual(fund({ histories: priced }), { from: 'close', day: tuesday, last: 52 });
 });

@@ -192,7 +192,8 @@ test('a portfolio that cannot be read shows the sample, tells the address or lea
 test('a mistake in which fund moves like which is ignored', async (t) => {
   const { connect, settings } = served(await store(t, lines()), folder(t));
   const follows = (METRON_FOLLOWS: string) => current({ ...settings, METRON_FOLLOWS }, undefined, connect);
-  for (const mistake of ['', 'ZQA', 'ZQA=', 'ZQA=ZQB=ZQC']) assert.equal((await follows(mistake)).data, null);
+  for (const mistake of ['', 'ZQA', 'ZQA=', 'ZQA=ZQB=ZQC', 'ZQA=ZQA', 'ZQA=ZQB,ZQA=ZQC'])
+    assert.equal((await follows(mistake)).data, null);
   same((await follows('ZQA=ZQB, ZQC = ZQD')).data?.market.follows, { ZQA: 'ZQB', ZQC: 'ZQD' });
 });
 
