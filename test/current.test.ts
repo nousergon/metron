@@ -189,6 +189,57 @@ test('a portfolio that cannot be read shows the sample, tells the address or lea
   assert.equal((await current({}, undefined, connect)).isSample, true);
 });
 
+test('a wrong METRON_FOLLOWS is ignored, or its text gets into the log', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const { connect, settings, closed } = served(await store(t, lines()), folder(t));
+  const read = async (follows?: string) =>
+    (await current({ ...settings, ...(follows !== undefined && { METRON_FOLLOWS: follows }) }, undefined, connect))
+      .data;
+  const good: [string | undefined, [string, string][]][] = [
+    [undefined, []],
+    ['ZQA=SPY', [['ZQA', 'SPY']]],
+    [
+      ' ZQA = SPY , ZQB=SPY ',
+      [
+        ['ZQA', 'SPY'],
+        ['ZQB', 'SPY'],
+      ],
+    ],
+    // Names that every object has are names like others.
+    [
+      'constructor=SPY,__proto__=QQQ',
+      [
+        ['constructor', 'SPY'],
+        ['__proto__', 'QQQ'],
+      ],
+    ],
+  ];
+  for (const [text, pairs] of good) {
+    const follows = (await read(text))?.follows;
+    assert.ok(follows, text);
+    assert.deepEqual(Object.entries(follows), pairs);
+    assert.equal(Object.getPrototypeOf(follows), null);
+  }
+  const reads = closed.times;
+  log.mock.resetCalls();
+  const wrong = [
+    ...['', ' ', 'ZQA', 'ZQA=SPY=QQQ', 'ZQA=SPY,', ',ZQA=SPY', 'ZQA=SPY,,ZQB=QQQ'],
+    ...['=SPY', 'ZQA=', ' = SPY', 'ZQA= '],
+    ...['ZQA=SPY,ZQA=QQQ', 'ZQA=SPY, ZQA =SPY', '__proto__=SPY,__proto__=SPY'],
+    ...['ZQA=ZQA', 'ZQA= ZQA '],
+    ...['ZQA=ZQB,ZQB=SPY', 'ZQB=SPY,ZQA=ZQB', 'ZQA=ZQB,ZQB=ZQA'],
+  ];
+  for (const text of wrong) assert.equal(await read(text), null, text);
+  const said = log.mock.calls.map(({ arguments: [line] }) => JSON.parse(line));
+  assert.deepEqual(
+    said.map(({ outcome, setting }) => [outcome, setting]),
+    wrong.map(() => ['failed', 'METRON_FOLLOWS']),
+  );
+  assert.doesNotMatch(JSON.stringify(said), /ZQ|SPY|QQQ/);
+  assert.equal(closed.times, reads);
+  assert.deepEqual(Object.keys((await current({})).data?.follows ?? { none: '' }), []);
+});
+
 test('a link loses the portfolio, or an address shows the holdings of another one', async (t) => {
   const [first] = lines();
   assert.ok(first?.type === 'statement');

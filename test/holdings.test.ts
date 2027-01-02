@@ -1126,7 +1126,7 @@ test('All keeps repeated columns sortable under their own headings and report da
   }
   assert.ok(panels.some((panel) => panel?.includes('Report of <time>')));
   const links = columnLinks(html);
-  assert.equal(new Set(links.map(({ href }) => href)).size, 2 + groups.flatMap(({ columns }) => columns).length);
+  assert.equal(links.length, 2 + groups.flatMap(({ columns }) => columns).length);
   assert.match(
     html,
     /title="Report of 2029-12-31"[^>]*><span>300 M<\/span><\/summary>Report of <time>2029-12-31<\/time>/,

@@ -104,9 +104,15 @@ export default function Holding({ query, ...data }: HoldingProps) {
         <ul>
           {rows.map((lot, i) => (
             <li key={`${lot.account}-${lot.acquired}-${i}`}>
-              {lot.account} · {lot.acquired ?? '— date unknown'} ·{' '}
-              {lot.term === 'unknown' ? '— term unknown' : `${lot.term}-term`}
-              {'closed' in lot && ` · sold ${lot.closed}`} · {writeFigure(lot.quantity, 'number')} shares · Cost{' '}
+              {lot.account} · {lot.acquired ? <time>{lot.acquired}</time> : '— date unknown'} ·{' '}
+              {lot.term === 'unknown' ? '— term unknown' : `${lot.term}\u2011term`}
+              {'closed' in lot && (
+                <>
+                  {' '}
+                  · sold <time>{lot.closed}</time>
+                </>
+              )}{' '}
+              · {writeFigure(lot.quantity, 'number')} shares · Cost{' '}
               {writeFigure(figure(lot.cost, 'Missing cost or exchange rate.'), 'dollars')} · Gain{' '}
               {writeFigure(figure(lot.gain, 'Missing cost, price or exchange rate.'), 'signed dollars')}
             </li>
