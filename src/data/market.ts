@@ -27,8 +27,15 @@ type Quote = {
   suspect?: boolean;
 };
 
+/** The fund that stands for the index and whose days are the trading days. */
+export const benchmark = 'SPY';
+
+export function canNameFile(name: string): boolean {
+  return !(!name || name === '.' || name === '..' || /[/\\]/.test(name) || name.includes('\0'));
+}
+
 function checkName(name: string): void {
-  if (!name || name === '.' || name === '..' || /[/\\]/.test(name) || name.includes('\0')) {
+  if (!canNameFile(name)) {
     throw new Error('Invalid symbol or currency');
   }
 }
@@ -162,13 +169,16 @@ export async function about(folder: string) {
   return symbols && { symbols };
 }
 
-export async function quotes(folder: string) {
+/** Leaves out a quote in another currency than the history, which is opened here unless `read` holds those in use. */
+export async function quotes(folder: string, read?: ReadonlyMap<string, Collector>) {
   const quotes = await entries<Quote>(folder, 'quotes.json', 'quotes');
   if (!quotes) return null;
   const otherCurrency: string[] = [];
   for (const [symbol, quote] of Object.entries(quotes)) {
-    const info = await header(marketPath(folder, 'portfolio', symbol), 'portfolio');
-    if (info && info.collector.currency !== quote.currency) {
+    const prices = read
+      ? read.get(symbol)
+      : (await header(marketPath(folder, 'portfolio', symbol), 'portfolio'))?.collector;
+    if (prices && prices.currency !== quote.currency) {
       otherCurrency.push(symbol);
       delete quotes[symbol];
     }

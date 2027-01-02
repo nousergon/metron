@@ -1,13 +1,17 @@
 import type { ReactNode } from 'react';
 import type { AccountRestriction, choose } from '../core/choice.ts';
+import type { ValuesInput } from '../core/values.ts';
 import type { sample } from '../data/sample.ts';
 import type { Query } from '../parts/table-address.ts';
 
 type Choice = ReturnType<typeof choose>;
 type Optional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
-export type Data = Omit<typeof sample, 'portfolio' | 'history' | 'freshness'> & {
+export type Data = Omit<typeof sample, 'holdings' | 'portfolio' | 'history' | 'market' | 'freshness'> & {
+  holdings: Choice['holdings'];
+  market: Omit<(typeof sample)['market'], 'rates'> & Pick<ValuesInput, 'rates'>;
   history: Optional<Choice['history'], 'recorded'>;
-  portfolio: Optional<Choice['portfolio'], 'observations'>;
+  portfolio: Omit<Optional<Choice['portfolio'], 'observations'>, 'accounts'> &
+    Pick<Parameters<typeof choose>[0], 'accounts'>;
   freshness: { tradingDays: string[]; sharesAsOf: Record<string, string> };
 };
 export type Props<K extends keyof Data> = Pick<Data, K> & { query: Query };

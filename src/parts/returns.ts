@@ -3,8 +3,12 @@ import { type Period, periods } from '../core/periods.ts';
 import { overPeriod, type ResultsInput } from '../core/results.ts';
 import { type Evenings, isDay } from './positions.ts';
 
-export type History = Partial<Omit<ResultsInput, 'observations'>> &
-  Evenings<Partial<Observation> & Pick<Observation, 'cash'>>;
+type Evening = Partial<Observation> & Pick<Observation, 'cash'>;
+export type History = Partial<Omit<ResultsInput, 'observations'>> & {
+  accounts: Evenings<Evening>['accounts'];
+  /** Only these can have an evening of unknown value. */
+  recorded?: Evenings<Pick<Evening, 'day' | 'cash'> & { holdings?: number | null }>['accounts'];
+};
 
 function combined(history: History, accounts: ReadonlySet<string>, today: string) {
   const grouped = new Map<string, Observation[]>();
