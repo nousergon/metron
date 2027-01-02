@@ -9,6 +9,7 @@ import type { Observation } from '../src/core/account-return.ts';
 import { sample, sampleAt } from '../src/data/sample.ts';
 import { calculate, type Row } from '../src/features/holdings/calculate.ts';
 import * as list from '../src/features/list.ts';
+import { calculate as performance } from '../src/features/performance/calculate.ts';
 import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
@@ -54,8 +55,15 @@ function close(price: number) {
   return { close: price, day: '2029-12-31' };
 }
 
-function render(data = sample, query: Query = {}) {
+function whole(data = sample, query: Query = {}) {
   return renderToStaticMarkup(createElement(Holdings, { ...data, query }));
+}
+
+const returnsPart = /<section aria-label="Returns">.*?<\/section>/;
+
+/** The page without the table of the returns, so that the first table is the one of the holdings. */
+function render(data = sample, query: Query = {}) {
+  return whole(data, query).replace(returnsPart, '');
 }
 
 function follow(href: string | undefined): Query {
@@ -159,23 +167,58 @@ test('a deposit is no gain, and evenings that do not add up have no gain either'
 });
 
 test('the summary preserves Total explanations and names the holdings-only fallback', () => {
-  const top = render().split('<table')[0] ?? '';
+  const top = whole().match(returnsPart)?.[0] ?? '';
   const { total, returns } = calculate(sample);
   assert.ok(total);
   same(amount(total.holdings) + amount(total.cash), total.value);
   assert.ok(returns.every(({ value }) => typeof value === 'number'));
-  assert.match(top, /<dt>Day \(\$\)<\/dt><dd><details>.*?Omitted: ZQ2: ZQE\.<\/details>/);
-  assert.match(render(returnData), /<dt>December 2029 \(account return\)<\/dt>.*?\+11\.1%/);
+  assert.match(top, /Day<.*?<td><details>.*?Omitted: ZQ2: ZQE\.<\/details>/);
+  assert.match(whole(returnData), /December 2029 \(account return\)<.*?\+11\.1%/);
 
   const evenings = returnHistory.accounts.ZQ1;
   const last = evenings.at(-1);
   assert.ok(last);
   function summary(latest: Observation<number>) {
     const accounts = { ZQ1: [...evenings.slice(0, -1), latest] };
-    return render({ ...returnData, history: { ...returnHistory, accounts } }).split('<table')[0] ?? '';
+    return whole({ ...returnData, history: { ...returnHistory, accounts } }).match(returnsPart)?.[0] ?? '';
   }
   assert.match(summary({ ...last, cash: 51 }), /December 2029 \(holdings alone\).*?\+25\.0%/);
   assert.match(summary({ ...last, shares: { ZQA: 2 } }), /—.*?<time>2029-12-31<\/time> shares do not add up/);
+});
+
+test('a lead counts the dividend of its fund, and one missing close takes only the lead over that fund', () => {
+  const tradingDays = [...returnHistory.accounts.ZQ1.map(({ day }) => day), '2030-01-02'];
+  const closes = tradingDays.slice(0, -1).map((day) => ({ day, close: 10 }));
+  const histories = {
+    QQQ: closes,
+    IWM: closes.slice(0, -1),
+    SPY: closes.map((row, i) => (i === 4 ? { ...row, dividend: 1 } : row)),
+  };
+  const { now, rates } = sample.market;
+  const data = {
+    ...returnData,
+    freshness: { ...sample.freshness, tradingDays },
+    market: { now, rates, closes: {}, histories },
+  };
+  for (const { value, leads } of calculate(data).returns) {
+    same(leads, {
+      SPY: amount(value) - 0.1,
+      QQQ: value,
+      IWM: { value: null, reason: 'Russell 2000: no price for a day of this span.' },
+    });
+  }
+  const html = whole(data, { without: ['QQQ', 'ZQX'] });
+  assert.ok(html.includes('Lead over S&amp;P 500') && html.includes('Lead over Russell 2000'));
+  assert.ok(!html.includes('Lead over Nasdaq 100'));
+  const shown = html.match(/<a href="([^"]*)">Nasdaq 100</)?.[1];
+  assert.deepEqual(follow(shown), { without: 'ZQX' });
+});
+
+test('the lead over the S&P 500 is the difference to SPY that the page Performance shows', () => {
+  const [, year] = calculate(sample).returns;
+  const { difference } = performance(sample, 'year');
+  assert.ok(difference);
+  same(year?.leads.SPY, difference);
 });
 
 test('missing or malformed evenings cannot turn one account’s history into a portfolio return', () => {
@@ -505,7 +548,7 @@ test('repeated account parameters filter holdings and carry only known names in 
   });
   const stream = await renderToReadableStream(page);
   await stream.allReady;
-  const html = await text(stream);
+  const html = (await text(stream)).replace(returnsPart, '');
   assert.match(html, /href="\/about\?accounts=ZQ1%2CZQ3"/);
   assert.match(html, /<\/nav><div role="status"><\/div><nav/);
   assert.match(firstTable(html), /href="\/holding\?symbol=ZQA&amp;accounts=ZQ1%2CZQ3"/);

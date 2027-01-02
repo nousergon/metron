@@ -7,7 +7,7 @@ import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
 import { atClose } from '../../parts/trading.ts';
-import { calculate, modes, type Row } from './calculate.ts';
+import { calculate, modes, type Row, rivals } from './calculate.ts';
 import type { HoldingsProps } from './feature.ts';
 import { groups } from './groups/list.ts';
 
@@ -42,7 +42,9 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, unknown, returns, movers, funds, sections, total } = calculate(data, mode);
+  const { status, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
+  const without = [query.without ?? []].flat();
+  const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
 
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
@@ -72,13 +74,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               ['Holdings', writeFigure(total.holdings, 'dollars')],
               ['Cash', writeFigure(total.cash, 'dollars')],
               ['Total', writeFigure(value.get(total), value.format)],
-              ...[...gains, day, dayPercent].map(
-                (column) => [column.title, writeFigure(column.get(total), column.format)] as const,
-              ),
-              ...returns.flatMap(({ title, label, value, gain }) => [
-                [`${title} ($)`, writeFigure(gain, 'signed dollars')] as const,
-                [label, writeFigure(value, 'percent')] as const,
-              ]),
+              ...gains.map((column) => [column.title, writeFigure(column.get(total), column.format)] as const),
             ] as const
           ).map(([label, written]) => (
             <div key={label}>
@@ -87,6 +83,43 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
             </div>
           ))}
         </dl>
+      )}
+      {held && (
+        <section aria-label="Returns">
+          <h2>Returns</h2>
+          <p className="choices">
+            Compared with
+            {rivals.map(({ symbol, name }) => {
+              const shown = compared.some((one) => one.symbol === symbol);
+              const params = queryParams(query);
+              if (shown) params.append('without', symbol);
+              else params.delete('without', symbol);
+              return (
+                <a key={symbol} href={`?${params}`} aria-current={shown ? 'true' : undefined}>
+                  {shown ? <strong>{name}</strong> : name}
+                </a>
+              );
+            })}
+          </p>
+          <Table<typeof today | (typeof returns)[number]>
+            fixed
+            query={query}
+            sections={[{ rows: [today, ...returns] }]}
+            total={null}
+            empty=""
+            columns={[
+              { key: 'span', title: 'Span', get: ({ label }) => label },
+              { key: 'return', title: 'Return', format: 'percent', get: ({ value }) => value, phone: true },
+              { key: 'gain', title: 'Gain ($)', format: 'signed dollars', get: ({ gain }) => gain, phone: true },
+              ...compared.map(({ symbol, name }) => ({
+                key: symbol,
+                title: `Lead over ${name}`,
+                format: 'percent' as const,
+                get: (row: typeof today) => row.leads[symbol],
+              })),
+            ]}
+          />
+        </section>
       )}
       <nav aria-label="Columns" className="choices">
         {groups.map((one) => link('group', groupKey(one), one.name, !all && one === group))}
