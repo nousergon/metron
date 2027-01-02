@@ -84,6 +84,7 @@ test('an account is compared with the closes of another day, is not counted, or 
     leftOut: 0,
     shares: { same: 1, different: 1, unknown: 0 },
     values: { same: 2, different: 0, unknown: 0 },
+    costs: { same: 1, different: 0, unknown: 1 },
   };
   assert.deepEqual(run(two), [0, `${JSON.stringify(counts)}\n`, '']);
   // The third account had a full list once, and its newest one is incomplete.

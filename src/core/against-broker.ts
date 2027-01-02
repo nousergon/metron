@@ -5,7 +5,7 @@ import { lots } from './lots.ts';
 
 export type AgainstBroker = {
   symbol: string;
-  kind: 'shares' | 'value';
+  kind: 'shares' | 'value' | 'cost';
   ours: number | null;
   broker: number | null;
   result: 'same' | 'different' | 'unknown';
@@ -21,6 +21,21 @@ function sameValue(ours: number, broker: number) {
   return Math.abs(ours - broker) <= Math.abs(broker) * (VALUE_LIMIT + ARITHMETIC);
 }
 
+function totalCost(rows: { cost: number | null; currency: string }[], currency: string | undefined) {
+  if (!rows.length) return null;
+  let total = 0;
+  for (const one of rows) {
+    if (one.cost === null || one.currency !== currency) return null;
+    total += one.cost;
+  }
+  return Number.isFinite(total) ? total : null;
+}
+
+function sameCost(ours: number, broker: number) {
+  const limit = Math.max(1, Math.abs(broker) / 1000);
+  return Math.abs(ours - broker) <= limit * (1 + ARITHMETIC);
+}
+
 function row(
   symbol: string,
   kind: AgainstBroker['kind'],
@@ -32,7 +47,7 @@ function row(
   return { symbol, kind, ours, broker, result: same(ours, broker) ? 'same' : 'different' };
 }
 
-/** Two rows for each symbol that the broker or the transactions have now. Values are in the currency of the holding. */
+/** Three rows for each symbol that the broker or the transactions have now. Values and costs are in the currency of the holding. */
 export function againstBroker(
   { day, holdings, transactions }: Statement,
   closes: Readonly<Record<string, Close | undefined>>,
@@ -48,7 +63,8 @@ export function againstBroker(
   return [...new Set([...theirs.keys(), ...ours.keys()])].sort().flatMap((symbol) => {
     const held = theirs.get(symbol) ?? [];
     const shares = held.reduce((sum, { quantity }) => sum + quantity, 0);
-    const fromTransactions = (ours.get(symbol) ?? []).reduce((sum, { quantity }) => sum + quantity, 0);
+    const group = ours.get(symbol) ?? [];
+    const fromTransactions = group.reduce((sum, { quantity }) => sum + quantity, 0);
     const close = Object.hasOwn(closes, symbol) ? closes[symbol] : undefined;
     const priced =
       close?.day === day && close.close > 0 && held.length > 0 && held.every((one) => one.currency === close.currency);
@@ -57,9 +73,13 @@ export function againstBroker(
       : null;
     // A symbol that the broker lacks differs by any part of a share: nothing was rounded there.
     const same = (one: number, other: number) => held.length > 0 && sameShares(one, other);
+    const compared = row(symbol, 'shares', known.has(symbol) ? fromTransactions : null, shares, same);
+    const currency = held[0]?.currency;
+    const cost = compared.result === 'same' ? totalCost(group, currency) : null;
     return [
-      row(symbol, 'shares', known.has(symbol) ? fromTransactions : null, shares, same),
+      compared,
       row(symbol, 'value', priced ? shares * close.close : null, value, sameValue),
+      row(symbol, 'cost', cost, totalCost(held, currency), sameCost),
     ];
   });
 }
