@@ -4,7 +4,7 @@ import { cashMoves, movesShares, sharesAfter, type Transaction } from './transac
 type Evening = { day: string; cash: number | null; shares: Readonly<Record<string, number>> | null };
 
 /** More that is due than this is no late report. Each one more doubles the work. */
-const most = 12;
+const most = 8;
 
 /** The most of these rows that explain the evening, rather without the newest. All of them if none do. */
 function explaining<Row>(rows: Row[], explain: (some: Row[]) => boolean): Row[] {
