@@ -2,19 +2,12 @@ import type { Transaction } from '../core/transactions.ts';
 import { own } from '../core/values.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
 
-type Trade = Extract<Transaction, { kind: 'buy' | 'reinvest' | 'sell' | 'transfer-in' | 'transfer-out' }>;
-
-const arrivals = ['buy', 'reinvest', 'transfer-in'];
-const trades = [...arrivals, 'sell', 'transfer-out'];
-
-function isTrade<Row extends Transaction>(one: Row): one is Row & Trade {
-  return trades.includes(one.kind);
-}
+const trades: readonly string[] = ['buy', 'reinvest', 'sell', 'transfer-in', 'transfer-out'];
 
 /**
- * Names a listing that the market's files don't have, such as `ZQC USD` if they hold ZQC in another currency. It is a
+ * Names a listing that the market's files don't have, such as `ZQC/USD` if they hold ZQC in another currency. It is a
  * stock of its own then, without a price, so no calculation can value it, add it up or split it with the other one.
- * `currencies` says which listing of a symbol the files have. One that they don't know is taken for the listing in dollars.
+ * `currencies` says which listing of a symbol the files have. One that they don't know is taken for the one in dollars.
  */
 export function nameListings(
   { statement, ...stored }: StoredAccount,
@@ -22,43 +15,42 @@ export function nameListings(
 ): StoredAccount {
   if (!statement) return { ...stored, statement };
   const { holdings, openLots, closedLots, transactions } = statement;
-  const positions = [...holdings.rows, ...openLots.rows, ...closedLots];
 
-  function name(symbol: string, currency: string) {
-    return currency === (own(currencies, symbol) ?? 'USD') ? symbol : `${symbol} ${currency}`;
+  // A symbol that ends like a name given here gets one too, so no two stocks share a name. No file's name has a slash.
+  function name(symbol: string, listing?: string) {
+    const file = own(currencies, symbol) ?? 'USD';
+    const other = listing !== undefined && listing !== file;
+    return other || /\/([A-Z]{3}|mixed)$/.test(symbol) ? `${symbol}/${listing ?? file}` : symbol;
   }
   const named = <Row extends { symbol: string; currency: string }>(row: Row) => ({
     ...row,
     symbol: name(row.symbol, row.currency),
   });
-  const others = new Set(
-    [...positions, ...transactions.filter(isTrade)]
-      .filter(({ symbol, currency }) => name(symbol, currency) !== symbol)
-      .map(({ symbol }) => symbol),
-  );
 
-  /** What the account held on a day. Its shares don't say, and a dividend can be paid in any currency. */
-  function held(symbol: string, day: string, dated: readonly Transaction[]) {
-    if (!others.has(symbol)) return symbol;
-    const moves = dated.filter(isTrade).filter((one) => one.symbol === symbol);
-    const last =
-      moves.findLast((one) => arrivals.includes(one.kind) && one.date <= day) ??
-      moves.find((one) => !arrivals.includes(one.kind)) ??
-      positions.find((one) => one.symbol === symbol);
-    return last ? name(symbol, last.currency) : symbol;
+  /** The currencies in which the account has held each symbol. */
+  const listings = new Map<string, Set<string>>();
+  const traded = transactions.flatMap((one) => (trades.includes(one.kind) && 'symbol' in one ? [one] : []));
+  for (const { symbol, currency } of [...holdings.rows, ...openLots.rows, ...closedLots, ...traded]) {
+    if (symbol) listings.set(symbol, (listings.get(symbol) ?? new Set()).add(currency));
   }
 
-  const symbols = new Map(
-    transactions.flatMap((one) => {
-      if (!('symbol' in one) || one.symbol === undefined) return [];
-      const { key, symbol, currency, date } = one;
-      return [[key, isTrade(one) ? name(symbol, currency) : held(symbol, date, transactions)]];
-    }),
-  );
-  const renamed = <Row extends Transaction & { key: string }>(one: Row): Row => {
-    const symbol = symbols.get(one.key);
-    return symbol === undefined ? one : { ...one, symbol };
-  };
+  /** A stock can pay in another currency than its own, so a dividend's says something only if there is a choice. */
+  function inStatement<Row extends Transaction>(one: Row): Row {
+    if (!('symbol' in one) || one.symbol === undefined) return one;
+    const held = listings.get(one.symbol);
+    const [first] = held ?? [];
+    return { ...one, symbol: name(one.symbol, held?.has(one.currency) ? one.currency : first) };
+  }
+
+  /**
+   * The shares of an evening don't say their currency. Where an account has had two listings of a symbol, the evenings
+   * and what counts on them keep the two together as one stock without a price: its moves still add up.
+   */
+  function inEvenings(symbol: string) {
+    const held = listings.get(symbol);
+    const [first] = held ?? [];
+    return name(symbol, held && held.size > 1 ? 'mixed' : first);
+  }
 
   return {
     ...stored,
@@ -67,16 +59,15 @@ export function nameListings(
       holdings: { ...holdings, rows: holdings.rows.map(named) },
       openLots: { ...openLots, rows: openLots.rows.map(named) },
       closedLots: closedLots.map(named),
-      transactions: transactions.map(renamed),
+      transactions: transactions.map(inStatement),
     },
-    counted: stored.counted.map(renamed),
+    counted: stored.counted.map((one) =>
+      'symbol' in one && one.symbol !== undefined ? { ...one, symbol: inEvenings(one.symbol) } : one,
+    ),
     evenings: stored.evenings.map(({ shares, ...evening }) => ({
       ...evening,
       shares:
-        shares &&
-        Object.fromEntries(
-          Object.entries(shares).map(([symbol, count]) => [held(symbol, evening.day, stored.counted), count]),
-        ),
+        shares && Object.fromEntries(Object.entries(shares).map(([symbol, count]) => [inEvenings(symbol), count])),
     })),
   };
 }
