@@ -86,8 +86,10 @@ const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
   const groupKey = ({ name }: (typeof groups)[number]) => name.toLowerCase();
-  const all = query.group === 'all';
-  const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
+  const wanted = [query.group ?? []].flat();
+  const all = wanted.includes('all');
+  const known = groups.filter((one) => all || wanted.includes(groupKey(one)));
+  const shown = known.length ? known : [groups[0]];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
   // Outside the trading hours the newest prices are closing prices, so there is nothing to choose.
   const trading = pricesNow({ now: data.market.now, indexQuote: data.market.indexQuote ?? null }).state !== 'closed';
@@ -111,15 +113,22 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
 
-  function anchor(params: URLSearchParams, name: string, active: boolean, className?: string) {
+  function anchor(params: URLSearchParams, name: string, active: boolean) {
     return (
-      <a className={className} key={name} href={`?${params}`} aria-current={active ? 'true' : undefined}>
+      <a key={name} href={`?${params}`} aria-current={active ? 'true' : undefined}>
         {active ? <strong>{name}</strong> : name}
       </a>
     );
   }
-  function link(field: string, key: string, name: string, active: boolean, className?: string) {
-    return anchor(queryParams({ ...query, [field]: key }), name, active, className);
+  /** A link that leaves these groups of columns. */
+  function toGroups(keys: readonly string[], name: string, active: boolean) {
+    return anchor(queryParams({ ...query, group: keys }), name, active);
+  }
+  /** The groups after a click on one where there is room for several. The last one stays. */
+  function afterClick(one: (typeof groups)[number]) {
+    if (all) return [groupKey(one)];
+    const next = groups.filter((other) => shown.includes(other) !== (other === one));
+    return (next.length ? next : shown).map(groupKey);
   }
   /** A choice that the next visit begins with. */
   function lasting(field: string, key: string, name: string, active: boolean) {
@@ -199,10 +208,15 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
           ))}
         </section>
       )}
-      <nav aria-label="Columns" className="choices">
-        {groups.map((one) => link('group', groupKey(one), one.name, !all && one === group))}
-        {link('group', 'all', 'All', all, 'wide-only')}
+      <nav aria-label="Columns" className="choices phone-only">
+        {groups.map((one) => toGroups([groupKey(one)], one.name, !all && shown.includes(one)))}
       </nav>
+      {/* No menu, because the check of the phone follows each link of one, and there are too many mixes of groups. */}
+      <p className="choices wide-only">
+        Columns
+        {groups.map((one) => toGroups(afterClick(one), one.name, !all && shown.includes(one)))}
+        {toGroups(['all'], 'All', all)}
+      </p>
       <nav aria-label="Rows" className="choices">
         {Object.entries(modes).map(([key, name]) => lasting('rows', key, name, key === mode))}
       </nav>
@@ -231,7 +245,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
               name +
               (description ? ` ${description}` : '') +
               (note ? ` * (${note})` : '') +
-              ((all || group.atClose) && closeDay ? ` at the close of ${closeDay}` : ''),
+              (shown.some(({ atClose }) => atClose) && closeDay ? ` at the close of ${closeDay}` : ''),
             detail: (row) =>
               row.price !== undefined && (
                 <Link
@@ -244,12 +258,12 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
             sectionKey: (row) => row.name,
           },
           value,
-          ...(all ? [] : group.columns),
+          ...(shown.length > 1 ? [] : shown.flatMap(({ columns }) => columns)),
         ]}
-        groups={all ? groups : undefined}
+        groups={shown.length > 1 ? shown : undefined}
         empty={unknown.length ? 'No known holdings.' : 'No holdings.'}
       />
-      {held && (all || group === groups[0]) && (
+      {held && shown.includes(groups[0]) && (
         <p>
           In a sum, the day{' '}
           {hidden.length ? 'has no percent while a kind is hidden' : 'is a percent of holdings and cash'}, and the parts

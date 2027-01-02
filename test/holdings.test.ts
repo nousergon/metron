@@ -1131,9 +1131,55 @@ test('a registered group renders its total and switching links retain grouping a
   }
 });
 
+test('a second group of columns replaces the first, or a click takes the last one or the sort away', () => {
+  const wide = (query: Query) => render(sample, query).match(/<p class="choices wide-only">.*?<\/p>/)?.[0] ?? '';
+  const narrow = (query: Query) =>
+    render(sample, query).match(/<nav aria-label="Columns" class="choices phone-only">.*?<\/nav>/)?.[0] ?? '';
+  const heads = (query: Query) =>
+    [...render(sample, query).matchAll(/scope="colgroup" colSpan="\d+">([^<]+)</g)].map(([, name]) => name);
+  const marked = (html: string) => [...html.matchAll(/<strong>([^<]+)</g)].map(([, name]) => name);
+  const click = (html: string, name: string) =>
+    follow(html.match(new RegExp(`href="([^"]+)"[^>]*>(?:<strong>)?${name}<`))?.[1]);
+
+  const query = { rows: 'kind', accounts: ['ZQ1', 'ZQ2'], sort: 'value', direction: 'desc' };
+  const both = click(wide(query), 'Valuation');
+  assert.deepEqual(both, { ...query, group: ['today', 'valuation'] });
+  assert.deepEqual(click(narrow(both), 'Trading'), { ...query, group: 'trading' });
+  for (const group of [both.group, ['valuation', 'zqx', 'today', 'valuation']]) {
+    assert.deepEqual(heads({ group }), ['Today', 'Valuation']);
+    for (const links of [wide({ group }), narrow({ group })]) assert.deepEqual(marked(links), ['Today', 'Valuation']);
+  }
+  for (const group of [undefined, 'zqx', ['zqx', 'zqy']])
+    assert.deepEqual([heads({ group }), marked(wide({ group }))], [[], ['Today']]);
+
+  const alone = click(wide(both), 'Today');
+  assert.deepEqual([alone.group, heads(alone)], ['valuation', []]);
+  assert.equal(click(wide(alone), 'Valuation').group, 'valuation');
+  assert.equal(click(wide(both), 'All').group, 'all');
+  for (const group of ['all', ['today', 'all']]) {
+    assert.deepEqual([heads({ group }), marked(wide({ group }))], [groups.map(({ name }) => name), ['All']]);
+    assert.equal(click(wide({ group }), 'Trading').group, 'trading');
+  }
+
+  // The gain is a column of the first two groups.
+  const names = (query: Query) =>
+    [...firstTable(render(sample, query)).matchAll(/aria-label="View ([^"]+)"/g)].map(([, name]) => name);
+  let state: Query = { group: 'today', sort: 'gain', direction: 'asc', rows: 'symbol' };
+  const sorted = names(state);
+  assert.notDeepEqual(sorted, names({ rows: 'symbol' }));
+  const clicks = [...groups.slice(1), ...groups.slice(2), groups[0], ...groups.slice(2)];
+  for (const { name } of clicks) {
+    state = click(wide(state), name);
+    assert.deepEqual([names(state), state.sort, state.direction], [sorted, 'gain', 'asc'], name);
+  }
+});
+
 test('All keeps repeated columns sortable under their own headings and report dates available on tap', () => {
   const html = render(sample, { group: 'all' });
-  assert.match(html, /class="wide-only" href="\?group=all" aria-current="true"><strong>All/);
+  assert.match(
+    html,
+    /<p class="choices wide-only">.*href="\?group=all" aria-current="true"><strong>All<\/strong><\/a><\/p>/,
+  );
   assert.match(html, /<div class="table-scroll"><table/);
   const panels = [...firstTable(html).matchAll(/class="phone-only row-more">(.*?)<\/tr>/g)].map((match) => match[1]);
   for (const group of groups) {
