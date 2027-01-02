@@ -23,16 +23,23 @@ const heading = aggregate.bind(null, groups);
 function accountReturns(history: History, accounts: ReadonlySet<string>, today: string) {
   const { month, year, twelveMonths } = spans(history, accounts, today);
   const titles = spanTitles(history, today);
-  function result(label: string, span: PeriodResult | null) {
-    const account = span?.afterCosts;
-    const holdings = span?.holdingsAlone;
-    const alone = !Number.isFinite(account) && Number.isFinite(holdings);
+  function result(span: 'month' | 'year' | 'twelve-months', title: string, period: PeriodResult | null) {
+    const account = figure(period?.afterCosts, period?.reason ?? incompleteHistory);
+    const holdings = period?.holdingsAlone;
+    const alone = typeof account !== 'number' && Number.isFinite(holdings) ? holdings : null;
     return {
-      label: alone ? `${label} (holdings alone)` : `${label} (account return)`,
-      value: figure(alone ? holdings : account, span?.reason ?? incompleteHistory),
+      span,
+      label: alone === null ? `${title} (account return)` : `${title} (holdings alone)`,
+      value: alone ?? account,
+      account,
+      alone,
     };
   }
-  return [result(titles.month, month), result(titles.year, year), result('Twelve months', twelveMonths)];
+  return [
+    result('month', titles.month, month),
+    result('year', titles.year, year),
+    result('twelve-months', 'Twelve months', twelveMonths),
+  ];
 }
 
 export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By kind' };
@@ -61,10 +68,6 @@ export function calculate(
       if (!row) throw new Error('Missing fund valuation');
       return { ...row, description: name };
     });
-  }
-
-  if (holdings.length === 0) {
-    return { status, funds: marketFunds([]), sections: [], total: null, returns: [], movers: null };
   }
 
   // The prices and the evenings can both lag the actual market date.
