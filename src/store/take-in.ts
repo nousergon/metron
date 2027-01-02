@@ -136,21 +136,22 @@ async function takeEvening(db: Db, row: Evening) {
 
 export class TakeInError extends Error {}
 
-const lock = "hashtext('metron.take-in')";
+const lock = (name: 'take-in' | 'sync') => `hashtext('metron.${name}')`;
 
 /** Serialize writers before reading the account snapshots, including an absent first statement. */
 export async function lockAccountInput(db: Db): Promise<void> {
-  await db.query(`select pg_advisory_xact_lock(${lock})`);
+  await db.query(`select pg_advisory_xact_lock(${lock('take-in')})`);
 }
 
-/** Keep other writers out while `work` runs transactions of its own. This connection can take the lock again. */
-export async function holdAccountInput<Result>(db: Db, work: () => Promise<Result>): Promise<Result> {
-  await db.query(`select pg_advisory_lock(${lock})`);
+/** Keep other writers, or other runs of the sync, out while `work` runs. This connection can take the lock again. */
+export async function hold<Result>(db: Db, name: 'take-in' | 'sync', work: () => Promise<Result>): Promise<Result> {
+  const key = lock(name);
+  await db.query(`select pg_advisory_lock(${key})`);
   try {
     return await work();
   } finally {
     // The end of the connection releases it too.
-    await db.query(`select pg_advisory_unlock(${lock})`).catch(() => {});
+    await db.query(`select pg_advisory_unlock(${key})`).catch(() => {});
   }
 }
 

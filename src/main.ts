@@ -25,6 +25,7 @@ try {
     if (command === 'evening' && market) {
       counts = await recordEvening(db, market);
     } else if (command === 'sync') {
+      at = 'lock';
       counts = await sync(db, process.env);
       const { flex, snaptrade } = counts;
       if (flex.failure || (snaptrade !== 'skipped' && snaptrade.failure)) process.exitCode = 1;

@@ -1,10 +1,10 @@
 import { accountId } from '../brokers/account-id.ts';
 import { readReport } from '../brokers/flex.ts';
 import { ExpiredTokenError, fetchReport } from '../brokers/flex-fetch.ts';
-import { connect, fetchAccount, neverSynced, readAccount } from '../brokers/snaptrade.ts';
+import { connect, fetchAccount, readAccount } from '../brokers/snaptrade.ts';
 import type { Statement } from '../data/statement.ts';
 import type { Db } from '../store/db.ts';
-import { holdAccountInput, takeIn } from '../store/take-in.ts';
+import { hold, takeIn } from '../store/take-in.ts';
 
 /** A count that a failure left unknown is null, not zero. */
 type Result = {
@@ -65,7 +65,7 @@ async function storeAll(
   read: (accounts: ReadonlyMap<string, Account>) => Read,
 ): Promise<Result> {
   at('accounts');
-  return await holdAccountInput(db, async () => {
+  return await hold(db, 'take-in', async () => {
     const accounts = await accountsOf(db, source);
     at('report');
     const { statements, unknown, failure } = read(accounts);
@@ -140,8 +140,8 @@ async function syncSnaptrade(db: Db, settings: Settings, open: typeof connect): 
         return account ? [{ ...readAccount(answer, account), account }] : [];
       });
       const unknown = [...listed.keys()].filter((id) => !accounts.has(id)).length;
-      // An account whose fetch failed, or that has never synced, has nothing to store and keeps what it has.
-      const statements = drafts.filter((one) => !one.error && one.day !== neverSynced);
+      // Without a full and fresh list of the holdings an account keeps what it has: the day may be that of the last one.
+      const statements = drafts.filter((one) => one.holdings.complete);
       const failure = drafts.some((one) => one.error) ? 'account' : drafts.length ? null : noAccount;
       return { statements, unknown, failure };
     });
@@ -155,5 +155,9 @@ export async function sync(
   fetch: typeof fetchReport = fetchReport,
   open: typeof connect = connect,
 ) {
-  return { flex: await syncFlex(db, settings, fetch), snaptrade: await syncSnaptrade(db, settings, open) };
+  // A second run waits before it asks the brokers, so what it stores is never older than what is there.
+  return hold(db, 'sync', async () => ({
+    flex: await syncFlex(db, settings, fetch),
+    snaptrade: await syncSnaptrade(db, settings, open),
+  }));
 }

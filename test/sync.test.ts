@@ -50,8 +50,11 @@ const addSnaptrade = (...ids: string[]) =>
     .join()}`;
 
 /** What SnapTrade answers to each call, for any account. */
-function service(ids: string[], { quantity = '3', synced = new Date().toISOString() as string | null } = {}) {
-  const holdings = { initial_sync_completed: true, last_successful_sync: synced };
+function service(
+  ids: string[],
+  { quantity = '3', synced = new Date().toISOString() as string | null, unavailable = false } = {},
+) {
+  const holdings = { initial_sync_completed: true, last_successful_sync: synced, holdings_unavailable: unavailable };
   const instrument = { kind: 'stock', symbol: 'ZQBB' };
   const date = '2030-01-02T12:00:00Z';
   const buy = { type: 'BUY', date, instrument, priced_in: { kind: 'cash', code: 'USD' }, id: 'ZQBUY' };
@@ -181,8 +184,14 @@ test('a corrected amount under a known key makes only its own account not comple
 
 test('no other import can change an account between reading it and counting', async (t) => {
   const { db } = await database(t);
-  const held: boolean[] = [];
-  const locked = async () => (await db.query("select from pg_locks where locktype = 'advisory'")).rows.length > 0;
+  const held: string[][] = [];
+  const locked = async () => {
+    const { rows } = await db.query<{ name: string }>(
+      `select distinct name from unnest(array['sync', 'take-in']) name join pg_locks on locktype = 'advisory'
+         and objid = (hashtext('metron.' || name)::bigint & 4294967295)::oid order by name`,
+    );
+    return rows.map(({ name }) => name);
+  };
   const watched: Db = {
     async query(text, values) {
       if (/from account where|^begin|from statement where holdings/.test(text)) held.push(await locked());
@@ -190,12 +199,13 @@ test('no other import can change an account between reading it and counting', as
     },
   };
   await sync(watched, settings, async () => {
-    assert.equal(await locked(), false);
+    // Another run of the sync waits, so an older answer can't come after a newer one.
+    assert.deepEqual(await locked(), ['sync']);
     return report(statement(number));
   });
-  assert.deepEqual(held, [true, true, true]);
+  assert.deepEqual(held, Array(3).fill(['sync', 'take-in']));
   await sync(db, settings, async () => 'bad');
-  assert.equal(await locked(), false);
+  assert.deepEqual(await locked(), []);
 });
 
 test('each source takes only its own accounts, and a second run adds nothing', async (t) => {
@@ -249,9 +259,13 @@ test('a source or an account that fails does not stop the others and keeps its l
 
   const noService = await sync(db, all, good, () => assert.fail());
   assert.deepEqual(noService, { ...failed('fetch'), flex: oneBroken.flex });
-  // Never synced at the service: there is no day to store it under.
-  const never = await sync(db, all, good, client(service(ids, { synced: null })).open);
-  assert.deepEqual(never.snaptrade, { complete: 0, incomplete: 2, unknown: 0, differed: 0, failure: null });
+  // An answer without a full list can have the day of the stored one. It must not take its place.
+  const before = (await snapshot(db)).slice(0, 4);
+  for (const state of [{ synced: null }, { unavailable: true }]) {
+    const old = await sync(db, all, good, client(service(ids, state)).open);
+    assert.deepEqual(old.snaptrade, { complete: 0, incomplete: 2, unknown: 0, differed: 0, failure: null });
+    assert.deepEqual((await snapshot(db)).slice(0, 4), before);
+  }
   const gone = await sync(db, all, good, client(service([])).open);
   assert.deepEqual(gone.snaptrade, {
     complete: 0,
@@ -276,7 +290,12 @@ test('SnapTrade is skipped without its settings, and fails with only some of the
 });
 
 test('a missing setting or a short key stops before the broker is asked', async () => {
-  const db = { query: () => assert.fail('the database was asked') };
+  const db: Db = {
+    async query(text) {
+      assert.match(text, /advisory_(un)?lock/, 'the database was asked');
+      return { rows: [] };
+    },
+  };
   const fetch = () => assert.fail('the broker was asked');
   for (const [METRON_ACCOUNT_KEY, failure] of [
     [undefined, 'settings'],

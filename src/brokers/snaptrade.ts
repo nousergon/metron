@@ -57,11 +57,10 @@ type Client<Request> = {
   };
 };
 
-/** The day of a draft whose account has never synced, or whose fetch failed: it must not claim today's date. */
-export const neverSynced = '1970-01-01';
-
 export function connect(clientId: string, consumerKey: string) {
-  return new Snaptrade({ auth: SnaptradeAuth.commercialApiKey({ clientId, consumerKey }) });
+  // The SDK waits for an answer without end otherwise.
+  const baseOptions = { timeout: 60_000 };
+  return new Snaptrade({ auth: SnaptradeAuth.commercialApiKey({ clientId, consumerKey }), baseOptions });
 }
 
 function retryAfter(headers: Record<string, unknown> | undefined) {
@@ -281,7 +280,8 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
   const empty: Result = {
     type: 'statement',
     source: 'snaptrade',
-    day: last?.day ?? neverSynced,
+    // A failed or never-synced draft needs a day, but must not claim today's date.
+    day: last?.day ?? '1970-01-01',
     account: { ...account, taxType: taxType(details?.raw_type) },
     holdings: { complete: false, rows: [] },
     cash: null,
