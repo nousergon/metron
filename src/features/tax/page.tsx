@@ -7,7 +7,10 @@ import { calculate, type SoldInYear, type Year } from './calculate.ts';
 import type { TaxProps } from './feature.ts';
 
 const yearTitle = ({ year, soFar }: Pick<Year, 'year' | 'soFar'>) => (soFar ? `${year} so far` : String(year));
-const termOf = ({ term }: Pick<OpenLotInDollars, 'term'>) => (term === 'unknown' ? '—' : term);
+const termOf = ({ term }: Pick<OpenLotInDollars, 'term'>) =>
+  term === 'unknown' ? { reason: 'Unknown without the day of purchase.' } : term;
+const boughtOn = ({ acquired }: Pick<OpenLotInDollars, 'acquired'>) =>
+  acquired ?? { reason: 'The day of purchase is unknown.' };
 const rounded = <p>Each figure is rounded by itself, so the cents may not add up.</p>;
 
 function Sold({ sold, query }: { sold: SoldInYear[] } & Pick<TaxProps, 'query'>) {
@@ -31,7 +34,7 @@ function Sold({ sold, query }: { sold: SoldInYear[] } & Pick<TaxProps, 'query'>)
             columns={[
               { key: 'symbol', title: 'Symbol', get: (lot) => lot.symbol },
               { key: 'sold', title: 'Sold on', get: (lot) => lot.closed },
-              { key: 'acquired', title: 'Bought on', get: (lot) => lot.acquired ?? '—' },
+              { key: 'acquired', title: 'Bought on', get: boughtOn },
               { key: 'shares', title: 'Shares', format: 'number', get: (lot) => lot.quantity },
               {
                 key: 'proceeds',
@@ -147,7 +150,7 @@ export default function Tax({ query, ...data }: TaxProps) {
         columns={[
           { key: 'symbol', title: 'Symbol', get: (lot) => lot.symbol },
           { key: 'term', title: 'Term', get: termOf },
-          { key: 'acquired', title: 'Bought on', get: (lot) => lot.acquired ?? '—' },
+          { key: 'acquired', title: 'Bought on', get: boughtOn },
           { key: 'shares', title: 'Shares', format: 'number', get: (lot) => lot.quantity },
           {
             key: 'cost',

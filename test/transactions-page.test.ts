@@ -71,6 +71,8 @@ test('a transaction lacks its amount or has another currency, or its links lose 
     { ...trade, kind: 'reinvest', quantity: 2, amount: 30 },
     { ...trade, kind: 'split', ratio: 2 },
     { ...trade, kind: 'transfer-in', quantity: 3 },
+    { ...trade, kind: 'transfer-out', quantity: 1 },
+    { ...trade, kind: 'transfer-out', quantity: 1, marketValue: 20 },
     { account: 'ZQ1', date: trade.date, kind: 'exchange', amount: 90, currency: 'SEK', toAmount: 9, toCurrency: 'USD' },
     ...Array(50).fill({ account: 'ZQ1', date: '2029-01-02', kind: 'deposit', amount: 60 }),
   ];
@@ -80,9 +82,12 @@ test('a transaction lacks its amount or has another currency, or its links lose 
   const cells = [...html.matchAll(/<tr><th scope="row">.*?<\/tr>/g)].map(([row]) =>
     [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) => cell?.replace(/<[^>]+>/g, ' ').trim()),
   );
-  assert.deepEqual(cells.slice(0, 6), [
+  const unknown = '—  The broker gave no value for this transfer.';
+  assert.deepEqual(cells.slice(0, 8), [
     ['Exchange', '', 'ZQ1', '', '', '90.00 SEK', '', '$9.00'],
-    ['Transfer in', 'ZQA', 'ZQ1', '3', '', '', '', ''],
+    ['Transfer out', 'ZQA', 'ZQ1', '1', '', '$20.00', '', ''],
+    ['Transfer out', 'ZQA', 'ZQ1', '1', '', unknown, '', ''],
+    ['Transfer in', 'ZQA', 'ZQ1', '3', '', unknown, '', ''],
     ['Split', 'ZQA', 'ZQ1', '', '', '', '', ''],
     ['Reinvest', 'ZQA', 'ZQ1', '2', '', '$30.00', '', ''],
     ['Sell', 'ZQA', 'ZQ1', '2', '$20.125', '$39.25', '$1.00', ''],
