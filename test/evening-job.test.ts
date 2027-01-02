@@ -65,6 +65,7 @@ function statement(
     holdings: { complete: true, rows: holdings },
     openLots: { complete: true, rows: [] },
     cash: [{ currency: holding.currency, amount: 50 }],
+    covers: { from: '2028-01-01', to: '2031-12-31' },
     transactions,
     closedLots: [],
   });

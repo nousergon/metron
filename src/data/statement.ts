@@ -5,7 +5,9 @@ import { readTransactions, type Transaction } from '../core/transactions.ts';
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
 type Holding = Position & { value: number | null };
 type OpenLot = Position & { acquired: string | null };
-type ClosedLot = OpenLot & { key: string; closed: string; proceeds: number | null };
+/** The day under which the broker lists a row, if that isn't the row's own: a correction can come months later. */
+type Listed = { listed?: string };
+type ClosedLot = OpenLot & Listed & { key: string; closed: string; proceeds: number | null };
 
 /** Only a complete list says that anything absent is no longer held. */
 type Snapshot<T> = { complete: boolean; rows: T[] };
@@ -17,6 +19,8 @@ export function isTaxType(value: unknown): value is TaxType {
   return value === null || taxTypes.includes(value as (typeof taxTypes)[number]);
 }
 
+type Days = { from: string; to: string };
+
 export type Statement = {
   type: 'statement';
   source: string;
@@ -24,7 +28,11 @@ export type Statement = {
   account: { id: string; portfolio: string; name: string; taxType: TaxType };
   holdings: Snapshot<Holding>;
   cash: { currency: string; amount: number }[] | null;
-  transactions: (Transaction & { key: string })[];
+  /** The days of which every transaction and sold lot is here. Without it they aren't stored. */
+  covers?: Days | null;
+  /** Not if a row could not be read: then nothing that is stored is taken away for being absent. */
+  transactionsComplete?: boolean;
+  transactions: (Transaction & Listed & { key: string })[];
   openLots: Snapshot<OpenLot>;
   closedLots: ClosedLot[];
 };
@@ -137,13 +145,25 @@ function holdings(value: unknown): Snapshot<Holding> {
   return { complete, rows: [...bySymbol.values()].filter((row) => row.quantity !== 0) };
 }
 
+function listed(row: Row, at: string): Listed {
+  return row.listed === undefined ? {} : { listed: day(row.listed, `${at}.listed`) };
+}
+
+function covered(value: unknown): Days | null {
+  if (value === undefined || value === null) return null;
+  const { from, to } = record(value, 'covers');
+  const days = { from: day(from, 'covers.from'), to: day(to, 'covers.to') };
+  if (days.from > days.to) throw new Error('covers.from must not be after covers.to');
+  return days;
+}
+
 function transactions(value: unknown, account: string): Statement['transactions'] {
   // Read one at a time so sorting by day cannot separate a transaction from its key.
   const result = keyed(value, 'transactions', (row, at) => {
-    const key = text(row.key, `${at}.key`);
+    const added = { key: text(row.key, `${at}.key`), ...listed(row, at) };
     try {
       const [transaction] = readTransactions([{ ...row, account }]);
-      if (transaction) return { ...transaction, key };
+      if (transaction) return { ...transaction, ...added };
     } catch (error) {
       const field = error instanceof Error && /field "([^"]+)"/.exec(error.message);
       if (field) throw new Error(`${at}.${field[1]} is invalid`);
@@ -199,6 +219,23 @@ export function readLine(value: unknown): Statement | Evening | Cost {
   const { taxType } = account;
   if (!isTaxType(taxType)) throw new Error('account.taxType is invalid');
   const openLots = snapshot(row.openLots, 'openLots', lot);
+  const covers = covered(row.covers);
+  const history = {
+    transactions: transactions(row.transactions, id),
+    closedLots: keyed(row.closedLots, 'closedLots', (item, at) => ({
+      ...lot(item, at),
+      key: text(item.key, `${at}.key`),
+      closed: day(item.closed, `${at}.closed`),
+      proceeds: amount(item.proceeds, `${at}.proceeds`),
+      ...listed(item, at),
+    })).filter((row) => row.quantity !== 0),
+  };
+  const days = [
+    ...history.transactions.map((one) => one.listed ?? one.date),
+    ...history.closedLots.map((one) => one.listed ?? one.closed),
+  ];
+  if (covers && days.some((one) => one < covers.from || one > covers.to))
+    throw new Error('covers lacks the day of a row');
   return {
     type,
     source: text(row.source, 'source'),
@@ -217,13 +254,9 @@ export function readLine(value: unknown): Statement | Evening | Cost {
             currency: text(item.currency, `${at}.currency`),
             amount: finite(item.amount, `${at}.amount`),
           })),
-    transactions: transactions(row.transactions, id),
     openLots: { complete: openLots.complete, rows: openLots.rows.filter((row) => row.quantity !== 0) },
-    closedLots: keyed(row.closedLots, 'closedLots', (item, at) => ({
-      ...lot(item, at),
-      key: text(item.key, `${at}.key`),
-      closed: day(item.closed, `${at}.closed`),
-      proceeds: amount(item.proceeds, `${at}.proceeds`),
-    })).filter((row) => row.quantity !== 0),
+    covers,
+    ...(row.transactionsComplete === false && { transactionsComplete: false }),
+    ...history,
   };
 }

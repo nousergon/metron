@@ -14,8 +14,8 @@ const settings = { METRON_FLEX_TOKEN: 'ZQTOKEN', METRON_FLEX_QUERY: 'ZQQUERY', M
 const number = 'ZQU1';
 const name = 'ZQ Private Name';
 
-function statement(id: string, { day = '20300131', quantity = '2', fee = '-5' } = {}) {
-  return `<FlexStatement accountId="${id}" toDate="${day}">
+function statement(id: string, { from = '20300101', day = '20300131', quantity = '2', fee = '-5' } = {}) {
+  return `<FlexStatement accountId="${id}" fromDate="${from}" toDate="${day}">
     <OpenPositions>
       <OpenPosition symbol="ZQAA" currency="USD" position="${quantity}" costBasisMoney="7000" positionValue="8000"/>
       <OpenPosition symbol="ZQAA" currency="USD" levelOfDetail="LOT" position="2" costBasisMoney="7000"/>
@@ -61,7 +61,7 @@ test('a second run adds nothing, and only known flex accounts are stored, withou
   assert.deepEqual(before[0], accounts);
   assert.deepEqual(
     before.slice(1).map((rows) => rows.length),
-    [2, 2, 2, 2],
+    [2, 2, 2, 1],
   );
   assert.doesNotMatch(JSON.stringify(before), /ZQU\d/);
   assert.deepEqual(await run(...all), result);
@@ -121,13 +121,29 @@ test('an older report does not make a newer stored statement complete', async (t
   }
 });
 
-test('a corrected amount under a known key makes only its own account not complete', async (t) => {
+test('a correction in a later report is stored beside what it corrects, or one of an earlier month is', async (t) => {
   const { db, run } = await database(t);
   await run(statement(number), statement('ZQU2'));
-  const before = await snapshot(db);
-  const result = { complete: 1, incomplete: 1, unknown: 0, differed: 1, failure: null };
+  const result = { complete: 2, incomplete: 0, unknown: 0, differed: 1, failure: null };
   assert.deepEqual(await run(statement(number, { fee: '-6' }), statement('ZQU2')), result);
-  assert.deepEqual(await snapshot(db), before);
+  const fees = async () => {
+    const { rows } = await db.query<{ amount: number }>(
+      `select amount from "transaction" where account = '${accountId(key, 'flex', number)}' order by key`,
+    );
+    return rows.map(({ amount }) => amount);
+  };
+  assert.deepEqual(await fees(), [6]);
+  // A report of February lists a fee that is dated in January. It comes each morning while the report has its day.
+  const reported = (from: string) =>
+    statement(number, { from, day: '20300228', fee: '-7' }).replace(' dateTime', ' reportDate="20300210" dateTime');
+  for (const from of ['20300201', '20300202', '20300210']) {
+    assert.equal((await run(reported(from), statement('ZQU2'))).complete, 2);
+    assert.deepEqual(await fees(), [6, 7]);
+  }
+  // Without the day of its listing nobody can say whether it is there already.
+  const undated = await run(reported('20300201').replace(' reportDate="20300210"', ''), statement('ZQU2'));
+  assert.equal(undated.complete, 1);
+  assert.deepEqual(await fees(), [6, 7]);
 });
 
 test('no other import can change an account between reading it and counting', async (t) => {

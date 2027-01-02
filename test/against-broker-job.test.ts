@@ -36,6 +36,7 @@ function statement(id: string, portfolio: string, day: string, { held = 3, value
     account: { id, portfolio, name: `${id} Private Name`, taxType: null },
     holdings: { complete, rows: complete ? [{ ...at, quantity: held, cost: 30, value }] : [] },
     cash: [],
+    covers: { from: '2028-01-01', to: '2031-12-31' },
     transactions: [{ ...at, key: 'ZQT1', date: '2029-12-03', kind: 'buy', quantity: 3, price: 10 }],
     openLots: { complete: false, rows: [] },
     closedLots: [],

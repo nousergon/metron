@@ -1,5 +1,6 @@
 import { type Cost, type Evening, readLine, type Statement } from '../data/statement.ts';
 import type { Db } from './db.ts';
+import { replaceHistory } from './history.ts';
 
 type Counts = {
   accounts: number;
@@ -12,38 +13,10 @@ type Counts = {
 };
 type Current = {
   day: string;
-  holdings_day: string | null;
   holdings_complete: boolean;
   lots_complete: boolean;
   has_cash: boolean;
 };
-
-// Only the two callers below supply table and column names. Compare typed SQL values,
-// excluding counted_on: the evening job can change it without changing the trade.
-async function addHistory(
-  db: Db,
-  table: '"transaction"' | 'lot',
-  values: Record<string, string | number | boolean | null | undefined>,
-) {
-  const columns = Object.keys(values);
-  const compared = columns.filter((name) => name !== 'counted_on');
-  const { rows } = await db.query<{ added: boolean; differed: boolean }>(
-    `with incoming as (select * from jsonb_populate_record(null::${table}, $1)),
-      added as (
-        insert into ${table} (${columns.join(', ')}) select ${columns.join(', ')} from incoming
-        on conflict (account, key) do nothing returning 1
-      )
-      select exists (select from added) as added, exists (
-        select from ${table} stored join incoming using (account, key)
-        where (${compared.map((name) => `stored.${name}`).join(', ')})
-          is distinct from (${compared.map((name) => `incoming.${name}`).join(', ')})
-      ) as differed`,
-    [JSON.stringify(values)],
-  );
-  const [result] = rows;
-  if (!result) throw new Error('Missing history comparison');
-  return result;
-}
 
 async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   const { account, day, cash, holdings, openLots } = statement;
@@ -51,7 +24,7 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   const {
     rows: [current],
   } = await db.query<Current>(
-    `select day, holdings_day, holdings_complete, lots_complete, cash is not null as has_cash
+    `select day, holdings_complete, lots_complete, cash is not null as has_cash
      from statement where account = $1`,
     [id],
   );
@@ -108,48 +81,10 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       }
     }
   }
-  for (const transaction of statement.transactions) {
-    const { key, date, currency, kind } = transaction;
-    if (kind === 'transfer-in' && typeof transaction.costPerShare === 'number') {
-      // A broker can learn the cost of shares after they arrived. It fills what the stored transfer lacks, if it is the
-      // same one, and replaces nothing.
-      const { symbol, quantity, costPerShare, acquired = null } = transaction;
-      await db.query(
-        `update "transaction" set cost_per_share = $3, cost_per_share_explicit_null = false,
-           acquired = coalesce(acquired, $4)
-         where (account, key) = ($1, $2) and cost_per_share is null
-           and (kind, currency, symbol, date, quantity) = ('transfer-in', $5, $6, $7, $8)`,
-        [id, key, costPerShare, acquired, currency, symbol, date, quantity],
-      );
-    }
-    const result = await addHistory(db, '"transaction"', {
-      account: id,
-      key,
-      date,
-      currency,
-      kind,
-      symbol: 'symbol' in transaction ? transaction.symbol : undefined,
-      quantity: 'quantity' in transaction ? transaction.quantity : undefined,
-      price: 'price' in transaction ? transaction.price : undefined,
-      amount: 'amount' in transaction ? transaction.amount : undefined,
-      fees: 'fees' in transaction ? transaction.fees : undefined,
-      ratio: 'ratio' in transaction ? transaction.ratio : undefined,
-      cost_per_share: kind === 'transfer-in' ? transaction.costPerShare : undefined,
-      cost_per_share_explicit_null: kind === 'transfer-in' && transaction.costPerShare === null,
-      market_value: 'marketValue' in transaction ? transaction.marketValue : undefined,
-      acquired: kind === 'transfer-in' ? transaction.acquired : undefined,
-      to_amount: kind === 'exchange' ? transaction.toAmount : undefined,
-      to_currency: kind === 'exchange' ? transaction.toCurrency : undefined,
-      counted_on: current?.holdings_day == null ? date : null,
-    });
-    counts.transactions += Number(result.added);
-    counts.differed += Number(result.differed);
-  }
-  for (const { key, ...row } of statement.closedLots) {
-    const result = await addHistory(db, 'lot', { account: id, key: `sold:${key}`, ...row });
-    counts.lots += Number(result.added);
-    counts.differed += Number(result.differed);
-  }
+  const { transactions, lots, differed } = await replaceHistory(db, statement, older);
+  counts.transactions += transactions;
+  counts.lots += lots;
+  counts.differed += differed;
 }
 
 async function takeEvening(db: Db, row: Evening) {

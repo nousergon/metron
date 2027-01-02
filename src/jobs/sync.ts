@@ -47,8 +47,7 @@ export async function sync(
       }
       at = 'store';
       // One input is one transaction: all statements are stored or none.
-      const store = (some: Statement[]) => takeIn(db, some.map((one) => JSON.stringify(one)).join('\n'));
-      const { differed } = await store(statements);
+      const { differed } = await takeIn(db, statements.map((one) => JSON.stringify(one)).join('\n'));
       at = 'check';
       const { rows } = await db.query<{ account: string; day: string }>('select account, day from statement');
       const stored = new Map(rows.map(({ account, day }) => [account, day]));
@@ -58,10 +57,7 @@ export async function sync(
         // The report may be older than what is stored: both must speak of the same day. What is stored can know more than
         // the report, from earlier that day.
         const newest = own.filter((one) => one.day === stored.get(id));
-        if (!newest.length || !newest.every(whole) || !own.every((one) => one.transactionsComplete)) continue;
-        // Storing the same again changes nothing, and tells whether the differing history is this account's.
-        if (differed && (await store(own)).differed) continue;
-        complete += 1;
+        if (newest.length && newest.every(whole) && own.every((one) => one.transactionsComplete)) complete += 1;
       }
       return { complete, incomplete: accounts.length - complete, unknown, differed, failure: null };
     });

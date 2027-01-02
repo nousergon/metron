@@ -404,3 +404,15 @@ test('a malformed position cannot publish a partial account or expose the answer
   });
   assert.ok(!JSON.stringify(result).includes('private value'));
 });
+
+test('an answer covers days of which the service has said nothing', () => {
+  const on = (day: string) => ({ ...buy, id: `ZQ${day}`, date: `${day}T12:00:00Z` });
+  const of = (transactions: (typeof buy)[], last_successful_sync: string | null = null) => {
+    const sync_status = { holdings, transactions: { initial_sync_completed: true, last_successful_sync } };
+    return readAccount({ ...answers, transactions, details: { ...details, sync_status } }, account).covers;
+  };
+  assert.equal(of([], '2030-04-02'), null);
+  // The holdings are of April 2.
+  assert.deepEqual(of([on('2030-04-04'), on('2030-04-03')]), { from: '2030-04-03', to: '2030-04-04' });
+  assert.deepEqual(of([on('2030-03-01')], '2030-04-01'), { from: '2030-03-01', to: '2030-04-01' });
+});
