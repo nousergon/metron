@@ -35,6 +35,29 @@ function priceLine({ state, day, at }: Omit<PricesNowResult, 'prices'>) {
   return `Closing prices of ${date}`;
 }
 
+function Live({ share, others }: NonNullable<ReturnType<typeof calculate>['live']>) {
+  const line =
+    share === null ? (
+      'No holding has a value.'
+    ) : (
+      <>Quotes of today for {writeFigure(share, 'share')} of the value of the holdings.</>
+    );
+  if (!others.length) return <p>{line}</p>;
+  return (
+    <details className="metron-table">
+      <summary>{line}</summary>
+      <p>Not for these. One without a value in dollars is not in the percentage.</p>
+      <ul>
+        {others.map(({ name, reason }) => (
+          <li key={`${name} ${reason}`}>
+            {name}: {reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 const value = column('value', 'Value', 'dollars', (row) => row.value);
 
 export default function Holdings({ query, ...data }: HoldingsProps) {
@@ -42,7 +65,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
+  const { status, live, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
   const without = [query.without ?? []].flat();
   const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
@@ -61,6 +84,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
+      {live && <Live {...live} />}
       {unknown.length > 0 && (
         <p>
           Nobody knows yet what {unknown.join(', ')} {unknown.length > 1 ? 'hold' : 'holds'}, so the figures of today
