@@ -1,5 +1,5 @@
 import type { Statement } from '../data/statement.ts';
-import { type ClosedLot, lots, type OpenLot, term } from './lots.ts';
+import { type ClosedLot, lots, NOTHING, type OpenLot, term } from './lots.ts';
 import type { Transaction } from './transactions.ts';
 
 export type Closed = Omit<ClosedLot, 'closed' | 'proceeds'> & { closed: string | null; proceeds: number | null };
@@ -38,12 +38,19 @@ function brokerLots({ account: { id: account }, openLots, closedLots, transactio
     const gain = lot.cost === null || lot.proceeds === null ? null : lot.proceeds - lot.cost;
     closed.push({ ...lot, account, gain, term: term(lot.acquired, lot.closed) });
   }
-  const sold = totals(closedLots);
-  const sales = totals(transactions.filter((one) => one.kind === 'sell'));
+  // Equally many shares sold in two currencies may be of two listings.
+  const ofListing = <T extends Shares & { currency: string }>(rows: readonly T[]) =>
+    totals(rows.map(({ symbol, currency, quantity }) => ({ symbol: JSON.stringify([symbol, currency]), quantity })));
+  const sold = ofListing(closedLots);
+  const sales = ofListing(transactions.filter((one) => one.kind === 'sell'));
   const incomplete = new Set<string>();
-  for (const symbol of new Set([...sold.keys(), ...sales.keys()])) {
-    if (!sameShares(sold.get(symbol) ?? 0, sales.get(symbol) ?? 0)) incomplete.add(symbol);
+  for (const listing of new Set([...sold.keys(), ...sales.keys()])) {
+    if (!sameShares(sold.get(listing) ?? 0, sales.get(listing) ?? 0)) incomplete.add(JSON.parse(listing)[0]);
   }
+  // Of what the broker doesn't list at all, nothing may be left.
+  const listed = new Set([...open, ...closed].map((one) => one.symbol));
+  const own = lots(transactions);
+  for (const { symbol } of [...own.open, ...own.incomplete]) if (!listed.has(symbol)) incomplete.add(symbol);
   return { open, closed, incomplete };
 }
 
@@ -109,7 +116,8 @@ export function fromStatement(statement: Listed): AccountLots {
   for (const { symbol } of unexplained) incomplete.add(symbol);
   return {
     from: broker ? 'broker' : 'transactions',
-    open: open.filter((lot) => lot.quantity !== 0),
+    // Rounding can leave a trace of a lot that is closed.
+    open: open.filter((lot) => Math.abs(lot.quantity) >= NOTHING),
     closed,
     unexplained,
     incomplete: [...incomplete].sort(),

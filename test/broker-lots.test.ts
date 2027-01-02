@@ -145,3 +145,31 @@ test('selling more than was bought is flagged even without broker lots', () => {
   input.transactions = [{ ...buy, quantity: 2 }, sale];
   same(fromStatement(input), { incomplete: ['ZQA'] });
 });
+
+test('a broker sale in one currency hides the missing sale in another', () => {
+  const input = emptyStatement();
+  input.transactions = [{ ...sale, currency: 'SEK' }];
+  input.closedLots = [sold];
+  same(fromStatement(input), { incomplete: ['ZQA'] });
+});
+
+test('shares that the broker lists nowhere are gone without a word', () => {
+  const input = emptyStatement();
+  input.transactions = [buy];
+  same(fromStatement(input), { open: [], closed: [], incomplete: ['ZQA'] });
+  const { price: _, ...moved } = { ...sale, kind: 'transfer-out' as const };
+  input.transactions = [moved];
+  same(fromStatement(input), { incomplete: ['ZQA'] });
+  input.transactions = [buy, { ...moved, quantity: 5 }];
+  same(fromStatement(input), { incomplete: [] });
+});
+
+test('a trace left by rounding stands there as a lot', () => {
+  const input = emptyStatement();
+  input.openLots.rows = [0.1, 0.1, 0.5].map((quantity, i) => ({ ...open, quantity, acquired: `2030-01-0${i + 1}` }));
+  input.holdings = { complete: true, rows: [{ ...open, quantity: 0.5, value: null }] };
+  assert.deepEqual(
+    fromStatement(input).open.map((one) => one.acquired),
+    ['2030-01-03'],
+  );
+});
