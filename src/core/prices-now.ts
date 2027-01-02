@@ -190,7 +190,7 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
     let overnight: number | null = null;
     let sinceOpen: number | null = null;
     const open = finiteOrNull(quote?.open);
-    if (quote && quote.day === priceDay && open !== null && open !== 0) {
+    if (quote && quote.day === priceDay && open !== null && open > 0) {
       if (previous !== null && previous !== 0) {
         const value = open / previous - 1;
         if (Number.isFinite(value)) overnight = value;
