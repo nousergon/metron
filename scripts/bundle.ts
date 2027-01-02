@@ -15,7 +15,8 @@ const { metafile } = await build({
   target: 'node24',
   format: 'esm',
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
-  external: ['pg-native'], // pg's optional native client
+  // pg's optional native client, and the pages, which a feature loads only for the web.
+  external: ['pg-native', '*.tsx'],
   metafile: true,
 });
 await cp('db', join(root, 'db'), { recursive: true });

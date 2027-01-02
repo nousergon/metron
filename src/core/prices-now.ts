@@ -63,6 +63,11 @@ const newYorkFormat = new Intl.DateTimeFormat('en-US', {
   hourCycle: 'h23',
 });
 
+/** The day in New York, which is the day of the pages. */
+export function marketDay(now: string) {
+  return newYorkTime(Date.parse(now)).day;
+}
+
 function newYorkTime(ms: number): { day: string; weekday: number; seconds: number } {
   const parts = newYorkFormat.formatToParts(new Date(ms));
   const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '0';

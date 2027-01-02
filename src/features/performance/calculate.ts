@@ -2,6 +2,7 @@ import { oneDay } from '../../attribution/one-day.ts';
 import { accountReturn, type Observation, rateOn, together } from '../../core/account-return.ts';
 import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
+import { marketDay } from '../../core/prices-now.ts';
 import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
 import { byYear, overPeriod, since } from '../../core/results.ts';
 import type { PerformanceProps } from './feature.ts';
@@ -17,8 +18,6 @@ export const defaultSpan = 'year';
 export const minimumRiskDays = 20;
 export const mostAccounts = 4;
 export const mostEvenings = 60;
-
-const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
 type Members = PerformanceProps['portfolio']['members'];
 type Input = Omit<PerformanceProps, 'query' | 'history' | 'portfolio'> & {
@@ -148,7 +147,7 @@ function why(
 
 export function calculate(data: Input, span: keyof typeof spans = defaultSpan) {
   const { market, history, freshness } = data;
-  const today = marketDate.format(new Date(market.now));
+  const today = marketDay(market.now);
   const observations = Array.isArray(history.transactions) ? combined(data, today) : [];
   const days = observations.map((one) => one.day);
   const input = { observations, transactions: history.transactions, ratesByDay: history.ratesByDay };

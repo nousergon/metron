@@ -17,16 +17,16 @@ import { same } from './same.ts';
 const days = ['2030-01-02', '2030-01-03'];
 const now = '2030-01-03T20:00:00-05:00';
 
-function prices(folder: string, path: string, closes: number[], currency = 'USD') {
+function prices(folder: string, path: string, closes: readonly number[], currency = 'USD', on = days) {
   const nothing = closes.map(() => null);
   const bytes = parquetWriteBuffer({
     columnData: [
-      { name: 'day', data: days },
-      { name: 'close', data: closes, type: 'DOUBLE' },
+      { name: 'day', data: on },
+      { name: 'close', data: [...closes], type: 'DOUBLE' },
       ...['dividend', 'split', 'spin_off'].map((name) => ({ name, data: nothing, type: 'DOUBLE' as const })),
       { name: 'source', data: closes.map(() => 'sample') },
     ],
-    kvMetadata: [{ key: 'collector', value: JSON.stringify({ currency, first: days[0], last: days[1] }) }],
+    kvMetadata: [{ key: 'collector', value: JSON.stringify({ currency, first: days[0], last: on.at(-1) }) }],
   });
   writeFileSync(join(folder, `${path}.parquet`), new Uint8Array(bytes));
 }
@@ -191,7 +191,12 @@ test('the page of a holding ignores the lots of its broker, or invents a sale', 
   same(await page(broker, own), { open: [open, rest], sold, incomplete: true });
   const sale = { ...buy, key: 'ZQT2', kind: 'sell', quantity: 5 } as const;
   const gone = account('ZQ3', 'ZQ Three', [], [...bought(4), sale]);
-  same(await page(gone), { open: [], sold: [], incomplete: true });
+  const unknown = { account: 'ZQ Three', acquired: null, quantity: 5, proceeds: 200, cost: null, gain: null };
+  same(await page(gone), { open: [], sold: [unknown], incomplete: true });
+  // A sale of a later day hasn't happened yet: the lot is still open.
+  const later = { ...sale, date: '2031-01-02', quantity: 3 };
+  const early = account('ZQ2', 'ZQ Two', [row('ZQA', 3)], [...bought(3), later]);
+  same(await page(early), { open: [rest], sold: [], incomplete: false });
   // The broker's lots of another listing are not worth this one's price.
   broker.statement.openLots.rows = [{ ...lot, currency: 'SEK', quantity: 2, cost: 30 }];
   same(await page(broker), { open: [{ value: null, gain: null }] });
@@ -276,4 +281,46 @@ test('a folder without SPY gives pages without a trading calendar', async (t) =>
   const folder = market(t);
   rmSync(join(folder, 'portfolio/SPY.parquet'));
   await assert.rejects(source([account('ZQ1', 'ZQ One', [])], { market: folder, now }), /Missing prices of the index/);
+});
+
+test('figures of an evening use a later price, rate, trade or evening, or holdings that are not those of that day', async (t) => {
+  const folder = market(t);
+  const buy = {
+    kind: 'buy',
+    symbol: 'ZQC',
+    quantity: 1,
+    price: 2,
+    amount: -2,
+    currency: 'SEK',
+    key: 'ZQ',
+    date: days[0],
+  };
+  const trades = [buy as Statement['transactions'][number]];
+  const stored = account('ZQ1', 'ZQ One', [row('ZQC', 1, { currency: 'SEK' })], trades);
+  const before = await source([stored], { market: folder });
+  const later = '2030-01-04';
+  for (const [path, closes, currency] of [
+    ['portfolio/ZQC', [200, 300, 500], 'SEK'],
+    ['rates/SEK', [0.2, 0.1, 0.5], 'USD'],
+  ] as const) {
+    prices(folder, path, closes, currency, [...days, later]);
+  }
+  writeFileSync(join(folder, 'quotes.json'), 'no quotes can be read');
+  const { statement } = stored;
+  assert.ok(statement);
+  const transactions = [...trades, ...trades.map((one) => ({ ...one, key: 'ZQLATER', date: later }))];
+  const grown = {
+    ...stored,
+    statement: { ...statement, transactions },
+    counted: [...stored.counted, ...transactions.slice(1)],
+    evenings: [...stored.evenings, { day: later, holdings: 90, cash: 50, shares: {} }],
+  };
+  assert.deepEqual(await source([grown], { market: folder }), before);
+  for (const wrong of [
+    { ...stored, holdingsDay: later },
+    { ...stored, statement: null },
+    { ...stored, statement: { ...statement, holdings: { ...statement.holdings, complete: false } } },
+  ]) {
+    await assert.rejects(source([stored, wrong], { market: folder }), /incomplete or newer than the last close/);
+  }
 });

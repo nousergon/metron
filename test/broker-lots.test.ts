@@ -98,6 +98,16 @@ function bought(...sold: string[]) {
 
 const left = { acquired: '2030-02-01', quantity: 2, cost: 40 };
 const ownSale = { acquired: '2030-01-01', closed: '2030-03-01', cost: 20, gain: 40 };
+/** Which shares were sold isn't known, but how many and for how much is. */
+const noLot = {
+  acquired: null,
+  closed: '2030-03-01',
+  quantity: 2,
+  proceeds: 60,
+  cost: null,
+  gain: null,
+  term: 'unknown',
+};
 const unclear = [{ symbol: 'ZQAA' }];
 
 test('a sale is lost when the broker lists only its open or only its sold lots, or the mixture looks certain', () => {
@@ -108,24 +118,30 @@ test('a sale is lost when the broker lists only its open or only its sold lots, 
   same(fromStatement(bought('2030-02-01')), { open: [left], closed, incomplete: unclear });
   // Only the open ones, and then both.
   const open = { complete: true, rows: [{ symbol: 'ZQAA', currency: 'USD', ...left }] };
-  same(fromStatement({ ...bought(), openLots: open }), { from: 'broker', closed: [ownSale], incomplete: unclear });
+  same(fromStatement({ ...bought(), openLots: open }), { from: 'broker', closed: [noLot], incomplete: unclear });
   same(fromStatement({ ...bought('2030-02-01'), openLots: open }), { open: [left], closed, incomplete: [] });
 });
 
-test('one sale that the broker lists hides another of the same day or of a later one', () => {
-  for (const date of ['2030-03-01', '2030-04-01']) {
+test('one sale that the broker lists hides another, or the cost of its lot is taken from the transactions', () => {
+  const listed = { acquired: '2030-02-01', closed: '2030-03-01', quantity: 2, cost: 21, proceeds: 60 };
+  for (const other of [
+    { date: '2030-03-01' },
+    { date: '2030-04-01' },
+    { date: '2030-03-01', currency: 'SEK' },
+    { date: '2030-03-01', quantity: 0.000001 },
+  ]) {
     const input = bought('2030-02-01');
     input.openLots.complete = true;
     input.transactions.push({
-      ...{ key: 't4', date, kind: 'sell', symbol: 'ZQAA' },
-      ...{ account: 'one', currency: 'USD', quantity: 2, price: 40 },
+      ...{ key: 't4', kind: 'sell', symbol: 'ZQAA' },
+      ...{ account: 'one', currency: 'USD', quantity: 2, price: 40, ...other },
     });
-    const result = fromStatement(input);
-    same(result, { open: [], incomplete: unclear });
-    assert.equal(
-      result.closed.reduce((sum, one) => sum + (one.proceeds ?? 0), 0),
-      140,
-    );
+    const { date: closed, currency = 'USD', quantity = 2 } = other;
+    const expected = [listed, { ...noLot, closed, currency, quantity, proceeds: quantity * 40 }];
+    // Also when the transactions begin after the purchases.
+    for (const transactions of [input.transactions, input.transactions.slice(2)]) {
+      same(fromStatement({ ...input, transactions }), { open: [], closed: expected, incomplete: unclear });
+    }
   }
 });
 
@@ -136,8 +152,17 @@ test('more sold than bought matters although the broker lists the sale, or is no
   same(fromStatement(input), { closed: [{ cost: 21 }], incomplete: [] });
   for (const complete of [true, false]) {
     same(fromStatement({ ...input, openLots: { complete, rows: [] }, closedLots: [] }), {
-      closed: [],
+      closed: [noLot],
       incomplete: unclear,
+    });
+  }
+  // More moved away than was ever bought: neither a lot nor a sale is left, but the history isn't complete.
+  const moved = { account: 'one', symbol: 'ZQAA', currency: 'USD', quantity: 2, key: 't5', date: '2030-03-01' };
+  const transactions = [{ ...moved, kind: 'transfer-out' } as const];
+  for (const complete of [true, false]) {
+    const openLots = { complete, rows: [] };
+    same(fromStatement({ ...input, transactions, openLots, closedLots: [] }), {
+      ...{ open: [], closed: [], incomplete: complete ? [] : unclear },
     });
   }
 });

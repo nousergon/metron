@@ -1,4 +1,4 @@
-import type { PricesNowInput, PricesNowResult } from '../core/prices-now.ts';
+import { marketDay, type PricesNowInput, type PricesNowResult } from '../core/prices-now.ts';
 import { trading } from '../core/trading.ts';
 import { type Holding, own, rateOf, type ValuesInput, values } from '../core/values.ts';
 import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './figures.ts';
@@ -6,8 +6,6 @@ import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './fig
 /** The evenings of each account: those that all share, and all that were recorded where that is more. */
 export type Evenings<T> = { accounts: Record<string, readonly T[]>; recorded?: Record<string, readonly T[]> };
 export type Security = Holding & { kind?: string; name?: string | undefined };
-
-const marketDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
 export function heading(
   groups: readonly { columns: readonly Column[] }[],
@@ -34,7 +32,7 @@ export function valuation(
   { prices, day }: PricesNowResult,
 ) {
   const { closes, rates } = market;
-  const today = marketDate.format(new Date(market.now));
+  const today = marketDay(market.now);
 
   const bySecurity = new Map<string, ReturnType<typeof trading>>();
   const benchmark = market.indexHistory ?? market.histories?.SPY ?? [];

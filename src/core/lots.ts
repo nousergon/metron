@@ -55,7 +55,7 @@ type Holding = { account: string; symbol: string; lots: Lot[]; complete: boolean
 type CashMove = { account: string; currency: string; value: number; holding: Holding | undefined };
 
 /** Less than this much of a share is nothing. */
-const NOTHING = 1e-9;
+export const NOTHING = 1e-9;
 const DAY = 86_400_000;
 
 /** Long from the day after the purchase, one year later by the calendar. A 29 February that isn't there is 1 March. */
