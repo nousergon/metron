@@ -122,8 +122,19 @@ function Holdings({ rows, query }: { rows: Brings[] } & Pick<RiskProps, 'query'>
 }
 
 export default function Risk({ query, ...data }: RiskProps) {
-  const { from, to, missing, withoutShares, stale, withoutValue, withoutPrices, leftOutShare, result, holdings } =
-    calculate(data);
+  const {
+    from,
+    to,
+    missing,
+    withoutShares,
+    stale,
+    withoutValue,
+    withoutPrices,
+    leftOutShare,
+    result,
+    reason,
+    holdings,
+  } = calculate(data);
   // How much these change is unknown, so it may be a lot.
   const unknown = (
     <>
@@ -132,26 +143,11 @@ export default function Risk({ query, ...data }: RiskProps) {
       {withoutValue.length > 0 && <p>Left out, because the value is unknown: {withoutValue.join(', ')}.</p>}
     </>
   );
-  if (!data.holdings.length) {
-    return (
-      <>
-        <h1>Risk</h1>
-        {unknown}
-        <p>No holdings.</p>
-      </>
-    );
-  }
   return (
     <>
       <h1>Risk</h1>
       {unknown}
-      {missing.length > 0 && (
-        <p>
-          There are no figures, because these have no price on each of the last {tradingDays} trading days:{' '}
-          {missing.join(', ')}.
-        </p>
-      )}
-      {!missing.length && !result && <p>There are no figures, because no holding is left to measure.</p>}
+      {reason && <p>{reason}</p>}
       {result && leftOutShare > mostLeftOut && (
         <p>
           <strong>{percent.format(leftOutShare)} of the value of the holdings is not in these figures.</strong>
