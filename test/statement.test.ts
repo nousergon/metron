@@ -112,6 +112,56 @@ test('holdings add by symbol without changing the source or guessing unknown tot
   same(readLine({ ...statement, holdings: { complete: true, rows: [holding, offset] } }), { holdings: { rows: [] } });
 });
 
+test('a holding has the kind or name of its first row though another disagrees, or of one without shares', () => {
+  const read = (...rows: object[]) => {
+    const line = readLine({
+      ...statement,
+      holdings: { complete: true, rows: rows.map((row) => ({ ...holding, ...row })) },
+    });
+    assert.ok(line.type === 'statement');
+    return line.holdings.rows.map(({ name, kind }) => [name, kind]);
+  };
+  const [bond, fund] = [{ name: 'ZQ Bond', kind: 'bond' }, { kind: 'fund' }];
+  for (const [rows, expected] of [
+    [[bond], ['ZQ Bond', 'bond']],
+    [[{}], [undefined, undefined]],
+    [
+      [{}, bond],
+      ['ZQ Bond', 'bond'],
+    ],
+    [
+      [bond, {}],
+      ['ZQ Bond', 'bond'],
+    ],
+    [
+      [bond, fund],
+      ['ZQ Bond', 'several'],
+    ],
+    [
+      [fund, bond, bond],
+      ['ZQ Bond', 'several'],
+    ],
+    [
+      [{ ...fund, quantity: 0 }, bond],
+      ['ZQ Bond', 'bond'],
+    ],
+    [
+      [bond, { ...fund, quantity: 0 }],
+      ['ZQ Bond', 'bond'],
+    ],
+    [[{ name: null, kind: 'other' }], [undefined, undefined]],
+  ] as const) {
+    assert.deepEqual(read(...rows), [expected]);
+  }
+  // The sync writes a statement that was read as a line, and the store reads that one.
+  const once = readLine({
+    ...statement,
+    holdings: { complete: true, rows: [bond, fund].map((row) => ({ ...holding, ...row })) },
+  });
+  assert.deepEqual(readLine(JSON.parse(JSON.stringify(once))), once);
+  assert.throws(() => read({ name: ' ' }), /holdings.rows\[0\].name/);
+});
+
 test('one holding cannot mix currencies', () => {
   const rows = [holding, { ...holding, currency: 'EUR' }];
   assert.throws(() => readLine({ ...statement, holdings: { complete: true, rows } }), /holdings.*\[1\].*currency/);

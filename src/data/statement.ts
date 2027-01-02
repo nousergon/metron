@@ -1,9 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { EnteredCost } from '../core/lots.ts';
+import { isDay } from '../core/trading-days.ts';
 import { readTransactions, type Transaction } from '../core/transactions.ts';
 
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
-type Holding = Position & { value: number | null };
+/**
+ * `several` says that rows of one symbol disagree. No broker says it, but `sync` writes what it read as a line for the
+ * store, and that is read here again: dropped there, the next row or account would decide alone.
+ */
+const kinds = ['stock', 'fund', 'bond', 'option', 'crypto', 'several'] as const;
+/** What the broker says that a holding is called and is. */
+type Said = { name?: string; kind?: (typeof kinds)[number] };
+type Holding = Position & Said & { value: number | null };
 type OpenLot = Position & { acquired: string | null };
 type ClosedLot = OpenLot & { key: string; closed: string; proceeds: number | null };
 
@@ -59,10 +67,7 @@ function text(value: unknown, at: string): string {
 }
 
 function day(value: unknown, at: string): string {
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const date = new Date(value);
-    if (Number.isFinite(date.getTime()) && date.toISOString().startsWith(value)) return value;
-  }
+  if (typeof value === 'string' && isDay(value)) return value;
   throw new Error(`${at} must be a real day in YYYY-MM-DD form`);
 }
 
@@ -120,6 +125,19 @@ function lot(row: Row, at: string): OpenLot {
   return { ...position(row, at), acquired: row.acquired === null ? null : day(row.acquired, `${at}.acquired`) };
 }
 
+/** What isn't said is left out, and so is a kind that we have no word for. */
+function said(row: Row, at: string): Said {
+  const kind = kinds.find((one) => one === row.kind);
+  return { ...(row.name != null && { name: text(row.name, `${at}.name`) }), ...(kind && { kind }) };
+}
+
+/** What two answers for one symbol say together. Once they disagree on the kind, no third one brings it back. */
+export function agreed(a: Said, b: Said): Said {
+  const name = a.name ?? b.name;
+  const kind = a.kind && b.kind && a.kind !== b.kind ? 'several' : (a.kind ?? b.kind);
+  return { ...(name && { name }), ...(kind && { kind }) };
+}
+
 function sum(a: number | null, b: number | null, at: string): number | null {
   return a === null || b === null ? null : finite(a + b, at);
 }
@@ -128,6 +146,7 @@ function holdings(value: unknown): Snapshot<Holding> {
   const { complete, rows } = snapshot(value, 'holdings', (row, at) => ({
     ...position(row, at),
     value: amount(row.value, `${at}.value`),
+    ...said(row, at),
   }));
   const bySymbol = new Map<string, Holding>();
   for (const [index, row] of rows.entries()) {
@@ -142,6 +161,7 @@ function holdings(value: unknown): Snapshot<Holding> {
     previous.quantity = finite(previous.quantity + row.quantity, `${at}.quantity`);
     previous.cost = sum(previous.cost, row.cost, `${at}.cost`);
     previous.value = sum(previous.value, row.value, `${at}.value`);
+    Object.assign(previous, agreed(previous, row));
   }
   return { complete, rows: [...bySymbol.values()].filter((row) => row.quantity !== 0) };
 }

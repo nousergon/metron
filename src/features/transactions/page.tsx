@@ -21,6 +21,13 @@ function amountOf(one: Transaction) {
   return one.quantity * one.price + (one.fees ?? 0) * (one.kind === 'sell' ? -1 : 1);
 }
 
+function amount(one: Transaction) {
+  const value = amountOf(one);
+  if (value === undefined && (one.kind === 'transfer-in' || one.kind === 'transfer-out'))
+    return { reason: 'The broker gave no value for this transfer.' };
+  return money(value, one.currency);
+}
+
 export default function Transactions({ market, portfolio, query }: TransactionsProps) {
   const today = marketDate.format(new Date(market.now));
   const transactions = portfolio.transactions.filter(({ date }) => date <= today);
@@ -59,7 +66,7 @@ export default function Transactions({ market, portfolio, query }: TransactionsP
             title: 'Price',
             get: (one) => money(('price' in one && one.price) || undefined, one.currency, 10),
           },
-          { key: 'amount', title: 'Amount', phone: true, get: (one) => money(amountOf(one), one.currency) },
+          { key: 'amount', title: 'Amount', phone: true, get: amount },
           { key: 'fee', title: 'Fee', get: (one) => money('fees' in one ? one.fees : undefined, one.currency) },
           {
             key: 'received',
