@@ -74,7 +74,9 @@ export function calculate(
   let previousTotal: number | null = 0;
   let sections = valued.map(({ account, rows, stale }) => {
     const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
-    const evening = evenings?.findLast(({ day }) => !!day && !!status.day && day < status.day);
+    const evening = evenings?.findLast(
+      ({ day, holdings }) => holdings != null && !!day && !!status.day && day < status.day,
+    );
     const previous = evening?.cash != null && evening.holdings != null ? evening.cash + evening.holdings : null;
     previousTotal = previousTotal !== null && previous !== null ? previousTotal + previous : null;
     const title = heading(account, rows, previous);

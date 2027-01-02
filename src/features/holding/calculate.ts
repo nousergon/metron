@@ -51,10 +51,10 @@ function performance(rows: readonly PriceRow[], end: string) {
 }
 
 export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps['query']) {
-  const { holdings, history, market } = data;
+  const { holdings, history, market, portfolio } = data;
   const { today, byAccountRows } = valuation(market, pricesNow(market));
   const held = holdings.filter((one) => one.symbol === query.symbol);
-  const trades = history.transactions.filter(
+  const trades = portfolio.transactions.filter(
     (one) => 'symbol' in one && one.symbol === query.symbol && one.date <= today,
   );
   const book = lots(trades);

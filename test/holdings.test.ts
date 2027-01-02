@@ -172,6 +172,20 @@ test('missing or malformed evenings cannot turn one account’s history into a p
   }
 });
 
+test('the percent of the day counts an evening of unknown value, or is lost behind it', () => {
+  const { ZQ1 } = sample.history.accounts;
+  const last = ZQ1?.at(-1);
+  assert.ok(ZQ1 && last);
+  const share = (evenings: readonly object[]) =>
+    calculate({
+      ...sample,
+      history: { ...sample.history, recorded: { ...sample.history.accounts, ZQ1: evenings as typeof ZQ1 } },
+    }).total?.dayShare;
+  const expected = share(ZQ1.slice(0, -1));
+  assert.ok(expected && typeof expected === 'object' && expected.value);
+  assert.deepEqual(share([...ZQ1.slice(0, -1), { ...last, holdings: null }]), expected);
+});
+
 test('late prices refresh every minute like live prices, and closing prices every fifteen minutes', () => {
   assert.equal(refreshPauseMs('open'), 60_000);
   assert.equal(refreshPauseMs('late'), 60_000);

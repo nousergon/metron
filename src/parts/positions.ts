@@ -1,6 +1,6 @@
 import type { PricesNowInput, PricesNowResult } from '../core/prices-now.ts';
 import { trading } from '../core/trading.ts';
-import { type Holding, rateOf, type ValuesInput, values } from '../core/values.ts';
+import { type Holding, own, rateOf, type ValuesInput, values } from '../core/values.ts';
 import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './figures.ts';
 
 /** The evenings of each account: those that all share, and all that were recorded where that is more. */
@@ -90,7 +90,7 @@ export function valuation(
       const rows = securityRows(held);
       const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
       rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
-      const sharesDay = freshness?.sharesAsOf[account];
+      const sharesDay = own(freshness?.sharesAsOf, account);
       const stale =
         isDay(sharesDay) && staleThrough && sharesDay < staleThrough ? `Stale shares as of ${sharesDay}` : undefined;
       return { account, rows, stale };
