@@ -32,6 +32,17 @@ test('the position agrees exactly with Holdings and its accounts', () => {
   }
 });
 
+test('a company has the figures of its row on Holdings, also in two accounts, and a fund has none', () => {
+  const [one] = sample.holdings;
+  assert.ok(one);
+  const data = { ...sample, holdings: [...sample.holdings, { ...one, account: 'ZQ2' }] };
+  for (const row of holdings(data, 'symbol').sections.flatMap((one) => one.rows)) {
+    if (row.price === undefined) continue;
+    const position = calculate(data, { symbol: row.name })?.position;
+    assert.deepEqual(position?.company, row.kind === 'fund' ? undefined : row.company);
+  }
+});
+
 test('a sold position keeps its history only in the selling account', () => {
   const held = sample.holdings.find((one) => one.symbol === 'ZQA');
   assert.ok(held);

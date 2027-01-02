@@ -5,9 +5,10 @@ import { monthsBefore } from '../../core/periods.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { ratios } from '../../core/ratios.ts';
 import { compounded, returnThisYear } from '../../core/trading.ts';
-import { figure, ratio, sumFigure } from '../../parts/figures.ts';
+import { figure, type Row, ratio, sumFigure } from '../../parts/figures.ts';
 import position from '../../parts/position.ts';
 import { heading, isDay, valuation, weight } from '../../parts/positions.ts';
+import { reportOf } from '../../parts/report.ts';
 import todayGroup from '../../parts/today.ts';
 import { closedInDollars } from '../../tax/dollars.ts';
 import { income } from '../../tax/income.ts';
@@ -51,7 +52,7 @@ function performance(rows: readonly PriceRow[], end: string) {
 }
 
 export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps['query']) {
-  const { holdings, history, market, portfolio } = data;
+  const { holdings, history, market, portfolio, reports } = data;
   const { today, byAccountRows } = valuation(market, pricesNow(market));
   const held = holdings.filter((one) => one.symbol === query.symbol);
   const trades = portfolio.transactions.filter(
@@ -77,7 +78,9 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   );
   const combined = accounts.length > 1 ? heading([position, todayGroup], symbol, accounts, null, true) : accounts[0];
   const note = [...new Set(accounts.map((one) => one.note).filter(Boolean))].join(', ');
-  const current = combined && { ...combined, name: symbol, note, weight: weight(combined, total) };
+  const current: Row | undefined = combined && { ...combined, name: symbol, note, weight: weight(combined, total) };
+  const kind = accounts[0]?.kind;
+  if (current && kind !== 'fund') current.company = reportOf({ ...current, kind }, reports, market, today);
   const { ratesByDay } = history;
   const open = held.flatMap(({ account, currency }) => {
     const price = accounts.find((one) => one.name === account)?.localPrice;
