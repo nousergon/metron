@@ -12,6 +12,7 @@ import * as list from '../src/features/list.ts';
 import { calculate as performance } from '../src/features/performance/calculate.ts';
 import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
+import { chosen } from '../src/web/view.ts';
 import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
@@ -35,9 +36,11 @@ export { groups } from './src/features/holdings/groups/list.ts';`,
 assert.ok(bundle);
 const module = { exports: {} };
 const load = createRequire(import.meta.url);
+const cookies = new Map<string, { value: string }>();
 // Static rendering runs no effects and has no Next router.
 new Function('module', 'require', bundle)(module, (name: string) => {
   if (name.endsWith('/features/list.ts')) return list;
+  if (name === 'next/headers') return { cookies: async () => cookies };
   return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
 });
 const { Page, Holding, Holdings, refreshPauseMs, Table, groups } = module.exports as {
@@ -662,6 +665,25 @@ test('repeated account parameters filter holdings and carry only known names in 
   assert.match(firstTable(html), /<span class="wide-only">ZQF<\/span>/);
   assert.doesNotMatch(firstTable(html), /<span class="wide-only">ZQD<\/span>/);
   assert.doesNotMatch(html, /ZQUNKNOWN/);
+});
+
+test('the last choice of rows and prices is gone on the next visit, or wins over the address', async (t) => {
+  const feature = list.findFeature(list.features, 'holdings');
+  assert.ok(feature);
+  t.mock.method(feature, 'page', async () => ({ default: Holdings }));
+  t.after(() => cookies.clear());
+  const visit = async (query: Query) => {
+    const page = await Page({ params: Promise.resolve({}), searchParams: Promise.resolve(query) });
+    const stream = await renderToReadableStream(page);
+    await stream.allReady;
+    return text(stream);
+  };
+  for (const { name, value } of chosen(new URL('http://zq.example/holdings?rows=sector&prices=close')))
+    cookies.set(name, { value });
+  const html = await visit({});
+  assert.match(html, /<strong>Last close<.*<strong>By sector</);
+  assert.deepEqual(choice(html, 'Position'), { rows: 'sector', prices: 'close', group: 'position' });
+  assert.match(await visit({ rows: 'kind' }), /<strong>Last close<.*<strong>By kind</);
 });
 
 test('holding links preserve selected accounts without reflecting rejected symbols', async (t) => {

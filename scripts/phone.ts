@@ -24,6 +24,8 @@ export async function measure(page: Page, address: string) {
   }
   page.on('console', onConsole);
   try {
+    // The choices of the address before would change this one.
+    await page.context().clearCookies();
     const response = await page.goto(address, { waitUntil: 'networkidle' });
     if (response && !response.ok()) throw new Error('Page failed to load');
     const result = await page.evaluate((width) => {
