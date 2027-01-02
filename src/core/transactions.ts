@@ -57,6 +57,46 @@ export type Transaction =
       toCurrency: string;
     });
 
+type ShareMove = Extract<Transaction, { kind: 'buy' | 'reinvest' | 'sell' | 'split' | 'transfer-in' | 'transfer-out' }>;
+
+export function movesShares<Row extends Transaction>(one: Row): one is Row & ShareMove {
+  return ['buy', 'reinvest', 'sell', 'split', 'transfer-in', 'transfer-out'].includes(one.kind);
+}
+
+/** How many shares of its symbol there are after it. */
+export function sharesAfter(one: ShareMove, shares: number): number {
+  if (one.kind === 'split') return shares * one.ratio;
+  return one.kind === 'sell' || one.kind === 'transfer-out' ? shares - one.quantity : shares + one.quantity;
+}
+
+/** What it adds to the cash of each currency. */
+export function cashMoves(one: Transaction): [currency: string, amount: number][] {
+  const currency = one.currency ?? 'USD';
+  switch (one.kind) {
+    case 'deposit':
+    case 'dividend':
+    case 'interest':
+      return [[currency, one.amount]];
+    case 'withdrawal':
+    case 'fee':
+      return [[currency, -one.amount]];
+    case 'exchange':
+      return [
+        [currency, -one.amount],
+        [one.toCurrency, one.toAmount],
+      ];
+    case 'buy':
+    case 'reinvest':
+    case 'sell': {
+      const sign = one.kind === 'sell' ? -1 : 1;
+      // An amount given in place of a purchase price already includes the fees.
+      return [[currency, -(one.price ? sign * one.quantity * one.price + (one.fees ?? 0) : (one.amount ?? 0))]];
+    }
+    default:
+      return [];
+  }
+}
+
 const KINDS = [
   'buy',
   'reinvest',
