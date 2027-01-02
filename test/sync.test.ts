@@ -52,7 +52,7 @@ const addSnaptrade = (...ids: string[]) =>
 /** What SnapTrade answers to each call, for any account. */
 function service(
   ids: string[],
-  { quantity = '3', synced = new Date().toISOString() as string | null, unavailable = false } = {},
+  { quantity = '3', synced = new Date().toISOString() as string | null, unavailable = false, balances = 1 } = {},
 ) {
   const holdings = { initial_sync_completed: true, last_successful_sync: synced, holdings_unavailable: unavailable };
   const instrument = { kind: 'stock', symbol: 'ZQBB' };
@@ -67,7 +67,7 @@ function service(
     getAllAccountPositions: {
       results: [{ instrument, units: quantity, currency: 'USD', cost_basis: '4', price: '5' }],
     },
-    getUserAccountBalance: [{ currency: { code: 'USD' }, cash: 60 }],
+    getUserAccountBalance: Array(balances).fill({ currency: { code: 'USD' }, cash: 60 }),
     getAccountTransactions: {
       data: [{ ...buy, units: '3', amount: '-12', price: '4' }],
       pagination: { offset: 0, limit: 1000, total: 1 },
@@ -194,7 +194,7 @@ test('no other import can change an account between reading it and counting', as
   };
   const watched: Db = {
     async query(text, values) {
-      if (/from account where|^begin|from statement where holdings/.test(text)) held.push(await locked());
+      if (/from account where|^begin|^select account, day from statement/.test(text)) held.push(await locked());
       return db.query(text, values);
     },
   };
@@ -259,9 +259,10 @@ test('a source or an account that fails does not stop the others and keeps its l
 
   const noService = await sync(db, all, good, () => assert.fail());
   assert.deepEqual(noService, { ...failed('fetch'), flex: oneBroken.flex });
-  // An answer without a full list can have the day of the stored one. It must not take its place.
+  // An answer without a full list, or with two balances of one currency, can have the day of the stored one. It must
+  // not take its place.
   const before = (await snapshot(db)).slice(0, 4);
-  for (const state of [{ synced: null }, { unavailable: true }]) {
+  for (const state of [{ synced: null }, { unavailable: true }, { balances: 2 }]) {
     const old = await sync(db, all, good, client(service(ids, state)).open);
     assert.deepEqual(old.snaptrade, { complete: 0, incomplete: 2, unknown: 0, differed: 0, failure: null });
     assert.deepEqual((await snapshot(db)).slice(0, 4), before);

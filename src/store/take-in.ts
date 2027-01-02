@@ -9,7 +9,13 @@ type Counts = {
   differed: number;
   incomplete: number;
 };
-type Current = { day: string; holdings_day: string | null; holdings_complete: boolean; lots_complete: boolean };
+type Current = {
+  day: string;
+  holdings_day: string | null;
+  holdings_complete: boolean;
+  lots_complete: boolean;
+  has_cash: boolean;
+};
 
 // Only the two callers below supply table and column names. Compare typed SQL values,
 // excluding counted_on: the evening job can change it without changing the trade.
@@ -44,10 +50,19 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   const {
     rows: [current],
   } = await db.query<Current>(
-    'select day, holdings_day, holdings_complete, lots_complete from statement where account = $1',
+    `select day, holdings_day, holdings_complete, lots_complete, cash is not null as has_cash
+     from statement where account = $1`,
     [id],
   );
   const older = current !== undefined && day < current.day;
+  // A later statement of the same day that lacks a part replaces none: holdings of one hour and cash of another would
+  // not add up.
+  const lacks =
+    current?.day === day &&
+    ((current.holdings_complete && !holdings.complete) ||
+      (current.lots_complete && !openLots.complete) ||
+      (current.has_cash && cash === null));
+  const keeps = older || lacks;
   // Even an older input must pass the account constraints. Flex drafts call their source ibkr.
   await db.query(
     `insert into account (id, portfolio, name, tax_type, source) values ($1, $2, $3, $4, $5)
@@ -62,7 +77,7 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       older,
     ],
   );
-  if (!older) {
+  if (!keeps) {
     await db.query(
       `insert into statement (account, day, cash, holdings_complete, lots_complete, holdings_day, lots_day)
        values ($1, $2::date, $3, $4, $5, case when $4 then $2::date end, case when $5 then $2::date end)
@@ -122,7 +137,7 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
     counts.lots += Number(result.added);
     counts.differed += Number(result.differed);
   }
-  return older ? !current.holdings_complete || !current.lots_complete : !holdings.complete || !openLots.complete;
+  return keeps ? !current.holdings_complete || !current.lots_complete : !holdings.complete || !openLots.complete;
 }
 
 async function takeEvening(db: Db, row: Evening) {

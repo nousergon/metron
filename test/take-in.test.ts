@@ -114,6 +114,20 @@ test('incomplete snapshots keep their previous rows and days; complete empty sna
   );
 });
 
+test('a later statement of the same day that lacks a part erases it, or mixes the parts of two statements', async (t) => {
+  const db = await database(t);
+  await takeIn(db, lines(statement));
+  const before = (await snapshot(db)).slice(0, 4);
+  const other = { complete: true, rows: [{ ...position, quantity: 3, value: 35 }] };
+  for (const lacking of [{ cash: null }, { openLots: incomplete }, { holdings: incomplete, cash: [] }]) {
+    const later = { ...statement, holdings: other, ...lacking };
+    assert.equal((await takeIn(db, lines(later))).incomplete, 0);
+    equal((await snapshot(db)).slice(0, 4), before, 'a part of the statement changed');
+  }
+  await takeIn(db, lines({ ...statement, holdings: other }));
+  assert.deepEqual((await db.query('select quantity from holding')).rows, [{ quantity: 3 }]);
+});
+
 test('a wrong middle line, including an older statement with an unknown source, rolls back the run', async (t) => {
   const db = await database(t);
   await takeIn(db, lines(statement));
