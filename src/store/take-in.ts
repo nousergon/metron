@@ -5,6 +5,8 @@ type Counts = {
   accounts: number;
   transactions: number;
   lots: number;
+  /** The transactions and sold lots that are stored under another key. */
+  renamed: number;
   evenings: number;
   costs: number;
   differed: number;
@@ -12,31 +14,60 @@ type Counts = {
 };
 type Current = { day: string; holdings_day: string | null; holdings_complete: boolean; lots_complete: boolean };
 
-// Only the two callers below supply table and column names. Compare typed SQL values,
-// excluding counted_on: the evening job can change it without changing the trade.
-async function addHistory(
-  db: Db,
-  table: '"transaction"' | 'lot',
-  values: Record<string, string | number | boolean | null | undefined>,
-) {
-  const columns = Object.keys(values);
-  const compared = columns.filter((name) => name !== 'counted_on');
-  const { rows } = await db.query<{ added: boolean; differed: boolean }>(
-    `with incoming as (select * from jsonb_populate_record(null::${table}, $1)),
+type History = Record<string, string | number | boolean | null | undefined> & { account: string; key: string };
+
+/**
+ * Adds the rows of a statement that aren't stored yet. What is stored never changes.
+ *
+ * A broker can give a stored row another key. So rows that say the same are only counted: of those with a key that isn't
+ * stored, as many are added as the account has too few. A row that differs from the stored one of its key is not added.
+ */
+async function addHistory(db: Db, table: '"transaction"' | 'lot', history: readonly History[], counts: Counts) {
+  const [first] = history;
+  if (!first) return 0;
+  // Only the two callers below supply table and column names.
+  const columns = Object.keys(first).join(', ');
+  // Typed values are compared, without counted_on: the evening job can change it without changing the trade.
+  const said = (row: string) => `to_jsonb(${row}) - array['key', 'counted_on']`;
+  const { rows } = await db.query<Record<'added' | 'renamed' | 'differed', number>>(
+    `with given as (
+        select row_number() over () as line, one.* from jsonb_populate_recordset(null::${table}, $1) one
+      ),
+      -- A key that the statement has twice is one row, and its first line counts.
+      compared as (
+        select given.key, line, ${said('given')} - 'line' as said,
+          first_value(${said('given')} - 'line') over (partition by given.key order by line) as first_said,
+          row_number() over (partition by given.key order by line) = 1 as is_first,
+          case when stored.key is not null then ${said('stored')} end as stored_said
+        from given left join ${table} stored on stored.account = $2 and stored.key = given.key
+      ),
+      -- The rows that say the same are numbered on both sides, and each number stands for one.
+      fresh as (
+        select key, line, said, row_number() over (partition by said order by key) as number
+        from compared where is_first and stored_said is null
+      ),
+      spare as (
+        select ${said('stored')} as said, row_number() over (partition by ${said('stored')} order by stored.key) as number
+        from ${table} stored where account = $2 and not exists (select from given where given.key = stored.key)
+      ),
+      missing as (
+        select line from fresh where not exists (
+          select from spare where spare.said = fresh.said and spare.number = fresh.number
+        )
+      ),
       added as (
-        insert into ${table} (${columns.join(', ')}) select ${columns.join(', ')} from incoming
-        on conflict (account, key) do nothing returning 1
+        insert into ${table} (${columns}) select ${columns} from given join missing using (line) returning 1
       )
-      select exists (select from added) as added, exists (
-        select from ${table} stored join incoming using (account, key)
-        where (${compared.map((name) => `stored.${name}`).join(', ')})
-          is distinct from (${compared.map((name) => `incoming.${name}`).join(', ')})
-      ) as differed`,
-    [JSON.stringify(values)],
+      select (select count(*)::int from added) as added,
+        (select count(*)::int from fresh) - (select count(*)::int from added) as renamed,
+        (select count(*)::int from compared where said <> coalesce(stored_said, first_said)) as differed`,
+    [JSON.stringify(history), first.account],
   );
   const [result] = rows;
   if (!result) throw new Error('Missing history comparison');
-  return result;
+  counts.renamed += result.renamed;
+  counts.differed += result.differed;
+  return result.added;
 }
 
 async function takeStatement(db: Db, statement: Statement, counts: Counts) {
@@ -94,11 +125,10 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
     }
   }
   for (const transaction of statement.transactions) {
-    const { key, date, currency, kind } = transaction;
-    if (kind === 'transfer-in' && typeof transaction.costPerShare === 'number') {
+    if (transaction.kind === 'transfer-in' && typeof transaction.costPerShare === 'number') {
       // A broker can learn the cost of shares after they arrived. It fills what the stored transfer lacks, if it is the
       // same one, and replaces nothing.
-      const { symbol, quantity, costPerShare, acquired = null } = transaction;
+      const { key, date, currency, symbol, quantity, costPerShare, acquired = null } = transaction;
       await db.query(
         `update "transaction" set cost_per_share = $3, cost_per_share_explicit_null = false,
            acquired = coalesce(acquired, $4)
@@ -107,7 +137,10 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
         [id, key, costPerShare, acquired, currency, symbol, date, quantity],
       );
     }
-    const result = await addHistory(db, '"transaction"', {
+  }
+  const transactions = statement.transactions.map((transaction) => {
+    const { key, date, currency, kind } = transaction;
+    return {
       account: id,
       key,
       date,
@@ -126,15 +159,11 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
       to_amount: kind === 'exchange' ? transaction.toAmount : undefined,
       to_currency: kind === 'exchange' ? transaction.toCurrency : undefined,
       counted_on: current?.holdings_day == null ? date : null,
-    });
-    counts.transactions += Number(result.added);
-    counts.differed += Number(result.differed);
-  }
-  for (const { key, ...row } of statement.closedLots) {
-    const result = await addHistory(db, 'lot', { account: id, key: `sold:${key}`, ...row });
-    counts.lots += Number(result.added);
-    counts.differed += Number(result.differed);
-  }
+    };
+  });
+  counts.transactions += await addHistory(db, '"transaction"', transactions, counts);
+  const closed = statement.closedLots.map(({ key, ...row }) => ({ account: id, key: `sold:${key}`, ...row }));
+  counts.lots += await addHistory(db, 'lot', closed, counts);
   return older ? !current.holdings_complete || !current.lots_complete : !holdings.complete || !openLots.complete;
 }
 
@@ -185,7 +214,16 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
   if (!input) throw new TakeInError('Error: take-in empty input');
   const lines = input.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
-  const counts = { accounts: 0, transactions: 0, lots: 0, evenings: 0, costs: 0, differed: 0, incomplete: 0 };
+  const counts = {
+    accounts: 0,
+    transactions: 0,
+    lots: 0,
+    renamed: 0,
+    evenings: 0,
+    costs: 0,
+    differed: 0,
+    incomplete: 0,
+  };
   const accounts = new Map<string, boolean>();
   const evenings: { line: number; row: Evening }[] = [];
   const costs = new Map<string, { line: number; row: Cost }>();
