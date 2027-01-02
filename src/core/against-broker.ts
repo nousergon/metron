@@ -1,0 +1,65 @@
+/** What a broker reports of one account, against what the transactions and the closes say. */
+import type { Statement } from '../data/statement.ts';
+import { sameShares } from './broker-lots.ts';
+import { lots } from './lots.ts';
+
+export type AgainstBroker = {
+  symbol: string;
+  kind: 'shares' | 'value';
+  ours: number | null;
+  broker: number | null;
+  result: 'same' | 'different' | 'unknown';
+};
+type Close = { day: string; close: number; currency: string };
+
+/** A broker's price can be of another minute than the close. */
+const VALUE_LIMIT = 0.01;
+/** A difference of exactly the limit is the same, and multiplying can make it look larger by less than this part. */
+const ARITHMETIC = 1e-9;
+
+function sameValue(ours: number, broker: number) {
+  return Math.abs(ours - broker) <= Math.abs(broker) * (VALUE_LIMIT + ARITHMETIC);
+}
+
+function row(
+  symbol: string,
+  kind: AgainstBroker['kind'],
+  ours: number | null,
+  broker: number | null,
+  same: (ours: number, broker: number) => boolean,
+): AgainstBroker {
+  if (ours === null || broker === null) return { symbol, kind, ours, broker, result: 'unknown' };
+  return { symbol, kind, ours, broker, result: same(ours, broker) ? 'same' : 'different' };
+}
+
+/** Two rows for each symbol that the broker or the transactions have now. Values are in the currency of the holding. */
+export function againstBroker(
+  { day, holdings, transactions }: Statement,
+  closes: Readonly<Record<string, Close | undefined>>,
+): AgainstBroker[] {
+  // Only a complete list says what the broker doesn't have.
+  if (!holdings.complete) return [];
+  const { open, incomplete } = lots(transactions);
+  const known = new Set(transactions.flatMap((one) => ('symbol' in one && one.symbol ? [one.symbol] : [])));
+  for (const { symbol } of incomplete) known.delete(symbol);
+  const ours = Map.groupBy(open, (lot) => lot.symbol);
+  const theirs = Map.groupBy(holdings.rows, (one) => one.symbol);
+
+  return [...new Set([...theirs.keys(), ...ours.keys()])].sort().flatMap((symbol) => {
+    const held = theirs.get(symbol) ?? [];
+    const shares = held.reduce((sum, { quantity }) => sum + quantity, 0);
+    const fromTransactions = (ours.get(symbol) ?? []).reduce((sum, { quantity }) => sum + quantity, 0);
+    const close = Object.hasOwn(closes, symbol) ? closes[symbol] : undefined;
+    const priced =
+      close?.day === day && close.close > 0 && held.length > 0 && held.every((one) => one.currency === close.currency);
+    const value = held.length
+      ? held.reduce<number | null>((sum, one) => (sum === null || one.value === null ? null : sum + one.value), 0)
+      : null;
+    // A symbol that the broker lacks differs by any part of a share: nothing was rounded there.
+    const same = (one: number, other: number) => held.length > 0 && sameShares(one, other);
+    return [
+      row(symbol, 'shares', known.has(symbol) ? fromTransactions : null, shares, same),
+      row(symbol, 'value', priced ? shares * close.close : null, value, sameValue),
+    ];
+  });
+}

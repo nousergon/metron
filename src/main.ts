@@ -7,6 +7,7 @@ import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
 import { readHeldSymbols } from './jobs/held-symbols.ts';
+import { countStreak } from './jobs/streak.ts';
 import { failed, sync } from './jobs/sync.ts';
 import { isDay } from './parts/positions.ts';
 import { open } from './store/db.ts';
@@ -20,13 +21,14 @@ const needs = {
   explain: 'from,name,reason',
   figures: 'market,portfolio',
   'held-symbols': '',
+  streak: 'market,portfolio',
   sync: '',
   'take-in': '',
 };
 const verb = process.argv[2] ?? '';
 const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
-// These print what they read and change nothing. The error output gets the counts.
-const reads = ['figures', 'held-symbols'].includes(command);
+// These print what they read and change nothing.
+const reads = ['figures', 'streak', 'held-symbols'].includes(command);
 const started = performance.now();
 let at = 'arguments';
 
@@ -88,6 +90,9 @@ try {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);
       lines = [{ ...counts, milliseconds, peakMb: resourceUsage().maxRSS / 1024 }];
+    } else if (command === 'streak') {
+      at = 'counting';
+      lines = [await countStreak(db, { market, portfolio })];
     } else if (command === 'explain') {
       at = 'explaining';
       await explain(db, { name, account, from, reason });

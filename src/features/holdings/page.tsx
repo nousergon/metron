@@ -159,6 +159,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
             },
             price,
             { ...dayPercent, title: 'Today' },
+            atClose('returnMonth', 'This month at last close'),
             atClose('returnYear', 'This year at last close', 'percent', true),
             atClose('returnTwelveMonths', 'Twelve months at last close'),
           ]}
