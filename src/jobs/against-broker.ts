@@ -3,11 +3,11 @@ import { canNameFile, history } from '../data/market.ts';
 import { index } from '../data/source.ts';
 import type { Db } from '../store/db.ts';
 import { load, type StoredAccount } from '../store/portfolio.ts';
-import { holdAccountInput } from '../store/take-in.ts';
+import { hold } from '../store/take-in.ts';
 
 /** The accounts of all portfolios. Nobody can move one to another portfolio meanwhile, so each is there once. */
 export function everyAccount(db: Db): Promise<StoredAccount[]> {
-  return holdAccountInput(db, async () => {
+  return hold(db, 'take-in', async () => {
     const { rows } = await db.query<{ portfolio: string }>('select distinct portfolio from account order by portfolio');
     if (!rows.length) throw new Error('No account is stored');
     const all: StoredAccount[] = [];
