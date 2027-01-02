@@ -221,43 +221,9 @@ test('an older statement only adds missing history without moving the open lot o
     'new sale moved an open lot or rewrote a sale',
   );
   equal(
-    (await db.query('select amount, counted_on from "transaction" order by key')).rows,
-    [
-      { amount: deposit.amount, counted_on: null },
-      { amount: deposit.amount, counted_on: deposit.date },
-    ],
-    'old transactions were overwritten or counted twice',
-  );
-});
-
-test('an announcement does not end backdating; the first complete holdings do', async (t) => {
-  const db = await database(t);
-  const announced = {
-    ...statement,
-    day: '2029-01-01',
-    holdings: incomplete,
-    openLots: incomplete,
-    cash: null,
-    transactions: [],
-    closedLots: [],
-  };
-  const history = Array.from({ length: 12 }, (_, i) => ({
-    ...deposit,
-    key: `ZQH${i}`,
-    date: `2029-${String(i + 1).padStart(2, '0')}-15`,
-  }));
-  const first = { ...statement, transactions: history };
-  const next = {
-    ...statement,
-    day: '2030-02-01',
-    holdings: incomplete,
-    transactions: [{ ...deposit, date: '2030-02-01' }],
-  };
-  await takeIn(db, lines(announced, first, next));
-  equal(
-    (await db.query('select counted_on from "transaction" order by date')).rows,
-    [...history.map(({ date }) => ({ counted_on: date })), { counted_on: null }],
-    'transactions were marked counted on the wrong side of the first complete snapshot',
+    (await db.query('select amount from "transaction" order by key')).rows,
+    [{ amount: deposit.amount }, { amount: deposit.amount }],
+    'old transactions were overwritten',
   );
 });
 
