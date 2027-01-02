@@ -36,14 +36,15 @@ test('a second run keeps rows of the first, touches another day, or a run cut sh
   assert.equal(stored.filter((one) => one.day === '2030-01-02').length, 4);
   const second = stored.filter((one) => one.day === day);
   assert.deepEqual(
-    second.map((one) => [one.name, one.subject, one.ours, one.other, one.same]),
+    second.map((one) => [one.name, one.subject, one.ours, one.other, one.side, one.same]),
     [
-      ['cash', '', null, null, null],
-      ['cost', '', 20, 30, false],
-      ['price', 'ZQA', null, 7, null],
-      ['value', '', 50, 50.001, true],
+      ['cash', '', null, null, 'ours', null],
+      ['cost', '', 20, 30, 'both', false],
+      ['price', 'ZQA', null, 7, 'other', null],
+      ['value', '', 50, 50.001, 'both', true],
     ],
   );
+  await assert.rejects(storeComparison(db, { day, portfolio, other: list({ name: 'gain', value: 1 }), ours }));
   await db.exec('alter table figure add check (ours is distinct from 60)');
   await assert.rejects(storeComparison(db, { day, portfolio, other, ours: list({ value: 60 }) }));
   assert.deepEqual(await figures(db), stored);
@@ -139,8 +140,8 @@ test('the command prints what is private, stores a part of a bad list, or compar
     line({ subject: '' }),
     line({ portfolio: 'ZQOTHER' }),
   ]) {
-    const [status, stdout, stderr] = run(bad && `${good.join('\n')}\n${bad}`);
-    assert.deepEqual([status, stdout, stderr], [1, '', `Error: compare ${bad ? 'standard input' : 'comparing'}\n`]);
+    const [status, stdout, stderr] = run(bad && `${good.join('\n')}\n${bad}\n`);
+    assert.deepEqual([status, stdout, stderr], [1, '', 'Error: compare standard input\n']);
   }
   assert.deepEqual(await database(figures), []);
 

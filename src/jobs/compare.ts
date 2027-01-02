@@ -16,7 +16,11 @@ function readFigure(line: string, portfolio: string): NamedFigure {
 /** Another program's figures, one JSON line each. An error says nothing of the line, which is private. */
 export function readFigures(input: string, portfolio: string): NamedFigure[] {
   try {
-    return input.split('\n').flatMap((line) => (line.trim() ? [readFigure(line, portfolio)] : []));
+    // An empty line in between is no line that was read, so it fails like any other bad one.
+    return input
+      .replace(/\r?\n$/, '')
+      .split('\n')
+      .map((line) => readFigure(line, portfolio));
   } catch {
     throw new Error('A line is no figure of this portfolio');
   }
@@ -24,15 +28,14 @@ export function readFigures(input: string, portfolio: string): NamedFigure[] {
 
 const key = ({ account, name, subject }: Comparison['onlyOurs'][number]) => JSON.stringify([account, name, subject]);
 
-/**
- * Compares the figures of one evening and keeps both sides, in place of an earlier comparison of that evening.
- * `same` is null for a figure that only one side has.
- */
+/** Compares the figures of one evening and keeps both sides, in place of an earlier comparison of that evening. */
 export async function storeComparison(
   db: Db,
   { day, portfolio, other, ours }: { day: string; portfolio: string; other: NamedFigure[]; ours: NamedFigure[] },
 ): Promise<Count & { day: number; differ: Record<string, number> }> {
   const { compared, same, differences, onlyOther, onlyOurs } = compare(other, ours);
+  // Two lists that share no name say nothing about each other, and must not replace a comparison that did.
+  if (!compared) throw new Error('No figure is on both sides');
   const others = new Map(other.map((one) => [key(one), one]));
   const own = new Map(ours.map((one) => [key(one), one]));
   const different = new Set(differences.map(key));
@@ -44,18 +47,21 @@ export async function storeComparison(
       subject: subject ?? '',
       ours: mine?.value,
       other: theirs?.value,
+      side: theirs && mine ? 'both' : mine ? 'ours' : 'other',
       same: theirs && mine ? !different.has(id) : null,
       reason: mine?.reason ?? theirs?.reason,
     };
   });
   await db.query('begin');
   try {
+    // A second run waits here, so that it replaces what the first one stored.
+    await db.query(`select pg_advisory_xact_lock(hashtext('metron.compare'), hashtext($1))`, [portfolio]);
     await db.query('delete from figure where day = $1 and portfolio = $2', [day, portfolio]);
     await db.query(
-      `insert into figure (day, portfolio, account, name, subject, ours, other, same, reason)
-       select $1, $2, account, name, subject, ours, other, same, reason
+      `insert into figure (day, portfolio, account, name, subject, ours, other, side, same, reason)
+       select $1, $2, account, name, subject, ours, other, side, same, reason
        from jsonb_to_recordset($3) as one (account text, name text, subject text, ours numeric, other numeric,
-         same boolean, reason text)`,
+         side text, same boolean, reason text)`,
       [day, portfolio, JSON.stringify(rows)],
     );
     await db.query('commit');
