@@ -244,6 +244,7 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
     'all change.day  15',
     'all cost  60',
     'all gain  15',
+    'all income.left-out  0',
     ...['month', 'twelve-months', 'year'].map((span) => `all return.${span}  `),
     'all value  95',
   ]);
