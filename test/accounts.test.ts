@@ -6,9 +6,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
 import { sample } from '../src/data/sample.ts';
+import adds from '../src/features/accounts/adds.ts';
 import { calculate } from '../src/features/accounts/calculate.ts';
 import { calculate as holding } from '../src/features/holding/calculate.ts';
 import { calculate as calculateHoldings } from '../src/features/holdings/calculate.ts';
+import { amount } from '../src/parts/figures.ts';
 import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the pages for Node as in holdings.test.ts.
@@ -50,6 +52,13 @@ test('View opens the wrong accounts, is missing from phone details or appears on
   const [row, panel] = html.split('>ZQ1</summary></details>')[1]?.split('</tr>') ?? [];
   assert.ok(row?.startsWith(`<span class="wide-only">${link}`));
   assert.ok(panel?.includes('class="phone-only row-more"') && panel.includes(link));
+  assert.deepEqual(
+    Array.from(html.matchAll(/aria-label="View ([^"]+)"/g), (match) => match[1]),
+    ['ZQ1', 'ZQ1', 'ZQ2', 'ZQ2', 'ZQ3', 'ZQ3'],
+  );
+  assert.doesNotMatch(html, /Taxed/);
+  assert.match(html, />Holdings<.*>Cost<.*>Gain</);
+  assert.equal(html.split('*</summary>Omitted: ZQ1: ZQB, ZQ2: ZQD.').length - 1, 8);
   const total = html.split('<tfoot>')[1];
   assert.ok(total && !total.includes('aria-label="View '));
 
@@ -68,8 +77,8 @@ test('an account or the total has another figure than on the holdings page', () 
     assert.ok(section);
     const { heading, rows } = section;
     assert.deepEqual(
-      [row.name, row.note, row.together, row.dayChange, row.cash],
-      [heading.name, heading.note, heading.value, heading.dayChange, rows.at(-1)?.value],
+      [row.name, row.note, row.together, row.dayChange, row.cost, row.gain, row.cash],
+      [heading.name, heading.note, heading.value, heading.dayChange, heading.cost, heading.gain, rows.at(-1)?.value],
     );
     const alone = calculateHoldings(data([row.name]));
     assert.deepEqual(row.value, alone.total?.holdings);
@@ -99,6 +108,39 @@ test('the accounts do not add up to the total', () => {
     assert.ok(typeof total?.[key] === 'number');
     same(total[key], sum);
   }
+});
+
+test('tax sections lose a holding, hide missing costs or combine returns incorrectly', () => {
+  const input = data();
+  const { sections, total } = calculate(input);
+  assert.deepEqual(
+    sections.map(({ heading }) => heading.name),
+    ['Taxable', 'Tax-free'],
+  );
+  for (const key of ['value', 'cash', 'together', 'cost', 'gain'] as const) {
+    const sum = sections.reduce((sum, { heading }) => {
+      const value = amount(heading[key]);
+      assert.ok(value !== null);
+      return sum + value;
+    }, 0);
+    same(amount(total?.[key]), sum);
+  }
+  for (const { heading, rows } of sections) {
+    const expected = calculateHoldings(data(rows.map(({ name }) => name)));
+    assert.deepEqual([heading.cost, heading.gain], [expected.total.cost, expected.total.gain]);
+    assert.deepEqual(
+      [heading.year, heading.twelveMonths],
+      expected.returns.slice(1).map(({ account }) => account),
+    );
+  }
+  assert.deepEqual(
+    adds(input).filter(({ name }) => name === 'kind'),
+    sections.map(({ heading, rows }) => ({
+      name: 'kind',
+      total: heading.together,
+      parts: rows.map(({ together }) => together),
+    })),
+  );
 });
 
 test('unknown cash is left out of the total without saying whose, or counts as zero', () => {
@@ -155,6 +197,15 @@ test('an account without holdings is worth its cash only if a complete list said
   assert.equal(total.together.reason, 'Omitted: ZQ3.');
 });
 
+test('a missing share list hides the known zero holdings of another account', () => {
+  const input = data(['ZQ1', 'ZQ2']);
+  const { ZQ2: _, ...sharesAsOf } = input.freshness.sharesAsOf;
+  const { sections, total } = calculate({ ...input, holdings: [], freshness: { ...input.freshness, sharesAsOf } });
+  for (const row of [sections[0]?.heading, total]) {
+    assert.deepEqual(row?.value, { value: 0, reason: 'Omitted: ZQ2.' });
+  }
+});
+
 test('an account of unknown shares counts as empty on the holdings page or the page of a holding', () => {
   const input = data();
   const holdings = input.holdings.filter(({ account }) => account !== 'ZQ2');
@@ -178,7 +229,19 @@ test('an account of unknown shares counts as empty on the holdings page or the p
       );
     assert.deepEqual(sums(result), sums(known));
   }
-  const counted = calculate(some).total?.together;
+  const { sections, total: accountTotal } = calculate(some);
+  const taxable = sections[0]?.heading;
+  const expected = calculateHoldings({
+    ...data(['ZQ1']),
+    holdings: holdings.filter(({ account }) => account === 'ZQ1'),
+  });
+  for (const key of ['cash', 'cost', 'gain', 'dayChange'] as const) {
+    const sum = taxable?.[key];
+    assert.ok(typeof sum === 'object');
+    assert.match(sum.reason, /ZQ2\.$/);
+    same(sum.value, amount(expected.total[key]));
+  }
+  const counted = accountTotal?.together;
   assert.ok(typeof counted === 'object');
   assert.match(counted.reason, /^Omitted: .*ZQ2\.$/);
   assert.deepEqual(calculateHoldings(some).total.value, counted);
@@ -212,10 +275,14 @@ test('an account named constructor is worth nothing, though nobody knows what it
 
 test('an unknown tax type is shown as one of the known ones', () => {
   const input = data();
-  Object.assign(input.portfolio.taxTypes, { ZQ1: null });
+  Object.assign(input.portfolio.taxTypes, { ZQ1: null, ZQ2: 'deferred' });
   assert.deepEqual(
-    calculate(input).accounts.map(({ tax }) => tax),
-    ['Not known', 'Taxable', 'Tax-free'],
+    calculate(input).sections.map(({ heading, rows }) => [heading.name, ...rows.map(({ name }) => name)]),
+    [
+      ['Tax-deferred', 'ZQ2'],
+      ['Tax-free', 'ZQ3'],
+      ['Not known', 'ZQ1'],
+    ],
   );
 });
 

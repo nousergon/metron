@@ -1,16 +1,18 @@
 import { pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
 import { own } from '../../core/values.ts';
-import { amount, figure, type Row, sumFigure } from '../../parts/figures.ts';
+import { amount, figure, missingRow, sumFigure } from '../../parts/figures.ts';
+import position from '../../parts/position.ts';
 import { heading, valuation } from '../../parts/positions.ts';
 import { incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import { day } from '../../parts/today.ts';
 import type { AccountsProps } from './feature.ts';
 
-const taxWords: Readonly<Record<string, string>> = {
+const taxWords = {
   taxable: 'Taxable',
   deferred: 'Tax-deferred',
   free: 'Tax-free',
+  unknown: 'Not known',
 };
 
 function returnOf(span: PeriodResult | null) {
@@ -20,53 +22,66 @@ function returnOf(span: PeriodResult | null) {
 export function calculate({ holdings, market, history, freshness, portfolio }: Omit<AccountsProps, 'query'>) {
   const taxTypes: Readonly<Record<string, string | null>> = portfolio.taxTypes;
   const { today, byAccountRows } = valuation(market, pricesNow(market));
+  const columns = [position, { columns: [day] }];
+  function returns(names: string[]) {
+    const { year, twelveMonths } = spans(history, new Set(names), today);
+    return { year: returnOf(year), twelveMonths: returnOf(twelveMonths) };
+  }
+
   const valued = byAccountRows(holdings, history, freshness).map(({ account, rows, stale, sharesKnown }) => {
     const held = rows.slice(0, -1);
     const cash = rows.at(-1)?.value ?? figure(null, 'Cash unavailable.');
-    const empty = sharesKnown ? 0 : figure(null, 'Shares unavailable.');
-    const value = held.length ? sumFigure(held) : empty;
+    const missing = sharesKnown ? null : missingRow(account, 'Shares unavailable.');
+    const value = held.length ? sumFigure(held) : (missing?.value ?? 0);
     const unknown = [cash, value].find((one) => amount(one) === null);
-    return { account, rows, held, stale, sharesKnown, cash, value, together: unknown ?? sumFigure(rows) };
-  });
-
-  const named = (account: string, rows: readonly Row[]) =>
-    rows.map((row) => ({ ...row, name: `${account}: ${row.name}` }));
-  const columns = [{ columns: [day] }];
-  const all = valued.flatMap(({ account, rows }) => named(account, rows));
-  const accounts = valued.map(({ account, rows, stale, cash, value, together }) => {
-    const { year, twelveMonths } = spans(history, new Set([account]), today);
-    return {
+    const { cost, gain, dayChange, value: together } = heading(columns, account, rows, null);
+    const row = {
       name: account,
       note: stale,
-      tax: taxWords[own(taxTypes, account) ?? ''] ?? 'Not known',
+      tax: own(taxWords, own(taxTypes, account) ?? '') ?? taxWords.unknown,
       value,
       cash,
-      together,
-      dayChange: heading(columns, account, rows, null).dayChange,
-      year: returnOf(year),
-      twelveMonths: returnOf(twelveMonths),
+      cost,
+      gain,
+      together: unknown ?? together,
+      dayChange,
+      ...returns([account]),
     };
+    const named = rows.map((one) => ({ ...one, name: `${account}: ${one.name}` }));
+    return { row, rows: named, missing };
   });
-  const { year, twelveMonths } = spans(history, new Set(valued.map((one) => one.account)), today);
-  const total = {
-    name: 'Total',
-    note: undefined,
-    tax: '',
-    value: sumFigure(
-      valued.flatMap(({ account, held, value }) => (held.length ? named(account, held) : [{ name: account, value }])),
-    ),
-    cash: sumFigure(valued.map(({ account, cash }) => ({ name: account, value: cash }))),
-    // The total of the holdings page: what has no value is named, and an account of unknown shares is left out whole.
-    together: sumFigure(
-      valued.flatMap(({ account, rows, sharesKnown, together }) =>
-        sharesKnown ? named(account, rows) : [{ name: account, value: together }],
-      ),
-    ),
-    dayChange: heading(columns, 'Total', all, null).dayChange,
-    year: returnOf(year),
-    twelveMonths: returnOf(twelveMonths),
-  };
-  return { accounts, total: accounts.length ? total : null, yearTitle: spanTitles(history, today).year };
+
+  function sum(name: string, group: typeof valued) {
+    const known = group.filter((one) => !one.missing);
+    const left = group.flatMap(({ missing }) => (missing ? [missing] : []));
+    const all = known.flatMap(({ rows }) => rows);
+    const held = known.flatMap(({ row, rows }) =>
+      rows.length > 1 ? rows.slice(0, -1) : [{ name: row.name, value: row.value }],
+    );
+    const cash = known.map(({ row }) => ({ name: row.name, value: row.cash }));
+    const { cost, gain, dayChange, value: together } = heading(columns, name, [...all, ...left], null);
+    return {
+      name,
+      note: undefined,
+      tax: '',
+      value: sumFigure([...held, ...left]),
+      cash: sumFigure([...cash, ...left]),
+      cost,
+      gain,
+      together,
+      dayChange,
+      ...returns(group.map(({ row }) => row.name)),
+    };
+  }
+
+  const byTax = Map.groupBy(valued, ({ row }) => row.tax);
+  const sections = Object.values(taxWords).flatMap((name) => {
+    const group = byTax.get(name);
+    return group ? [{ heading: sum(name, group), rows: group.map(({ row }) => row) }] : [];
+  });
+  const accounts = valued.map(({ row }) => row);
+  const total = accounts.length ? sum('Total', valued) : null;
+  return { accounts, sections, total, yearTitle: spanTitles(history, today).year };
 }
 
 export type Account = ReturnType<typeof calculate>['accounts'][number];

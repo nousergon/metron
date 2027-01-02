@@ -41,7 +41,7 @@ const kinds = new Map<string | undefined, string>([
   ['crypto', 'crypto'],
 ]);
 
-type Details = Pick<Account, 'raw_type' | 'sync_status'>;
+type Details = Pick<Account, 'raw_type' | 'sync_status'> & Partial<Pick<Account, 'balance'>>;
 type Entry = Partial<Activity> & Pick<Activity, 'type' | 'date'>;
 type Answers = {
   details: Details;
@@ -350,7 +350,9 @@ export function readAccount(answers: Answers | Failed, account: Omit<Statement['
       used.add(row.key);
       return [row];
     });
-    const statement = readLine({ ...empty, ...snapshot, transactions: rows });
+    const { amount, currency } = details?.balance?.total ?? {};
+    const total = Number.isFinite(amount) && currency ? { currency, amount } : null;
+    const statement = readLine({ ...empty, ...snapshot, total, transactions: rows });
     if (statement.type !== 'statement') throw new Error();
     return {
       ...statement,

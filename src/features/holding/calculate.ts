@@ -5,7 +5,8 @@ import { monthsBefore } from '../../core/periods.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { ratios } from '../../core/ratios.ts';
 import { compounded, returnThisYear } from '../../core/trading.ts';
-import { figure, type Row, ratio, sumFigure } from '../../parts/figures.ts';
+import { own } from '../../core/values.ts';
+import { amount, figure, type Row, ratio, sumFigure } from '../../parts/figures.ts';
 import position from '../../parts/position.ts';
 import { heading, isDay, valuation, weight } from '../../parts/positions.ts';
 import { reportOf } from '../../parts/report.ts';
@@ -56,6 +57,11 @@ function performance(rows: readonly PriceRow[], end: string) {
   };
 }
 
+/** What is held of one symbol, in one row. */
+function together(symbol: string, rows: readonly Row[]) {
+  return rows.length > 1 ? heading([position, todayGroup], symbol, rows, null, true) : rows[0];
+}
+
 export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps['query']) {
   const { holdings, history, market, portfolio, reports } = data;
   const { today, byAccountRows } = valuation(market, pricesNow(market));
@@ -81,7 +87,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
         weight: weight(row, total),
       })),
   );
-  const combined = accounts.length > 1 ? heading([position, todayGroup], symbol, accounts, null, true) : accounts[0];
+  const combined = together(symbol, accounts);
   const note = [...new Set(accounts.map((one) => one.note).filter(Boolean))].join(', ');
   const current: Row | undefined = combined && { ...combined, name: symbol, note, weight: weight(combined, total) };
   if (current && accounts[0]) {
@@ -90,6 +96,22 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     Object.assign(current, { trading, closeDay });
     if (kind !== 'fund') current.company = reportOf({ ...current, kind }, reports, market, today);
   }
+  const sector = own(portfolio.securities, symbol)?.sector;
+  const others = Map.groupBy(
+    sections.flatMap(({ rows }) => rows.filter(({ name }) => name !== symbol && inSector(name))),
+    (row) => row.name,
+  );
+  function inSector(name: string) {
+    const one = own(portfolio.securities, name);
+    return !!sector && one?.sector === sector && one.kind !== 'fund';
+  }
+  const peers = [...others].flatMap(([name, rows]) => {
+    const row = together(name, rows);
+    if (!row || !rows[0]) return [];
+    const { kind, trading } = rows[0];
+    return { ...row, name, trading, company: reportOf({ ...row, kind }, reports, market, today) };
+  });
+  peers.sort((a, b) => (amount(b.value) ?? 0) - (amount(a.value) ?? 0));
   const { ratesByDay } = history;
   const open = held.flatMap(({ account, currency }) => {
     const price = accounts.find((one) => one.name === account)?.localPrice;
@@ -144,12 +166,14 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     const label = above ? 'Sale' : 'Purchase';
     events.set(date + label, { day: date, label, above });
   }
-  const own = performance(rows, end);
+  const ownReturns = performance(rows, end);
   const index = performance(spy, end);
-  const [year, indexYear] = [own['One year'], index['One year']];
+  const [year, indexYear] = [ownReturns['One year'], index['One year']];
   return {
     symbol,
     position: current,
+    /** This stock and the others of its sector that are held, the largest first. */
+    sector: sector && current && inSector(symbol) && peers.length ? { name: sector, rows: [current, ...peers] } : null,
     accounts,
     open,
     incomplete,
@@ -161,7 +185,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     events: [...events.values()],
     lines: days.length ? [line(symbol, rows), line('SPY', spy)] : [],
     end,
-    performance: own,
+    performance: ownReturns,
     spyEnd,
     spy: index,
     lead:

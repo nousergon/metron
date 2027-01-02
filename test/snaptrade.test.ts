@@ -57,6 +57,13 @@ test('a bond stands there as a number, or an unknown kind passes for a known one
   );
 });
 
+test('the total of an account is missing, or without a currency', () => {
+  const of = (total: { amount?: number; currency?: string } | null) =>
+    readAccount({ ...answers, details: { ...details, balance: { total } } }, account).total;
+  assert.deepEqual(of({ amount: 70, currency: 'CAD' }), { amount: 70, currency: 'CAD' });
+  for (const unsure of [null, {}, { amount: 70 }, { currency: 'CAD' }]) assert.equal(of(unsure), null);
+});
+
 test('a share class holding and purchase use the same collector symbol regardless of currency or exchange', () => {
   const share = { ...instrument, symbol: 'ZQAA.U.TO', raw_symbol: 'ZQAA.U', currency: 'USD', exchange: 'NYSE' };
   const symbol = 'ZQAA-U.TO';

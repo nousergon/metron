@@ -27,7 +27,12 @@ function prices(folder: string, symbol: string, closes: number[]) {
   writeFileSync(join(folder, `portfolio/${symbol}.parquet`), new Uint8Array(bytes));
 }
 
-function statement(id: string, portfolio: string, day: string, { held = 3, value = 60, complete = true } = {}) {
+function statement(
+  id: string,
+  portfolio: string,
+  day: string,
+  { held = 3, value = 60, complete = true, total = 60 } = {},
+) {
   const at = { symbol: 'ZQA', currency: 'USD' };
   return JSON.stringify({
     type: 'statement',
@@ -36,6 +41,7 @@ function statement(id: string, portfolio: string, day: string, { held = 3, value
     account: { id, portfolio, name: `${id} Private Name`, taxType: null },
     holdings: { complete, rows: complete ? [{ ...at, quantity: held, cost: 30, value }] : [] },
     cash: [],
+    total: { currency: 'USD', amount: total },
     transactions: [{ ...at, key: 'ZQT1', date: '2029-12-03', kind: 'buy', quantity: 3, price: 10 }],
     openLots: { complete: false, rows: [] },
     closedLots: [],
@@ -78,13 +84,17 @@ test('an account is compared with the closes of another day, is not counted, or 
     return [status, stdout, stderr];
   }
 
-  const two = [statement('ZQ1', 'ZQMAIN', thursday), statement('ZQ2', 'ZQOTHER', friday, { held: 4, value: 120 })];
+  const two = [
+    statement('ZQ1', 'ZQMAIN', thursday),
+    statement('ZQ2', 'ZQOTHER', friday, { held: 4, value: 120, total: 150 }),
+  ];
   const counts = {
     accounts: 2,
     leftOut: 0,
     shares: { same: 1, different: 1, unknown: 0 },
     values: { same: 2, different: 0, unknown: 0 },
     costs: { same: 1, different: 0, unknown: 1 },
+    totals: { same: 1, different: 1, unknown: 0 },
   };
   assert.deepEqual(run(two), [0, `${JSON.stringify(counts)}\n`, '']);
   // The third account had a full list once, and its newest one is incomplete.

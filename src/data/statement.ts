@@ -21,13 +21,17 @@ export function isTaxType(value: unknown): value is TaxType {
   return value === null || taxTypes.includes(value as (typeof taxTypes)[number]);
 }
 
+type Cash = { currency: string; amount: number };
+
 export type Statement = {
   type: 'statement';
   source: string;
   day: string;
   account: { id: string; portfolio: string; name: string; taxType: TaxType };
   holdings: Snapshot<Holding>;
-  cash: { currency: string; amount: number }[] | null;
+  cash: Cash[] | null;
+  /** What the broker says that holdings and cash are worth together. */
+  total?: Cash | null;
   transactions: (Transaction & { key: string })[];
   openLots: Snapshot<OpenLot>;
   closedLots: ClosedLot[];
@@ -74,6 +78,11 @@ function finite(value: unknown, at: string): number {
 function amount(value: unknown, at: string): number | null {
   return value === null ? null : finite(value, at);
 }
+
+const cashOf: Reader<Cash> = (row, at) => ({
+  currency: text(row.currency, `${at}.currency`),
+  amount: finite(row.amount, `${at}.amount`),
+});
 
 function rows<T>(value: unknown, list: string, read: Reader<T>): T[] {
   if (!Array.isArray(value)) throw new Error(`${list} must be an array`);
@@ -230,13 +239,8 @@ export function readLine(value: unknown): Statement | Evening | Cost {
       taxType,
     },
     holdings: holdings(row.holdings),
-    cash:
-      row.cash === null
-        ? null
-        : rows(row.cash, 'cash', (item, at) => ({
-            currency: text(item.currency, `${at}.currency`),
-            amount: finite(item.amount, `${at}.amount`),
-          })),
+    cash: row.cash === null ? null : rows(row.cash, 'cash', cashOf),
+    total: row.total == null ? null : cashOf(record(row.total, 'total'), 'total'),
     transactions: transactions(row.transactions, id),
     openLots: { complete: openLots.complete, rows: openLots.rows.filter((row) => row.quantity !== 0) },
     closedLots: keyed(row.closedLots, 'closedLots', (item, at) => ({
