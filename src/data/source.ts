@@ -39,7 +39,9 @@ export async function source(stored: readonly StoredAccount[], { market, now }: 
   const accounts = named(stored);
   const of = <T>(rows: (one: StoredAccount) => readonly T[] | undefined) =>
     accounts.flatMap(([account, one]) => (rows(one) ?? []).map((row) => ({ ...row, account })));
-  const transactions = of(({ statement }) => statement?.transactions);
+  // Each account has its own in order. The pages take them all as one list, oldest first.
+  const inOrder = <T extends { date: string }>(rows: T[]) => rows.sort((a, b) => a.date.localeCompare(b.date));
+  const transactions = inOrder(of(({ statement }) => statement?.transactions));
   const held = of(({ statement }) => statement?.holdings.rows);
   const traded = transactions.flatMap((one) => ('quantity' in one ? [one] : []));
   const lots = stored.flatMap(({ statement }) => [
@@ -86,7 +88,7 @@ export async function source(stored: readonly StoredAccount[], { market, now }: 
       ]),
     ),
     transactions,
-    counted: of(({ counted }) => counted),
+    counted: inOrder(of(({ counted }) => counted)),
     ratesByDay: record(rates.map(([currency, closes]) => [currency, record(closes)])),
     taxTypes: record(accounts.map(([name, { account }]) => [name, account.taxType])),
     holdings: held.map(({ value, ...holding }) => {

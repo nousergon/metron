@@ -170,6 +170,21 @@ test('an index fund held in another currency lends its price to the dollar row o
   same(funds.find(({ name }) => name === 'DIA')?.price, { value: null });
 });
 
+test('a list of transactions goes back in time where the next account begins', async (t) => {
+  const paid = { account: 'ZQ1', kind: 'deposit', currency: 'USD', amount: 5 } as const;
+  const stored = ['ZQ1', 'ZQ2'].map((id) => {
+    const rows = ['2030-01-02', '2030-01-03'].map((date) => ({ ...paid, key: `${id} ${date}`, date }));
+    return { ...account(id, id, [], rows), counted: rows };
+  });
+  const { portfolio } = await source(stored, { market: market(t), now });
+  const order = ['ZQ1 2030-01-02', 'ZQ2 2030-01-02', 'ZQ1 2030-01-03', 'ZQ2 2030-01-03'];
+  for (const list of [portfolio.transactions, portfolio.counted])
+    same(
+      list,
+      order.map((key) => ({ key })),
+    );
+});
+
 test('the file of a symbol that nobody holds keeps the portfolio from loading', async (t) => {
   const folder = market(t);
   const quote = { last: 60, at: now, day: '2030-01-04', previous: 50, previous_day: days[1], currency: 'USD' };
