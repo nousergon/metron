@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 import { choose } from '../src/core/choice.ts';
 import type { NamedFigure } from '../src/core/compare.ts';
@@ -14,6 +12,7 @@ import { stockGroups } from '../src/features/holdings/groups/list.ts';
 import { features } from '../src/features/list.ts';
 import { figures } from '../src/jobs/figures.ts';
 import type { Figure } from '../src/parts/table.tsx';
+import { reading } from './command.ts';
 
 // What `source` gives without a time.
 const evening = {
@@ -165,31 +164,8 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
     { ...other, holdings: { complete: true, rows: [] } },
     { type: 'evening', account: 'ZQ2', day: days[1], value: 0, cost: 0, cash: 20, shares: {} },
   ];
-  // Start the real entry point with PGlite replacing only the connection factory. It refuses whatever writes.
-  const resolve = (path: string) => JSON.stringify(new URL(path, import.meta.url).href);
-  const source = `import { PGlite } from ${JSON.stringify(import.meta.resolve('@electric-sql/pglite'))};
-    import { takeIn } from ${resolve('../src/store/take-in.ts')};
-    import { upgrade } from ${resolve('../src/store/upgrade.ts')};
-    import { parsers } from ${resolve('../src/store/db.ts?real')};
-    export async function open() {
-      const db = new PGlite({ parsers });
-      await upgrade(db);
-      await takeIn(db, ${JSON.stringify(input.map((one) => JSON.stringify(one)).join('\n'))});
-      await db.exec('set default_transaction_read_only = on');
-      return { query: db.query.bind(db), end: () => db.close() };
-    }`;
-  const hook = `import { registerHooks } from 'node:module';
-    registerHooks({ load(url, context, next) {
-      if (url === ${resolve('../src/store/db.ts')}) return { format: 'module', shortCircuit: true, source: ${JSON.stringify(source)} };
-      return next(url, context);
-    } });`;
-  const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url));
-  const args = ['--import', `data:text/javascript,${encodeURIComponent(hook)}`, entry, 'figures'];
-  const run = (...options: string[]) =>
-    spawnSync(process.execPath, [...args, '--market', folder, ...options], {
-      encoding: 'utf8',
-      env: { ...process.env, METRON_DATABASE_URL: 'ZQTEST' },
-    });
+  const command = reading('figures', input);
+  const run = (...options: string[]) => command('--market', folder, ...options);
   const { status, stdout, stderr } = run('--portfolio', 'ZQMAIN');
   const lines: NamedFigure[] = stdout
     .trimEnd()

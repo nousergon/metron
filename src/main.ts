@@ -3,6 +3,7 @@ import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
+import { countAgainstBroker } from './jobs/against-broker.ts';
 import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
@@ -15,6 +16,7 @@ import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
 const needs = {
+  'against-broker': 'market',
   compare: 'market,portfolio',
   evening: 'market',
   explain: 'from,name,reason',
@@ -58,7 +60,7 @@ try {
   const db = await open(url);
   let lines: object[];
   try {
-    if (command !== 'figures' && command !== 'streak') {
+    if (!['against-broker', 'figures', 'streak'].includes(command)) {
       at = 'database upgrade';
       if ((await upgrade(db)).unknown.length) throw new Error();
     }
@@ -82,6 +84,9 @@ try {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);
       lines = [{ ...counts, milliseconds, peakMb: resourceUsage().maxRSS / 1024 }];
+    } else if (command === 'against-broker') {
+      at = 'comparing';
+      lines = [await countAgainstBroker(db, market)];
     } else if (command === 'streak') {
       at = 'counting';
       lines = [await countStreak(db, { market, portfolio })];
