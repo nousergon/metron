@@ -63,13 +63,15 @@ export function calculate(
     });
   }
 
+  // The prices and the evenings can both lag the actual market date.
+  const chosen = byAccountRows(holdings, history, freshness);
+  const valued = chosen.filter((one) => one.sharesKnown);
+  const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
   if (holdings.length === 0) {
-    return { status, funds: marketFunds([]), sections: [], total: null, returns: [], movers: null };
+    return { status, unknown, funds: marketFunds([]), sections: [], total: null, returns: [], movers: null };
   }
 
-  // The prices and the evenings can both lag the actual market date.
-  const valued = byAccountRows(holdings, history, freshness);
-  const accounts = new Set(valued.map((one) => one.account));
+  const accounts = new Set(chosen.map((one) => one.account));
   const { recorded = history.accounts } = history;
   let previousTotal: number | null = 0;
   let sections = valued.map(({ account, rows, stale }) => {
@@ -130,10 +132,12 @@ export function calculate(
         today,
       });
     }
-    row.weight = weight(row, total);
+    row.weight = unknown.length ? figure(null, 'The shares of an account are unknown.') : weight(row, total);
   }
   return {
     status,
+    /** The accounts that nothing here counts, except the returns, which come from the evenings. */
+    unknown,
     funds: marketFunds(symbols),
     sections,
     total,

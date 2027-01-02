@@ -93,7 +93,9 @@ export function valuation(
       const sharesDay = own(freshness?.sharesAsOf, account);
       const stale =
         isDay(sharesDay) && staleThrough && sharesDay < staleThrough ? `Stale shares as of ${sharesDay}` : undefined;
-      return { account, rows, stale };
+      // Only a complete list, which has a day, says that an account holds nothing.
+      const sharesKnown = held.length > 0 || freshness === undefined || sharesDay !== undefined;
+      return { account, rows, stale, sharesKnown };
     });
   }
   return { today, securityRows, byAccountRows };

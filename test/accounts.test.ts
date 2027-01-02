@@ -1,10 +1,33 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import { buildSync } from 'esbuild';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
 import { sample } from '../src/data/sample.ts';
 import { calculate } from '../src/features/accounts/calculate.ts';
+import { calculate as holding } from '../src/features/holding/calculate.ts';
 import { calculate as calculateHoldings } from '../src/features/holdings/calculate.ts';
 import { same } from './same.ts';
+
+// Next loads JSX and CSS in production; bundle the page for Node as in holdings.test.ts.
+const bundle = buildSync({
+  entryPoints: ['src/features/holdings/page.tsx'],
+  bundle: true,
+  packages: 'external',
+  platform: 'node',
+  jsx: 'automatic',
+  loader: { '.css': 'empty' },
+  write: false,
+}).outputFiles[0]?.text;
+assert.ok(bundle);
+const load = createRequire(import.meta.url);
+const module = { exports: {} };
+new Function('module', 'require', bundle)(module, (name: string) =>
+  name === 'next/navigation' ? { useRouter: () => ({}) } : load(name),
+);
+const { default: Holdings } = module.exports as typeof import('../src/features/holdings/page.tsx');
 
 function data(names = Object.keys(sample.portfolio.taxTypes)) {
   const { holdings, portfolio, history } = choose(sample.portfolio, names);
@@ -80,6 +103,36 @@ test('an account without holdings is worth its cash only if a complete list said
   assert.deepEqual(accounts[2]?.together, { value: null, reason: 'Shares unavailable.' });
   assert.ok(typeof total?.together === 'object');
   assert.equal(total.together.reason, 'Omitted: ZQ3.');
+});
+
+test('an account of unknown shares counts as empty on the holdings page or the page of a holding', () => {
+  const input = data();
+  const holdings = input.holdings.filter(({ account }) => account !== 'ZQ2');
+  const { ZQ2: _, ...sharesAsOf } = input.freshness.sharesAsOf;
+  const some = { ...input, holdings, freshness: { ...input.freshness, sharesAsOf } };
+  const without = { ...data(['ZQ1', 'ZQ3']), holdings };
+  for (const mode of ['account', 'symbol', 'kind'] as const) {
+    const { unknown, ...result } = calculateHoldings(some, mode);
+    assert.deepEqual(unknown, ['ZQ2']);
+    const known = calculateHoldings(without, mode);
+    // Nobody can say which share of everything the known holdings are.
+    assert.equal(typeof known.total?.weight, 'number');
+    assert.ok(typeof result.total?.weight === 'object' && result.total.weight.value === null);
+    const sums = ({ total, sections, movers }: Omit<typeof known, 'unknown'>) =>
+      JSON.parse(JSON.stringify({ total, sections, movers }, (key, value) => (key === 'weight' ? undefined : value)));
+    assert.deepEqual(sums(result), sums(known));
+  }
+  const counted = calculate(some).total?.together;
+  assert.ok(typeof counted === 'object');
+  assert.equal(calculateHoldings(some).total?.value, counted.value);
+  const held = holding(some, { symbol: 'ZQA' })?.position?.weight;
+  assert.ok(typeof held === 'object' && held.value === null);
+
+  const alone = { ...some, holdings: [], history: data(['ZQ2']).history };
+  assert.deepEqual([calculateHoldings(alone).unknown, calculateHoldings(alone).total], [['ZQ2'], null]);
+  const html = renderToStaticMarkup(createElement(Holdings, { ...alone, query: {} }));
+  assert.match(html, /Nobody knows yet what ZQ2 holds/);
+  assert.doesNotMatch(html, /No holdings/);
 });
 
 test('an account named constructor is worth nothing, though nobody knows what it holds', () => {

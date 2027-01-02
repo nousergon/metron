@@ -93,7 +93,8 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
     { ...account('ZQ3', 'ZQ Two', []), statement: null, holdingsDay: null, evenings: [] },
   ];
   const data: Data = await source(stored, { market: market(t), now });
-  const { sections } = calculate(data);
+  const { sections, unknown } = calculate(data);
+  assert.deepEqual(unknown, ['ZQ Two 2']);
   same(
     sections.map(({ heading, rows }) => [heading.name, rows.map(({ name, value }) => [name, value])]),
     [
@@ -114,7 +115,6 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
           ['Cash', 20],
         ],
       ],
-      ['ZQ Two 2', [['Cash', { value: null }]]],
     ],
   );
   same(sections[0]?.rows[1], { description: 'ZQ Fund', kind: 'fund', note: 'Broker price' });

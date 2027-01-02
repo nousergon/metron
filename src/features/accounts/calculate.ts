@@ -23,11 +23,10 @@ function returnOf(span: PeriodResult | null) {
 export function calculate({ holdings, market, history, freshness, portfolio }: Omit<AccountsProps, 'query'>) {
   const taxTypes: Readonly<Record<string, string | null>> = portfolio.taxTypes;
   const { today, byAccountRows } = valuation(market, pricesNow(market));
-  const valued = byAccountRows(holdings, history, freshness).map(({ account, rows, stale }) => {
+  const valued = byAccountRows(holdings, history, freshness).map(({ account, rows, stale, sharesKnown }) => {
     const held = rows.slice(0, -1);
     const cash = rows.at(-1)?.value ?? figure(null, 'Cash unavailable.');
-    // No holdings are worth nothing only if a complete list said so.
-    const empty = own(freshness.sharesAsOf, account) === undefined ? figure(null, 'Shares unavailable.') : 0;
+    const empty = sharesKnown ? 0 : figure(null, 'Shares unavailable.');
     const value = held.length ? sumFigure(held) : empty;
     const unknown = [cash, value].find((one) => amount(one) === null);
     return { account, rows, held, stale, cash, value, together: unknown ?? sumFigure(rows) };
