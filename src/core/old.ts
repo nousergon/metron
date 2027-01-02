@@ -43,13 +43,12 @@ type Input = {
 };
 
 /**
- * What is old enough to say so on every page. `prices` has the newest day with closes if they have stopped, and no day
- * if there are none. Then nobody can tell how old the rest is.
+ * What is old enough to say so on every page. `prices` is the newest day in the market's file if it has stopped. Without
+ * trading days nobody can tell.
  */
 export function old({ today, tradingDays: list, sharesAsOf, evenings }: Input) {
   const days = until(list, today);
-  const newest = days.last ?? null;
-  const prices = newest === null || stopped(newest, today) ? { day: newest } : null;
+  const prices = days.last && stopped(days.last, today) ? days.last : null;
   // Today's evening comes after its close, so only an earlier day can be missed.
   const closed = tradingDays(list.filter((day) => day < today)).last;
   if (!closed) return { prices, evening: null, accounts: [] };

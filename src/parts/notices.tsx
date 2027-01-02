@@ -21,15 +21,12 @@ export function Notices({ now, freshness, accounts }: Input) {
   });
   return (
     <div role="status">
-      {prices &&
-        (prices.day ? (
-          <p>
-            The newest closing prices are of <time>{prices.day}</time>. Without a newer quote, values and changes of the
-            day are of that day.
-          </p>
-        ) : (
-          <p>No prices of the market could be read.</p>
-        ))}
+      {prices && (
+        <p>
+          The prices of the index end on <time>{prices}</time>. Other prices, values and changes of the day can be as
+          old.
+        </p>
+      )}
       {evening && (
         <p>
           The last evening is of <time>{evening.last}</time>; the last closed day was <time>{evening.closed}</time>.

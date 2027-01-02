@@ -25,7 +25,7 @@ export default async function Page({
   const jar = await cookies();
   const query = withLast(`/${name}`, await searchParams, (field) => jar.get(field)?.value);
   const { accounts, symbol, portfolio: wanted, ...others } = query;
-  const { data: all, isSample, ...names } = await current(process.env, wanted);
+  const { data: all, withoutPrices, isSample, ...names } = await current(process.env, wanted);
   const choices = <Portfolios {...names} query={others} />;
   if (!all) {
     return (
@@ -35,7 +35,7 @@ export default async function Page({
           {choices}
         </header>
         <main>
-          <p>The portfolio could not be read.</p>
+          <p>{withoutPrices ? 'No prices of the market could be read.' : 'The portfolio could not be read.'}</p>
         </main>
       </>
     );

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sample } from '../data/sample.ts';
-import { source } from '../data/source.ts';
+import { PricesError, source } from '../data/source.ts';
 import { type Db, open } from '../store/db.ts';
 import { load } from '../store/portfolio.ts';
 
@@ -35,13 +35,14 @@ async function read(settings: Settings, portfolio: string | undefined, connect: 
 
 /**
  * What the pages show: the sample without a database, else the stored portfolio that is wanted, or the first one if
- * the settings don't name it. Without `data` it can't be read.
+ * the settings don't name it. Without `data` it can't be read, and `withoutPrices` says if that is for want of prices.
  */
 export async function current(settings: Settings, wanted?: unknown, connect: Connect = (url) => open(url, 10_000)) {
   // Set but empty is a mistake in the settings, and must not show the sample as somebody's own.
   if (settings.METRON_DATABASE_URL === undefined) {
     return {
       data: { ...sample, follows: readFollows(undefined) },
+      withoutPrices: false,
       isSample: true,
       portfolios: [],
       portfolio: undefined,
@@ -52,12 +53,15 @@ export async function current(settings: Settings, wanted?: unknown, connect: Con
   const portfolio = portfolios.find((name) => name === wanted) ?? portfolios[0];
   const started = performance.now();
   let setting: string | undefined;
+  let withoutPrices = false;
   const data = await read(settings, portfolio, connect).catch((error) => {
     // Any other error is dropped, because it can hold the address of the database.
     if (error instanceof WrongSetting) setting = error.message;
+    withoutPrices = error instanceof PricesError;
     return null;
   });
-  const log = { step: 'read portfolio', run: randomUUID(), outcome: data ? 'ok' : 'failed', setting };
+  const missing = withoutPrices ? 'prices of the index' : undefined;
+  const log = { step: 'read portfolio', run: randomUUID(), outcome: data ? 'ok' : 'failed', setting, missing };
   console.log(JSON.stringify({ ...log, milliseconds: Math.round(performance.now() - started) }));
-  return { data, isSample: false, portfolios, portfolio };
+  return { data, withoutPrices, isSample: false, portfolios, portfolio };
 }

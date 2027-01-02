@@ -37,6 +37,8 @@ function record<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
 }
 
 export class SnapshotError extends Error {}
+/** The index has no prices that can be read. Without them nobody knows the trading days. */
+export class PricesError extends Error {}
 
 /** An account as it was known in the evening of a day. What came later is left out. */
 function until(day: string, one: StoredAccount): StoredAccount {
@@ -65,10 +67,12 @@ export async function source(
   all: readonly StoredAccount[],
   { market, now, saved }: { market: string; now?: string; saved?: SavedQuotes | undefined },
 ) {
-  const indexFile = await history(market, index);
+  const indexFile = await history(market, index).catch((cause) => {
+    throw new PricesError('Unreadable prices of the index', { cause });
+  });
   const indexHistory = saved ? indexFile?.rows.filter(({ day }) => day < saved.day) : indexFile?.rows;
   const lastClose = indexHistory?.at(-1)?.day;
-  if (!indexHistory || !lastClose) throw new Error('Missing prices of the index');
+  if (!indexHistory || !lastClose) throw new PricesError('Missing prices of the index');
   const stored = now
     ? all
     : all.map((one) => {
