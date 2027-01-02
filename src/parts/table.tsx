@@ -104,7 +104,11 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   const columns = [label, ...figures];
   const { sort: chosen, folded } = readTableAddress(query);
   const sort = fixed ? undefined : chosen;
-  const sorted = sort && columns.find(({ key }) => key === sort.column);
+  // A column has the name of its group before its own only where several groups are shown. A sort outlasts that change.
+  const sorted =
+    sort &&
+    (columns.find(({ key }) => key === sort.column) ??
+      columns.find(({ key }) => key.endsWith(`-${sort.column}`) || sort.column.endsWith(`-${key}`)));
 
   function order(rows: readonly Row[]) {
     if (!sorted || !sort) return rows;
@@ -124,7 +128,7 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
   function sortLink({ key, title: text }: Column) {
     const title = text.replaceAll('-', '\u2011');
     if (fixed) return title;
-    const active = sort?.column === key ? sort.direction : undefined;
+    const active = sorted?.key === key ? sort?.direction : undefined;
     const href = writeTableAddress(query, { sort: { column: key, direction: active === 'asc' ? 'desc' : 'asc' } });
     return (
       <a href={href}>

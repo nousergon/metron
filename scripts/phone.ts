@@ -94,7 +94,8 @@ async function check(browser: Browser) {
     await using page = await phone(browser);
     const origin = `http://${hostname}:${port}`;
     const home = `${origin}${process.env.METRON_BASE_PATH || '/'}`;
-    const addresses = new Set([home]);
+    // Only a wide screen has links to several groups of columns, but such an address can be opened on a phone.
+    const addresses = new Set([home, `${home}?group=all`, `${home}?group=today&group=valuation`]);
     for (const url of addresses) {
       const { failures, links } = await measure(page, url).catch(() => ({
         failures: ['page measurement failed'],

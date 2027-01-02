@@ -979,6 +979,17 @@ test('a second group of columns replaces the first, or the last one can be taken
   assert.deepEqual([alone.group, heads(alone)], ['valuation', []]);
   assert.equal(shown(alone, 'Valuation').group, 'valuation');
   assert.equal(choice(wide({ group: 'all' }), 'Trading').group, 'trading');
+  // The column that was sorted is still the sorted one, with a second group and without it.
+  const arrow = (query: Query) =>
+    [...render(sample, query).matchAll(/<th[^>]* aria-sort="ascending"[^>]*><a [^>]*>([^<]+)/g)].map(
+      ([, name]) => name,
+    );
+  const byDay = { group: 'today', sort: 'day', direction: 'asc' };
+  assert.deepEqual(arrow(byDay), ['Day ($)']);
+  assert.deepEqual(arrow(choice(wide(byDay), 'Valuation')), ['Day ($)']);
+  assert.deepEqual(arrow(shown({ ...byDay, group: ['today', 'valuation'], sort: 'Today-day' }, 'Valuation')), [
+    'Day ($)',
+  ]);
   // Where there is room for one, a click replaces the others.
   const narrow = render(sample, both).match(/<nav aria-label="Columns" class="choices phone-only">.*?<\/nav>/)?.[0];
   assert.equal(choice(narrow ?? '', 'Trading').group, 'trading');
