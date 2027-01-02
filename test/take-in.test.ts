@@ -103,7 +103,7 @@ test('incomplete snapshots keep their previous rows and days; complete empty sna
     ],
     'incomplete statement flags, snapshot days or unknown cash',
   );
-  assert.equal((await takeIn(db, lines({ ...partial, holdings: empty, openLots: empty }))).incomplete, 0);
+  assert.equal((await takeIn(db, lines({ ...partial, holdings: empty, openLots: empty }))).incomplete, 1);
   assert.equal((await db.query('select * from holding')).rows.length, 0);
   assert.equal((await db.query('select * from lot where closed is null')).rows.length, 0);
   assert.equal((await db.query('select * from lot where closed is not null')).rows.length, 1);
@@ -112,6 +112,32 @@ test('incomplete snapshots keep their previous rows and days; complete empty sna
     [{ holdings_day: partial.day, lots_day: partial.day, holdings_complete: true, lots_complete: true, cash: null }],
     'empty complete snapshots must advance their days',
   );
+});
+
+test('a later statement of the same day that lacks a part erases it, or mixes the parts of two statements', async (t) => {
+  const db = await database(t);
+  await takeIn(db, lines(statement));
+  const before = (await snapshot(db)).slice(0, 4);
+  const other = { complete: true, rows: [{ ...position, quantity: 3, value: 35 }] };
+  for (const lacking of [{ cash: null }, { openLots: incomplete }, { holdings: incomplete, cash: [] }]) {
+    const later = { ...statement, holdings: other, ...lacking };
+    assert.equal((await takeIn(db, lines(later))).incomplete, 0);
+    equal((await snapshot(db)).slice(0, 4), before, 'a part of the statement changed');
+  }
+  await takeIn(db, lines({ ...statement, holdings: other }));
+  assert.deepEqual((await db.query('select quantity from holding')).rows, [{ quantity: 3 }]);
+});
+
+test('an account counts as complete though the cash or another part of what is stored is unknown', async (t) => {
+  const db = await database(t);
+  for (const lacking of [{ cash: null }, { openLots: incomplete }, { holdings: incomplete }]) {
+    const first = { ...statement, account: { ...account, id: `ZQ-${Object.keys(lacking)}` }, ...lacking };
+    assert.equal((await takeIn(db, lines(first))).incomplete, 1);
+    // It has what the first lacks and lacks what the first has, so the first stays.
+    const other = 'cash' in lacking ? { openLots: incomplete } : { cash: null };
+    assert.equal((await takeIn(db, lines({ ...first, ...statement, account: first.account, ...other }))).incomplete, 1);
+    assert.equal((await takeIn(db, lines({ ...statement, account: first.account }))).incomplete, 0);
+  }
 });
 
 test('a wrong middle line, including an older statement with an unknown source, rolls back the run', async (t) => {
