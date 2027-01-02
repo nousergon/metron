@@ -3,7 +3,7 @@ import { figure } from '../../parts/figures.ts';
 import { Table } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
 import type { OpenLotInDollars } from '../../tax/open-lots.ts';
-import { calculate, type SoldInYear, transactionPage, type Year } from './calculate.ts';
+import { calculate, noOpenGains, type SoldInYear, transactionPage, type Year } from './calculate.ts';
 import type { TaxProps } from './feature.ts';
 import { IfSold } from './if-sold.tsx';
 
@@ -135,7 +135,6 @@ function Sold({ sold, query }: { sold: SoldInYear[] } & Pick<TaxProps, 'query'>)
 
 export default function Tax({ query, ...data }: TaxProps) {
   const { today, positions, withoutLots, years, sold, leftOut, transactions, open, incomplete } = calculate(data);
-  const omitted = open.withoutCost + open.withoutPrice + open.withoutRate;
   const gains = [
     { name: 'Total', gain: open.total },
     { name: 'Short-term', gain: open.shortTerm },
@@ -188,22 +187,21 @@ export default function Tax({ query, ...data }: TaxProps) {
       <h2>Open gains</h2>
       {incomplete.length > 0 && (
         <p>
-          Incomplete transaction history for{' '}
-          {incomplete.map(({ symbol, account }) => `${symbol} (${account})`).join(', ')}.
+          Incomplete lot history for {incomplete.map(({ symbol, account }) => `${symbol} (${account})`).join(', ')}.
         </p>
       )}
-      {omitted > 0 && (
+      {open.omitted > 0 && (
         <p>
-          Left out of the totals: {omitted} {omitted === 1 ? 'lot' : 'lots'}. Missing cost: {open.withoutCost}. Missing
-          price: {open.withoutPrice}. Missing exchange rate: {open.withoutRate}.
+          Left out of the totals: {open.omitted} {open.omitted === 1 ? 'lot' : 'lots'}. Missing cost: {open.withoutCost}
+          . Missing price: {open.withoutPrice}. Missing exchange rate: {open.withoutRate}.
         </p>
       )}
       <Table
         fixed
         query={query}
-        sections={open.lots.length > omitted ? [{ rows: gains }] : []}
+        sections={open.known ? [{ rows: gains }] : []}
         total={null}
-        empty="No open gains could be calculated."
+        empty={noOpenGains}
         columns={[
           { key: 'name', title: 'Category', get: (row) => row.name },
           { key: 'gain', title: 'Amount', format: 'signed dollars', get: (row) => row.gain },

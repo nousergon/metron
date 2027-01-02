@@ -21,6 +21,8 @@ export type OpenInDollarsInput = {
   ratesByDay: RatesByDay;
   day: string;
   withoutHistory: readonly WithoutHistory[];
+  /** With it, only a lot that is held in its own currency has a price: another listing has another one. */
+  held?: readonly { account: string; symbol: string; currency: string }[];
 };
 
 export type OpenLotInDollars = {
@@ -57,6 +59,7 @@ export function openInDollars({
   ratesByDay,
   day,
   withoutHistory,
+  held,
 }: OpenInDollarsInput): OpenInDollars {
   const taxable = new Set(taxableAccounts);
   const leftOut = new Set<string>();
@@ -70,7 +73,10 @@ export function openInDollars({
       leftOut.add(lot.account);
       continue;
     }
-    const price = Object.hasOwn(prices, lot.symbol) ? prices[lot.symbol] : undefined;
+    const listed =
+      held === undefined ||
+      held.some((one) => one.account === lot.account && one.symbol === lot.symbol && one.currency === lot.currency);
+    const price = listed && Object.hasOwn(prices, lot.symbol) ? prices[lot.symbol] : undefined;
     const costRate =
       lot.acquired === null ? (lot.currency === 'USD' ? 1 : null) : rateOn(ratesByDay, lot.currency, lot.acquired);
     const valueRate = rateOn(ratesByDay, lot.currency, day);

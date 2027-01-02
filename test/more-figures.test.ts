@@ -5,7 +5,7 @@ import { buildSync } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
-import { sample } from '../src/data/sample.ts';
+import { ownLots, sample } from '../src/data/sample.ts';
 import { features } from '../src/features/list.ts';
 import { calculate } from '../src/features/performance/calculate.ts';
 import { calculate as tax } from '../src/features/tax/calculate.ts';
@@ -92,8 +92,12 @@ test('income of a year is under another name, or an account that is not taxable 
   const taxable = Object.entries(sample.portfolio.taxTypes).flatMap(([name, type]) => (type === 'taxable' ? name : []));
   for (const account of [null, ...taxable]) {
     const { portfolio } = choose(sample.portfolio, account === null ? [] : [account], 'taxable');
-    const { years, leftOut } = tax({ ...sample, portfolio });
+    const { years, leftOut, open } = tax({ ...sample, portfolio });
     assert.ok(years.length > 0);
+    assert.deepEqual(
+      ['short-term', 'long-term', 'losses'].map((name) => take(`${account ?? 'all'} tax.${name}`).value),
+      [open.shortTerm, open.longTerm, open.losses],
+    );
     assert.equal(take(`${account ?? 'all'} income.left-out`).value, leftOut);
     for (const row of years) {
       const of = (name: string) => take(`${account ?? 'all'} income.${name} ${row.year}`).value;
@@ -108,6 +112,14 @@ test('income of a year is under another name, or an account that is not taxable 
 
 test('a year whose only sale has no known cost disappears without a word', () => {
   const sale = { account: 'ZQ1', kind: 'sell', date: '2029-02-01', symbol: 'ZQA', quantity: 1, price: 50 } as const;
-  const { portfolio } = choose({ ...sample.portfolio, transactions: [{ ...sale, currency: 'USD' }] }, [], 'taxable');
-  assert.deepEqual(income({ ...sample, portfolio }), [{ name: 'income.left-out', subject: null, value: 1 }]);
+  const transactions = [{ ...sale, currency: 'USD' }];
+  const lots = ownLots(['ZQ1'], transactions);
+  const { portfolio } = choose({ ...sample.portfolio, transactions, lots }, [], 'taxable');
+  const unknown = { subject: null, value: null, reason: 'No open gains could be calculated.' };
+  assert.deepEqual(income({ ...sample, portfolio }), [
+    { name: 'tax.short-term', ...unknown },
+    { name: 'tax.long-term', ...unknown },
+    { name: 'tax.losses', ...unknown },
+    { name: 'income.left-out', subject: null, value: 1 },
+  ]);
 });
