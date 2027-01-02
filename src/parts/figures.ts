@@ -38,6 +38,9 @@ export function column(
   return { key, title, format, get, ...options };
 }
 
+/** The number of a figure, without the reason for what it lacks. */
+export const amount = (value: Figure) => (typeof value === 'number' ? value : value.value);
+
 export const zeroCost = 'Cost is zero.';
 
 export function figure(value: number | null | undefined, unavailable: string, partial?: string): Figure {

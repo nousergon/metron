@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { adds, type Sum } from '../src/core/adds.ts';
+import { choose } from '../src/core/choice.ts';
+import { sample } from '../src/data/sample.ts';
+import { features } from '../src/features/list.ts';
+
+test('a wrong sum is right, a right one is wrong, or one with an unknown part is either', () => {
+  const sum = (total: number | null, ...parts: (number | null)[]) => adds({ name: 'one', total, parts });
+  assert.equal(sum(50, 20, 30), 'right');
+  assert.equal(sum(50.004, 20, 30), 'right');
+  assert.equal(sum(50.01, 20, 30), 'wrong');
+  assert.equal(sum(20, 20, null), 'unknown');
+  assert.equal(sum(null, 20), 'unknown');
+  assert.equal(sum(NaN, 20), 'unknown');
+  assert.equal(sum(20), 'wrong');
+});
+
+test('the parts of a page are not its total, a page states none, or a part that is $1 off goes unseen', async () => {
+  const names = Object.keys(sample.portfolio.accounts);
+  for (const { name, accounts, adds: load } of features) {
+    if (!load) continue;
+    const { default: sums } = await load();
+    const stated: Sum[] = [];
+    for (const account of [null, ...names]) {
+      const choice = choose(sample.portfolio, account === null ? [] : [account], accounts);
+      if (account !== null && !choice.selected.length) continue;
+      const { holdings, portfolio, history } = choice;
+      stated.push(...sums({ ...sample, holdings, portfolio, history }));
+    }
+    const results = stated.map(adds);
+    assert.ok(results.includes('right'), `${name} states no sum that is right`);
+    assert.ok(!results.includes('wrong'), `${name}: ${stated[results.indexOf('wrong')]?.name}`);
+    for (const [i, one] of stated.entries()) {
+      if (results[i] !== 'right') continue;
+      const off = stated.with(i, { ...one, parts: one.parts.with(0, (one.parts[0] ?? 0) + 1) });
+      assert.deepEqual(off.map(adds), results.with(i, 'wrong'));
+    }
+  }
+});
