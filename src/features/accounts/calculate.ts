@@ -1,10 +1,9 @@
 import { pricesNow } from '../../core/prices-now.ts';
 import type { PeriodResult } from '../../core/results.ts';
 import { own } from '../../core/values.ts';
-import { figure, type Row, sumFigure } from '../../parts/figures.ts';
+import { amount, figure, type Row, sumFigure } from '../../parts/figures.ts';
 import { heading, valuation } from '../../parts/positions.ts';
 import { incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
-import type { Figure } from '../../parts/table.tsx';
 import { day } from '../../parts/today.ts';
 import type { AccountsProps } from './feature.ts';
 
@@ -13,8 +12,6 @@ const taxWords: Readonly<Record<string, string>> = {
   deferred: 'Tax-deferred',
   free: 'Tax-free',
 };
-
-const amount = (value: Figure) => (typeof value === 'number' ? value : value.value);
 
 function returnOf(span: PeriodResult | null) {
   return figure(span?.afterCosts, span?.reason ?? incompleteHistory);
