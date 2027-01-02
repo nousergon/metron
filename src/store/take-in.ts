@@ -1,4 +1,4 @@
-import { type Evening, readLine, type Statement } from '../data/statement.ts';
+import { type Cost, type Evening, readLine, type Statement } from '../data/statement.ts';
 import type { Db } from './db.ts';
 
 type Counts = {
@@ -6,6 +6,7 @@ type Counts = {
   transactions: number;
   lots: number;
   evenings: number;
+  costs: number;
   differed: number;
   incomplete: number;
 };
@@ -94,6 +95,18 @@ async function takeStatement(db: Db, statement: Statement, counts: Counts) {
   }
   for (const transaction of statement.transactions) {
     const { key, date, currency, kind } = transaction;
+    if (kind === 'transfer-in' && typeof transaction.costPerShare === 'number') {
+      // A broker can learn the cost of shares after they arrived. It fills what the stored transfer lacks, if it is the
+      // same one, and replaces nothing.
+      const { symbol, quantity, costPerShare, acquired = null } = transaction;
+      await db.query(
+        `update "transaction" set cost_per_share = $3, cost_per_share_explicit_null = false,
+           acquired = coalesce(acquired, $4)
+         where (account, key) = ($1, $2) and cost_per_share is null
+           and (kind, currency, symbol, date, quantity) = ('transfer-in', $5, $6, $7, $8)`,
+        [id, key, costPerShare, acquired, currency, symbol, date, quantity],
+      );
+    }
     const result = await addHistory(db, '"transaction"', {
       account: id,
       key,
@@ -134,6 +147,19 @@ async function takeEvening(db: Db, row: Evening) {
   return rows.length;
 }
 
+async function takeCost(db: Db, { account, symbol, date, acquired, costPerShare }: Cost) {
+  const { rows } = await db.query(
+    `insert into entered_cost (account, symbol, date, acquired, cost_per_share) values ($1, $2, $3, $4, $5)
+     on conflict (account, symbol, date) do update
+       set acquired = excluded.acquired, cost_per_share = excluded.cost_per_share
+       where (entered_cost.acquired, entered_cost.cost_per_share)
+         is distinct from (excluded.acquired, excluded.cost_per_share)
+     returning 1`,
+    [account, symbol, date, acquired, costPerShare],
+  );
+  return rows.length;
+}
+
 export class TakeInError extends Error {}
 
 const lock = "hashtext('metron.take-in')";
@@ -159,9 +185,10 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
   if (!input) throw new TakeInError('Error: take-in empty input');
   const lines = input.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
-  const counts = { accounts: 0, transactions: 0, lots: 0, evenings: 0, differed: 0, incomplete: 0 };
+  const counts = { accounts: 0, transactions: 0, lots: 0, evenings: 0, costs: 0, differed: 0, incomplete: 0 };
   const accounts = new Map<string, boolean>();
   const evenings: { line: number; row: Evening }[] = [];
+  const costs = new Map<string, { line: number; row: Cost }>();
   let at = 'starting transaction';
   try {
     await db.query('begin isolation level read committed');
@@ -170,12 +197,18 @@ export async function takeIn(db: Db, input: string): Promise<Counts> {
       at = `line ${index + 1}`;
       const row = readLine(JSON.parse(text));
       if (row.type === 'statement') accounts.set(row.account.id, await takeStatement(db, row, counts));
-      else evenings.push({ line: index + 1, row });
+      else if (row.type === 'evening') evenings.push({ line: index + 1, row });
+      // The last line for a transfer counts, so that one row is never changed twice.
+      else costs.set(JSON.stringify([row.account, row.symbol, row.date]), { line: index + 1, row });
     }
-    // An evening can precede the statement that introduces its account in the same input.
+    // An evening or a cost can precede the statement that introduces its account in the same input.
     for (const { line, row } of evenings) {
       at = `line ${line}`;
       counts.evenings += await takeEvening(db, row);
+    }
+    for (const { line, row } of costs.values()) {
+      at = `line ${line}`;
+      counts.costs += await takeCost(db, row);
     }
     counts.accounts = accounts.size;
     for (const incomplete of accounts.values()) counts.incomplete += Number(incomplete);

@@ -57,14 +57,19 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
     const holdings = await rows<Of<Record<string, unknown>>>(
       `select account, symbol, quantity, cost, currency, value from holding where ${ours} order by symbol`,
     );
+    // What the owner entered stands in only for a cost that the broker didn't give.
     // The order within a day isn't stored. A split comes before the trades of its day, and shares arrive before they
     // leave, so that what was bought and sold on one day is there to be sold.
     const transactions = await rows<Of<StoredTransaction>>(
-      `select account, key, date, currency, kind, symbol, quantity, price, amount, fees, ratio,
-         cost_per_share as "costPerShare", cost_per_share_explicit_null, market_value as "marketValue", acquired,
+      `select own.account, key, own.date, currency, kind, own.symbol, quantity, price, amount, fees, ratio,
+         coalesce(own.cost_per_share, entered.cost_per_share) as "costPerShare",
+         cost_per_share_explicit_null and entered.cost_per_share is null as cost_per_share_explicit_null,
+         market_value as "marketValue", coalesce(own.acquired, entered.acquired) as acquired,
          to_amount as "toAmount", to_currency as "toCurrency", counted_on
-       from "transaction" where ${ours}
-       order by date, kind <> 'split', kind in ('sell', 'transfer-out'), key`,
+       from (select * from "transaction" where ${ours}) own left join entered_cost entered
+         on kind = 'transfer-in' and own.cost_per_share is null
+           and (entered.account, entered.symbol, entered.date) = (own.account, own.symbol, own.date)
+       order by own.date, kind <> 'split', kind in ('sell', 'transfer-out'), key`,
     );
     const open = await rows<Of<Record<string, unknown>>>(
       `select account, symbol, acquired, quantity, cost, currency from lot
