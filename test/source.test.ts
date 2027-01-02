@@ -132,7 +132,8 @@ test("a broker's name replaces that of the price file, or a kind on which broker
   const bond = { name: 'ZQ Bank 5% 2035', kind: 'bond' as const, value: 5 };
   const stored = [
     account('ZQ1', 'ZQ One', [row('ZQ 5/35', 1), row('ZQA', 1, bond), row('ZQTWO', 1, { ...bond, kind: 'fund' })]),
-    account('ZQ2', 'ZQ Two', [row('ZQ 5/35', 1, bond), row('ZQTWO', 1, bond)]),
+    account('ZQ2', 'ZQ Two', [row('ZQ 5/35', 1, bond), row('ZQTWO', 1, bond), row('ZQSIX', 1, bond)]),
+    account('ZQ3', 'ZQ Three', [row('ZQSIX', 1, { ...bond, kind: 'several' })]),
   ];
   const { portfolio } = await source(stored, { market: market(t), now });
   assert.deepEqual(
@@ -143,6 +144,8 @@ test("a broker's name replaces that of the price file, or a kind on which broker
       ['ZQTWO', bond.name, undefined],
       ['ZQ 5/35', bond.name, 'bond'],
       ['ZQTWO', bond.name, undefined],
+      ['ZQSIX', bond.name, undefined],
+      ['ZQSIX', bond.name, undefined],
     ],
   );
 });

@@ -121,7 +121,8 @@ test('the name or kind of a later row is lost, one of two kinds wins, or a kind 
   };
   const bond = { name: 'ZQ Bank 5% 2035', kind: 'bond' };
   assert.deepEqual(said({}, bond), [bond.name, 'bond']);
-  assert.deepEqual(said(bond, { kind: 'fund' }, bond), [bond.name, undefined]);
+  assert.deepEqual(said(bond, { kind: 'fund' }, bond), [bond.name, 'several']);
+  assert.deepEqual(said({ name: 'ZQ Fund', kind: 'fund', quantity: 0 }, bond), [bond.name, 'bond']);
   assert.deepEqual(said({ ...bond, kind: 'other' }), [bond.name, undefined]);
   assert.throws(() => said({ name: '' }), /holdings.rows\[0\].name/);
 });

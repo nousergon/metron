@@ -131,12 +131,8 @@ export async function source(
   );
   const details = new Map(Object.entries((await about(market))?.symbols ?? {}));
   // A holding has one name and kind in all accounts, or its rows could not be one. Brokers that disagree say nothing.
-  const said = new Map(
-    Array.from(
-      Map.groupBy(held, ({ symbol }) => symbol),
-      ([symbol, rows]) => [symbol, together(rows)] as const,
-    ),
-  );
+  const said = new Map<string, ReturnType<typeof together>>();
+  for (const row of held) said.set(row.symbol, together(said.get(row.symbol) ?? {}, row));
   const portfolio = {
     accounts: record(
       accounts.map(([name, { evenings }]) => [
@@ -154,7 +150,7 @@ export async function source(
       return {
         ...holding,
         name: security?.name,
-        kind: security?.kind,
+        kind: security?.kind === 'several' ? undefined : security?.kind,
         ...(value !== null && brokerDay && { brokerValue: value, brokerDay }),
       };
     }),
