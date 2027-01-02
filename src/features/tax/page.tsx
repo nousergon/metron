@@ -1,80 +1,10 @@
-import type { Transaction } from '../../core/transactions.ts';
+import Link from 'next/link';
 import { figure } from '../../parts/figures.ts';
 import { Table } from '../../parts/table.tsx';
-import { queryParams } from '../../parts/table-address.ts';
+import { queryParams, selection } from '../../parts/table-address.ts';
 import type { OpenLotInDollars } from '../../tax/open-lots.ts';
-import { calculate, type SoldInYear, transactionPage, type Year } from './calculate.ts';
+import { calculate, type SoldInYear, type Year } from './calculate.ts';
 import type { TaxProps } from './feature.ts';
-
-function money(value: number | undefined, currency: string, maximumFractionDigits = 2) {
-  if (value === undefined) return '';
-  const digits = { minimumFractionDigits: 2, maximumFractionDigits };
-  return currency === 'USD'
-    ? value.toLocaleString('en-US', { style: 'currency', currency, ...digits })
-    : `${value.toLocaleString('en-US', digits)} ${currency}`;
-}
-
-/** A broker that gives a trade's price gives no amount. */
-function amountOf(one: Transaction) {
-  if (one.kind === 'split') return undefined;
-  if (one.kind === 'transfer-in' || one.kind === 'transfer-out') return one.marketValue;
-  if (one.amount !== undefined || !('quantity' in one) || !one.price) return one.amount;
-  return one.quantity * one.price + (one.fees ?? 0) * (one.kind === 'sell' ? -1 : 1);
-}
-
-function Transactions({ transactions, query }: { transactions: Transaction[] } & Pick<TaxProps, 'query'>) {
-  const { page, pages, rows } = transactionPage(transactions, query.page);
-  function link(title: string, to: number) {
-    const params = queryParams(query);
-    params.set('page', String(to));
-    return to >= 1 && to <= pages && <a href={`?${params}#transactions`}>{title}</a>;
-  }
-  return (
-    <>
-      <h2 id="transactions">Transactions</h2>
-      <Table<Transaction>
-        fixed
-        query={query}
-        sections={rows.length ? [{ rows }] : []}
-        total={null}
-        empty="No transactions."
-        columns={[
-          { key: 'day', title: 'Day', get: (one) => one.date },
-          {
-            key: 'kind',
-            title: 'Kind',
-            get: ({ kind }) => kind.charAt(0).toUpperCase() + kind.slice(1).replace('-', ' '),
-          },
-          { key: 'symbol', title: 'Symbol', phone: true, get: (one) => ('symbol' in one && one.symbol) || '' },
-          { key: 'account', title: 'Account', get: (one) => one.account },
-          {
-            key: 'shares',
-            title: 'Shares',
-            format: 'number',
-            get: (one) => ('quantity' in one ? one.quantity : undefined),
-          },
-          {
-            key: 'price',
-            title: 'Price',
-            get: (one) => money(('price' in one && one.price) || undefined, one.currency, 10),
-          },
-          { key: 'amount', title: 'Amount', phone: true, get: (one) => money(amountOf(one), one.currency) },
-          { key: 'fee', title: 'Fee', get: (one) => money('fees' in one ? one.fees : undefined, one.currency) },
-          {
-            key: 'received',
-            title: 'Received',
-            get: (one) => (one.kind === 'exchange' ? money(one.toAmount, one.toCurrency) : ''),
-          },
-        ]}
-      />
-      {pages > 1 && (
-        <p>
-          {link('Newer', page - 1)} Page {page} of {pages} {link('Older', page + 1)}
-        </p>
-      )}
-    </>
-  );
-}
 
 const yearTitle = ({ year, soFar }: Pick<Year, 'year' | 'soFar'>) => (soFar ? `${year} so far` : String(year));
 const termOf = ({ term }: Pick<OpenLotInDollars, 'term'>) => (term === 'unknown' ? '—' : term);
@@ -241,7 +171,9 @@ export default function Tax({ query, ...data }: TaxProps) {
         ]}
       />
       {rounded}
-      <Transactions transactions={transactions} query={query} />
+      <p>
+        <Link href={`/transactions?${queryParams(selection(query))}`}>Transactions of these accounts</Link>
+      </p>
     </>
   );
 }

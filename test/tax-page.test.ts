@@ -9,7 +9,7 @@ import { readTransactions } from '../src/core/transactions.ts';
 import { sample } from '../src/data/sample.ts';
 import { calculate as holdings } from '../src/features/holdings/calculate.ts';
 import { features, findFeature } from '../src/features/list.ts';
-import { calculate, transactionPage } from '../src/features/tax/calculate.ts';
+import { calculate } from '../src/features/tax/calculate.ts';
 import { same } from './same.ts';
 
 const { market } = sample;
@@ -80,7 +80,7 @@ test('half cents are assigned to one lot or rounded before the gain is worked ou
   const lot = { cost: 5.005, value: 5.005, gain: 0 };
   same(calculate(data).open, { lots: [lot, lot], total: 0 });
   const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
-  const table = html.slice(html.indexOf('>Open lots<'), html.indexOf('>Transactions<'));
+  const table = html.slice(html.indexOf('>Open lots<'));
   assert.equal(table.match(/<td class="wide-only"><span>\$5\.01<\/span><\/td>/g)?.length, 4);
   assert.match(table, /Each figure is rounded by itself, so the cents may not add up\./);
 });
@@ -206,7 +206,7 @@ test('a sale without a known cost has a gain of 0, or a phone hides what a sale 
 
 test('a phone hides the open gain or leaves out the purchase details', () => {
   const html = renderToStaticMarkup(createElement(Page, { ...purchases(40, [buy]), query: {} }));
-  const table = html.slice(html.indexOf('>Open lots<'), html.indexOf('>Transactions<'));
+  const table = html.slice(html.indexOf('>Open lots<'));
   assert.deepEqual(
     [...table.matchAll(/<th scope="col">([^<]+)</g)].map((match) => match[1]),
     ['Symbol', 'Term', 'Gain'],
@@ -271,49 +271,14 @@ test('a portfolio without transactions looks like one without income', () => {
   );
 });
 
-test('a transaction is on no page or on two, or a page that does not exist is empty', () => {
-  const { transactions } = calculate(taxable());
-  const { pages, rows } = transactionPage(transactions, undefined);
-  assert.ok(pages > 1);
-  assert.equal(rows[0], transactions.at(-1));
-  const all = Array.from({ length: pages }, (_, i) => transactionPage(transactions, String(i + 1)).rows).flat();
-  assert.deepEqual(all, transactions.toReversed());
-  const taxableOnes = sample.history.transactions.filter((one) => one.account !== 'ZQ3');
-  assert.deepEqual(all.toReversed(), taxableOnes);
-  const last = transactionPage(transactions, String(pages));
-  for (const bad of [String(pages + 1), '0', '-1', '1.5', 'ZQ', ['1', '2']]) {
-    assert.deepEqual(transactionPage(transactions, bad), last);
-  }
-});
-
-test('a transaction lacks its amount or has another currency, or its links lose the chosen accounts', () => {
-  const trade = { account: 'ZQ1', symbol: 'ZQA', date: '2029-02-01' };
-  const kinds = [
-    { ...trade, kind: 'buy', quantity: 2, price: 20, fees: 1, currency: 'SEK' },
-    { ...trade, kind: 'sell', quantity: 2, price: 20.125, fees: 1 },
-    { ...trade, kind: 'reinvest', quantity: 2, amount: 30 },
-    { ...trade, kind: 'split', ratio: 2 },
-    { ...trade, kind: 'transfer-in', quantity: 3 },
-    { account: 'ZQ1', date: trade.date, kind: 'exchange', amount: 90, currency: 'SEK', toAmount: 9, toCurrency: 'USD' },
-    ...Array(50).fill({ account: 'ZQ1', date: '2029-01-02', kind: 'deposit', amount: 60 }),
-  ];
-  const portfolio = { ...taxable().portfolio, transactions: readTransactions(kinds) };
-  const query = { accounts: ['ZQ1', 'ZQ2'] };
-  const html = renderToStaticMarkup(createElement(Page, { market, portfolio, query }));
-  const part = html.slice(html.indexOf('>Transactions<'));
-  const cells = [...part.matchAll(/<tr><th scope="row">.*?<\/tr>/g)].map(([row]) =>
-    [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) => cell?.replace(/<[^>]+>/g, ' ').trim()),
+test('tax still lists transactions or its link loses the selection or keeps the page number', () => {
+  const query = { portfolio: 'ZQMAIN', accounts: ['ZQ1', 'ZQ2'], page: '2' };
+  const html = renderToStaticMarkup(createElement(Page, { ...taxable(...query.accounts), query }));
+  assert.doesNotMatch(html, />Transactions<|>Received</);
+  assert.match(
+    html,
+    /href="\/transactions\?portfolio=ZQMAIN&amp;accounts=ZQ1&amp;accounts=ZQ2">Transactions of these accounts</,
   );
-  assert.deepEqual(cells.slice(0, 6), [
-    ['Exchange', '', 'ZQ1', '', '', '90.00 SEK', '', '$9.00'],
-    ['Transfer in', 'ZQA', 'ZQ1', '3', '', '', '', ''],
-    ['Split', 'ZQA', 'ZQ1', '', '', '', '', ''],
-    ['Reinvest', 'ZQA', 'ZQ1', '2', '', '$30.00', '', ''],
-    ['Sell', 'ZQA', 'ZQ1', '2', '$20.125', '$39.25', '$1.00', ''],
-    ['Buy', 'ZQA', 'ZQ1', '2', '20.00 SEK', '41.00 SEK', '1.00 SEK', ''],
-  ]);
-  assert.match(part, /href="\?accounts=ZQ1&amp;accounts=ZQ2&amp;page=2#transactions">Older/);
-  assert.doesNotMatch(part, />Newer/);
 });
 
 test('money from a retirement account is missing in the income, or anything else of that account is there', () => {

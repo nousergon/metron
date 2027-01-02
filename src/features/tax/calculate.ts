@@ -8,19 +8,6 @@ import type { TaxProps } from './feature.ts';
 
 type Input = Omit<TaxProps, 'query'>;
 
-const pageSize = 50;
-
-/** One page of them, the newest first. A page that doesn't exist is the last one. */
-export function transactionPage(
-  transactions: Input['portfolio']['transactions'],
-  asked: string | readonly string[] = '1',
-) {
-  const pages = Math.max(1, Math.ceil(transactions.length / pageSize));
-  const number = Number(asked);
-  const page = Number.isInteger(number) && number >= 1 ? Math.min(number, pages) : pages;
-  return { page, pages, rows: transactions.toReversed().slice((page - 1) * pageSize, page * pageSize) };
-}
-
 /** The accounts are the taxable ones, which the frame has chosen. */
 export function calculate({ market, portfolio }: Input) {
   const { ratesByDay, deferredWithdrawals = [] } = portfolio;
