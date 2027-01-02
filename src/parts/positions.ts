@@ -42,6 +42,21 @@ export function staleShares(
   };
 }
 
+type Lot = { symbol: string; currency: string; acquired: string | null; quantity: number };
+
+function ofHolding(open: readonly Lot[], held: Holding | undefined, today: string): Row['lots'] {
+  const lots = open.filter((one) => one.symbol === held?.symbol && one.currency === held.currency);
+  const known = lots.filter((one): one is Lot & { acquired: string } => one.acquired !== null);
+  const [oldest] = known.map((one) => one.acquired).sort();
+  if (oldest === undefined) return undefined;
+  const age = (day: string) => (Date.parse(today) - Date.parse(day)) / 86_400_000;
+  return {
+    oldest,
+    shares: known.reduce((sum, one) => sum + one.quantity, 0),
+    days: known.reduce((sum, one) => sum + one.quantity * age(one.acquired), 0),
+  };
+}
+
 export function valuation(
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>,
   { prices, day }: PricesNowResult,
@@ -114,13 +129,15 @@ export function valuation(
     holdings: readonly (Security & { account: string })[],
     { accounts: shared, recorded = shared }: Evenings<{ cash: number | null }>,
     freshness?: Parameters<typeof staleShares>[0],
+    lots: Readonly<Record<string, { open: readonly Lot[] }>> = {},
   ) {
     const staleDay = freshness && staleShares(freshness, today);
     const byAccount = Map.groupBy(holdings, (one) => one.account);
     const accounts = new Set([...Object.keys(recorded), ...byAccount.keys()]);
     return [...accounts].map((account) => {
       const held = byAccount.get(account) ?? [];
-      const rows = securityRows(held);
+      const open = own(lots, account)?.open ?? [];
+      const rows: Row[] = securityRows(held).map((row, i) => ({ ...row, lots: ofHolding(open, held[i], today) }));
       const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
       rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
       const day = staleDay?.(account);

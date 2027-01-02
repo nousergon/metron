@@ -29,6 +29,8 @@ export type Row = {
   share?: Figure;
   shares?: Figure;
   cost?: Figure;
+  /** Of its open lots whose day is known: the oldest, their shares, and these multiplied by their age in days. */
+  lots?: { oldest: string; shares: number; days: number } | undefined;
 };
 
 export type Column = FigureColumn<Row> & {

@@ -120,6 +120,8 @@ function served(db: Pick<PGlite, 'query'>, market: string) {
 
 test('the sample gives another result once it is stored and read again', async (t) => {
   const { connect, settings, closed } = served(await store(t, lines()), folder(t));
+  // A purchase of a later day is in no lot.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(sample.market.now) });
   const shown = await current(settings, undefined, connect);
   assert.ok(shown.data);
   assert.deepEqual([shown.isSample, closed.times], [false, 1]);

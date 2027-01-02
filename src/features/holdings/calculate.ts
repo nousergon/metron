@@ -17,6 +17,7 @@ type Input = {
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: History;
   reports?: Reports;
+  portfolio?: { lots: Parameters<ReturnType<typeof valuation>['byAccountRows']>[3] };
   freshness?: undefined | { tradingDays: readonly string[]; sharesAsOf: Record<string, string> };
 };
 
@@ -98,7 +99,7 @@ function movers(symbols: readonly Row[]) {
 }
 
 export function calculate(
-  { holdings, market, history, freshness, reports }: Input,
+  { holdings, market, history, freshness, reports, portfolio }: Input,
   mode: keyof typeof modes = 'account',
 ) {
   const current = pricesNow(market);
@@ -114,7 +115,7 @@ export function calculate(
   }
 
   // The prices and the evenings can both lag the actual market date.
-  const chosen = byAccountRows(holdings, history, freshness);
+  const chosen = byAccountRows(holdings, history, freshness, portfolio?.lots);
   const valued = chosen.filter((one) => one.sharesKnown);
   const unknown = chosen.filter((one) => !one.sharesKnown).map((one) => one.account);
   const accounts = new Set(chosen.map((one) => one.account));

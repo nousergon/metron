@@ -70,7 +70,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   const unclear = lots.flatMap((one) => one.incomplete.filter((one) => one === query.symbol));
   const symbol = (held[0] ?? openLots[0] ?? closedLots[0])?.symbol ?? unclear[0];
   if (!symbol) return null;
-  const sections = byAccountRows(holdings, history, data.freshness);
+  const sections = byAccountRows(holdings, history, data.freshness, portfolio.lots);
   const known = sections.every((one) => one.sharesKnown);
   const value = known ? sumFigure(sections.flatMap((one) => one.rows)) : figure(null, 'Shares unavailable.');
   const total = { name: 'Total', value };

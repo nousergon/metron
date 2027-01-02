@@ -11,6 +11,7 @@ import { calculate, type Row } from '../src/features/holdings/calculate.ts';
 import * as list from '../src/features/list.ts';
 import { calculate as performance } from '../src/features/performance/calculate.ts';
 import { column } from '../src/parts/figures.ts';
+import { held } from '../src/parts/position.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
 import { same } from './same.ts';
 
@@ -20,7 +21,7 @@ const bundle = buildSync({
     contents: `export { default as Page } from './app/[feature]/page.tsx';
 export { default as Holding } from './src/features/holding/page.tsx';
 export { default as Holdings, refreshPauseMs } from './src/features/holdings/page.tsx';
-export { Table } from './src/parts/table.tsx';
+export { Table, writeFigure } from './src/parts/table.tsx';
 export { groups } from './src/features/holdings/groups/list.ts';`,
     resolveDir: process.cwd(),
   },
@@ -40,13 +41,14 @@ new Function('module', 'require', bundle)(module, (name: string) => {
   if (name.endsWith('/features/list.ts')) return list;
   return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
 });
-const { Page, Holding, Holdings, refreshPauseMs, Table, groups } = module.exports as {
+const { Page, Holding, Holdings, refreshPauseMs, Table, writeFigure, groups } = module.exports as {
   Page: typeof import('../app/[feature]/page.tsx').default;
   groups: typeof import('../src/features/holdings/groups/list.ts').groups;
   refreshPauseMs: typeof import('../src/features/holdings/page.tsx').refreshPauseMs;
   Holding: typeof import('../src/features/holding/page.tsx').default;
   Holdings: typeof import('../src/features/holdings/page.tsx').default;
   Table: typeof import('../src/parts/table.tsx').Table;
+  writeFigure: typeof import('../src/parts/table.tsx').writeFigure;
 };
 
 const market = { now: sample.market.now, rates: sample.market.rates };
@@ -519,7 +521,7 @@ test('an unpriced holding is not zero and its cost does not dilute account or to
   assert.ok(html.includes(`: partial sum"><span class="gain">+${percent}%</span>*</summary>${omitted}</details>`));
   assert.match(
     html,
-    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){9}<\/tr>(?!<tr[^>]*row-more)/,
+    /<th scope="row">Cash<\/th><td><span>[^<]+<\/span><\/td>(?:<td(?: class="wide-only")?><\/td>){11}<\/tr>(?!<tr[^>]*row-more)/,
   );
 });
 
@@ -685,11 +687,13 @@ test('the root feature shows column headings and only an empty message when noth
       ['Since open (%)', true],
       ['Gain ($)', true],
       ['Gain (%)', false],
+      ['Held since', true],
+      ['Mean age', true],
     ],
   );
   assert.match(
     html,
-    /<td class="wide-only" colSpan="11">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
+    /<td class="wide-only" colSpan="13">No holdings\.<\/td><td class="phone-only" colSpan="4">No holdings\.<\/td>/,
   );
 });
 
@@ -1076,4 +1080,45 @@ test('one missing account cost leaves the combined holding gain unknown', () => 
   const position = html.split('<h2>By account')[0] ?? '';
   assert.doesNotMatch(position, /partial sum/);
   assert.match(position, /<span>—<\/span><\/summary>Omitted: ZQ2/);
+});
+
+test('the age of a holding ignores an account, other shares or how many there are, or hides what no lot explains', () => {
+  const day = (ago: number) => new Date(Date.parse('2030-01-02') - ago * 86_400_000).toISOString().slice(0, 10);
+  const lot = (quantity: number, acquired: string | null, currency = 'USD') => {
+    return { symbol: 'ZQA', quantity, acquired, currency };
+  };
+  const holding = { symbol: 'ZQA', currency: 'USD', cost: null, kind: 'stock' };
+  const [first, second] = [lot(3, day(100)), lot(1, day(20))];
+  function figures(lots: Record<string, { open: ReturnType<typeof lot>[] }>, quantities: Record<string, number>) {
+    const holdings = Object.entries(quantities).map(([account, quantity]) => ({ ...holding, account, quantity }));
+    const now = '2030-01-02T23:00:00Z';
+    const input = { holdings, market: { ...market, now, closes: {} }, history: { accounts: {} }, portfolio: { lots } };
+    const { sections, total } = calculate(input, 'symbol');
+    assert.deepEqual(
+      [total, sections[0]?.heading].map((row) => row?.lots),
+      [undefined, undefined],
+    );
+    return held.map(({ get }) => get(sections[0]?.rows[0] as Row));
+  }
+  const both = [Date.parse(day(100)), 80];
+  assert.deepEqual(figures({ ZQ1: { open: [first, second] } }, { ZQ1: 4 }), both);
+  assert.deepEqual(figures({ ZQ1: { open: [second] }, ZQ2: { open: [first] } }, { ZQ1: 1, ZQ2: 3 }), both);
+  // Half of the shares, a lot without a day and one of another listing.
+  const reason = 'The lots cover 50.0% of the shares.';
+  const partly = both.map((value) => ({ value, reason }));
+  const open = [first, second, lot(2, null), lot(2, day(900), 'SEK')];
+  assert.deepEqual(figures({ ZQ1: { open } }, { ZQ1: 8 }), partly);
+  assert.deepEqual(figures({ ZQ1: { open: [first, second] }, ZQ2: { open: [] } }, { ZQ1: 4, ZQ2: 4 }), partly);
+  const none = { value: null, reason: 'The day of no purchase is known.' };
+  assert.deepEqual(figures({ ZQ1: { open: [lot(4, null)] } }, { ZQ1: 4 }), [none, none]);
+});
+
+test('an age is written in the wrong unit, or a month in the time zone of the server', () => {
+  const written = (row: number, format: 'age' | 'month') =>
+    renderToStaticMarkup(createElement('p', null, writeFigure(row, format))).replaceAll(/<[^>]*>/g, '');
+  assert.deepEqual(
+    [0, 59, 60, 250, 729, 730, 1169].map((days) => written(days, 'age')),
+    ['0d', '59d', '1mo', '8mo', '23mo', '2.0y', '3.2y'],
+  );
+  assert.equal(written(Date.parse('2029-03-01'), 'month'), 'Mar 2029');
 });

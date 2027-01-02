@@ -25,6 +25,12 @@ type Props<Row> = {
   empty: string;
 };
 
+function writeAge(days: number) {
+  if (days < 60) return `${Math.floor(days)}d`;
+  if (days < 730) return `${Math.floor((days * 12) / 365.25)}mo`;
+  return `${(days / 365.25).toFixed(1)}y`;
+}
+
 const dollars = { style: 'currency', currency: 'USD' } as const;
 const formats = {
   compact: new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }),
@@ -40,6 +46,8 @@ const formats = {
     signDisplay: 'exceptZero',
   }),
   share: new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  month: new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', year: 'numeric' }),
+  age: { formatToParts: (days: number) => [{ type: 'literal', value: writeAge(days) }] },
   // Two digits, so that a column of small parts adds up as shown.
   points: new Intl.NumberFormat('en-US', {
     style: 'percent',

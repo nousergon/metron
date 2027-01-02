@@ -1,4 +1,4 @@
-import { column, common, figure, ratio, sum, sumFigure, zeroCost } from './figures.ts';
+import { column, common, figure, type Row, ratio, sum, sumFigure, zeroCost } from './figures.ts';
 
 export const price = column('price', 'Price', 'dollars', (row) => row.price, {
   aggregate: (rows, _, sameSymbol) => (sameSymbol ? { price: common(rows, (row) => row.price) } : {}),
@@ -22,6 +22,28 @@ export const gains = [
   }),
 ];
 
+/** The lots can lack some of the shares, or the day of some. */
+function ofLots({ lots, shares }: Row, value: (lots: NonNullable<Row['lots']>) => number) {
+  if (shares === undefined) return undefined;
+  const covered = ratio(lots?.shares, shares);
+  const part =
+    covered !== null && covered < 0.995 ? `The lots cover ${(covered * 100).toFixed(1)}% of the shares.` : '';
+  return figure(lots && value(lots), 'The day of no purchase is known.', part || undefined);
+}
+
+export const held = [
+  column('since', 'Held since', 'month', (row) => ofLots(row, ({ oldest }) => Date.parse(oldest)), {
+    aggregate(rows, _, sameSymbol) {
+      const all = rows.flatMap(({ lots }) => lots ?? []);
+      if (!sameSymbol || !all.length) return {};
+      const add = (of: 'shares' | 'days') => all.reduce((sum, lots) => sum + lots[of], 0);
+      const [oldest = ''] = all.map((lots) => lots.oldest).sort();
+      return { lots: { oldest, shares: add('shares'), days: add('days') } };
+    },
+  }),
+  column('age', 'Mean age', 'age', (row) => ofLots(row, ({ days, shares }) => days / shares)),
+];
+
 export default {
   name: 'Position',
   columns: [
@@ -40,5 +62,6 @@ export default {
     price,
     column('weight', 'Share of total (%)', 'percent', (row) => row.weight, { phone: true }),
     ...gains,
+    ...held,
   ],
 };

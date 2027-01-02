@@ -1,5 +1,5 @@
 import { column, common, figure, ratio, sum, sumFigure } from './figures.ts';
-import { gains, price } from './position.ts';
+import { gains, held, price } from './position.ts';
 
 export const day = column('day', 'Day ($)', 'signed dollars', (row) => row.dayChange, {
   aggregate: (rows) => ({ dayChange: sumFigure(rows, 'dayChange', 'Day change unavailable.') }),
@@ -45,5 +45,6 @@ export default {
     ...part('overnight', 'Before open', 'overnightDollars', 'overnight', 'Change before opening unavailable.'),
     ...part('since-open', 'Since open', 'sinceOpenDollars', 'sinceOpen', 'Change since opening unavailable.'),
     ...gains,
+    ...held,
   ],
 };
