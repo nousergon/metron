@@ -40,10 +40,11 @@ test('an evening that adds up, the newest one, or one that nothing explains is l
 });
 
 test('money that came and went weeks later takes all evenings between', () => {
-  const days = Array.from({ length: 12 }, (_, i) => `2030-02-${String(i + 1).padStart(2, '0')}`);
+  const days = Array.from({ length: 13 }, (_, i) => `2030-02-${String(i + 1).padStart(2, '0')}`);
   const evenings = (last: number) => days.slice(0, last + 1).map((day, i) => at(day, i % last ? 9 : 5, {}));
-  assert.equal(late([], ...evenings(10)).length, 9);
-  assert.equal(late([], ...evenings(11)).length, 0);
+  // The first of them is explained by the tenth after it, and not by the eleventh.
+  assert.equal(late([], ...evenings(11)).length, 10);
+  assert.equal(late([], ...evenings(12)).length, 0);
 });
 
 test('an evening of unknown cash between two that add up leaves the whole span without a return', () => {
@@ -60,4 +61,27 @@ test('a split that the holdings show a day late, or cash that is right before th
   const split: Transaction = { account: 'ZQ1', currency: 'USD', kind: 'split', date: monday, symbol: 'ZQA', ratio: 2 };
   assert.deepEqual(late([split], start, { ...start, day: monday }, at(tuesday, 100, { ZQA: 20 })), [monday]);
   assert.deepEqual(late([buy], start, at(monday, 50, { ZQA: 10 }), bought(tuesday)), [monday]);
+});
+
+test('a split and a purchase of one day give other days when the rows come in another order', () => {
+  const split: Transaction = { account: 'ZQ1', currency: 'USD', kind: 'split', date: monday, symbol: 'ZQA', ratio: 2 };
+  const more: Transaction = { ...buy, symbol: 'ZQA', quantity: 1 };
+  const evenings = [start, { ...start, day: monday }, at(tuesday, 90, { ZQA: 21 })];
+  assert.deepEqual(late([split, more], ...evenings), [monday]);
+  assert.deepEqual(late([more, split], ...evenings), [monday]);
+});
+
+test('an evening is explained by one that the return doesn’t take', () => {
+  const next = { ...start, day: monday };
+  const rates = { EUR: { [friday]: 1, [monday]: 1 } };
+  const moved: Transaction = { ...buy, kind: 'transfer-in' } as Transaction;
+  const came = at(tuesday, 100, { ZQA: 10, ZQB: 5 });
+  assert.deepEqual(late([moved], start, next, came), []);
+  assert.deepEqual(late([{ ...moved, marketValue: 50 } as Transaction], start, next, came), [monday]);
+  // Nobody knows what the euros are worth, or the cash comes from another source.
+  const euros = (day: string, EUR = 5) => ({ day, cash: { EUR }, shares: {} });
+  const [from, off, to] = [euros(friday), euros(monday, 9), euros(tuesday)];
+  assert.deepEqual([...lateEvenings([from, off, to], [], {})], []);
+  assert.deepEqual([...lateEvenings([from, off, to], [], rates)], [monday]);
+  assert.deepEqual([...lateEvenings([from, off, { ...to, cashFrom: 'ZQ' }], [], rates)], []);
 });

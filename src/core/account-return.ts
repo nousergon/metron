@@ -48,9 +48,9 @@ export function rateOn(ratesByDay: RatesByDay, currency: string, day: string): n
   return rates[latest] ?? null;
 }
 
-function value(one: Observation<Cash>, rates: RatesByDay): number | null {
+function cashValue(one: { day: string; cash: Cash }, rates: RatesByDay): number | null {
   if (one.cash === null) return null;
-  let total = one.holdings;
+  let total = 0;
   for (const [currency, amount] of balances(one.cash)) {
     if (amount === 0) continue;
     const rate = rateOn(rates, currency, one.day);
@@ -58,6 +58,11 @@ function value(one: Observation<Cash>, rates: RatesByDay): number | null {
     total += amount * rate;
   }
   return total;
+}
+
+function value(one: Observation<Cash>, rates: RatesByDay): number | null {
+  const cash = cashValue(one, rates);
+  return cash === null ? null : one.holdings + cash;
 }
 
 /** Adds the accounts observed on one evening. */
@@ -109,7 +114,7 @@ function unknownOutside(one: Transaction, rate: number | null): string | null {
   return rate === null ? `${one.date} missing exchange rate` : null;
 }
 
-type Known = { cash: Cash; shares: Readonly<Record<string, number>> | null };
+type Known = { day: string; cash: Cash; cashFrom?: string; shares: Readonly<Record<string, number>> | null };
 
 function changes(from: Known, to: Known, transactions: readonly Transaction[], flows: Flow[], rates: RatesByDay) {
   const cash = balances(from.cash);
@@ -192,11 +197,23 @@ function changes(from: Known, to: Known, transactions: readonly Transaction[], f
   return { outsideMoney, outsideReason, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
 }
 
-/** Whether the one evening and the transactions since give the shares and the cash of the other. */
+/** Why the one evening and the transactions since don't give the other, or null if they do. */
+function fault(from: Known, to: Known, change: ReturnType<typeof changes>, rates: RatesByDay) {
+  const because = (reason: string, unknown = false) => ({ reason: `${to.day} ${reason}`, unknown });
+  if (from.cashFrom !== to.cashFrom) return because('cash source changed', true);
+  if (from.cash === null || to.cash === null) return because('cash unknown', true);
+  const unrated = cashValue(from, rates) === null ? from.day : change.missingRate;
+  if (unrated !== null || cashValue(to, rates) === null) {
+    return because(`missing exchange rate${(unrated ?? to.day) === to.day ? '' : ` for ${unrated}`}`, true);
+  }
+  if (change.missingValue) return because('shares transferred without market value');
+  if (!from.shares || !to.shares || !change.sharesMatch) return because('shares do not add up');
+  return change.cashMatches ? null : because('value does not add up');
+}
+
+/** Whether the return takes the one evening and the transactions since for what gives the other. */
 export function addsUp(from: Known, to: Known, transactions: readonly Transaction[], rates: RatesByDay): boolean {
-  if (from.cash === null || to.cash === null || !from.shares || !to.shares) return false;
-  const { sharesMatch, cashMatches, missingRate } = changes(from, to, transactions, [], rates);
-  return sharesMatch && cashMatches && missingRate === null;
+  return fault(from, to, changes(from, to, transactions, [], rates), rates) === null;
 }
 
 function unavailable(days: Day[], reason: string) {
@@ -241,7 +258,7 @@ export function accountReturn(input: {
     // For the investor's own rate, money paid in is money that left.
     flows.push(...moved.map(({ day, amount }) => ({ day, amount: -amount })));
     const closing = value(to, rates);
-    const { outsideMoney, income, sharesMatch } = change;
+    const { outsideMoney, income } = change;
     const day: Day = {
       to: to.day,
       outsideMoney,
@@ -255,26 +272,18 @@ export function accountReturn(input: {
       reason: null,
     };
     days.push(day);
-    if (from.cash === null || to.cash === null || from.cashFrom !== to.cashFrom) {
+    const wrong = fault(from, to, change, rates);
+    if (wrong?.unknown) {
       day.income = null;
       day.costs = null;
-      day.reason = from.cashFrom !== to.cashFrom ? `${to.day} cash source changed` : `${to.day} cash unknown`;
-    } else if (opening === null || closing === null || change.missingRate !== null) {
-      day.income = null;
-      day.costs = null;
-      const missing = opening === null ? from.day : (change.missingRate ?? to.day);
-      day.reason = `${to.day} missing exchange rate${missing === to.day ? '' : ` for ${missing}`}`;
-    } else {
+    }
+    if (wrong || opening === null || closing === null) day.reason = wrong?.reason ?? null;
+    else {
       const base = opening + outsideMoney;
-      if (change.missingValue) day.reason = `${to.day} shares transferred without market value`;
-      else if (!sharesMatch) day.reason = `${to.day} shares do not add up`;
-      else if (!change.cashMatches) day.reason = `${to.day} value does not add up`;
+      day.addsUp = true;
+      day.price = closing - base - income + change.costs;
+      if (base <= 0) day.reason = `${to.day} starting value with outside money is zero or less`;
       else {
-        day.addsUp = true;
-        day.price = closing - base - income + change.costs;
-      }
-      if (day.addsUp && base <= 0) day.reason = `${to.day} starting value with outside money is zero or less`;
-      else if (day.addsUp) {
         day.return = closing / base - 1;
         after *= closing / base;
         before *= (closing + change.costs) / base;

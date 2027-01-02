@@ -1,9 +1,9 @@
 import { addsUp } from './account-return.ts';
 import type { Transaction } from './transactions.ts';
 
-type Evening = { day: string; cash: number | null; shares: Record<string, number> | null };
+type Evening = Parameters<typeof addsUp>[0];
 
-/** So many evenings on, one that still doesn't add up is a real gap. */
+/** An evening that none of so many after it explains is a real gap. */
 const most = 10;
 
 /**
@@ -17,7 +17,9 @@ export function lateEvenings(
   ratesByDay: Parameters<typeof addsUp>[3],
 ): Set<string> {
   const days = evenings.toSorted((a, b) => a.day.localeCompare(b.day));
-  const rows = transactions.toSorted((a, b) => a.date.localeCompare(b.date));
+  // The shares of an evening count a split before what was traded on its day, in whatever order the rows come.
+  const last = (one: Transaction) => Number(one.kind !== 'split');
+  const rows = transactions.toSorted((a, b) => a.date.localeCompare(b.date) || last(a) - last(b));
   const late = new Set<string>();
   let start = 0;
   for (let at = 0; at < days.length - 1; ) {
@@ -25,7 +27,7 @@ export function lateEvenings(
     if (!from) break;
     while ((rows[start]?.date ?? '~') <= from.day) start++;
     let end = start;
-    const next = days.slice(at + 1, at + 1 + most).findIndex((to) => {
+    const next = days.slice(at + 1, at + 2 + most).findIndex((to) => {
       while ((rows[end]?.date ?? '~') <= to.day) end++;
       return addsUp(from, to, rows.slice(start, end), ratesByDay);
     });
