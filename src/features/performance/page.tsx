@@ -1,4 +1,5 @@
-import { writeFigure } from '../../parts/table.tsx';
+import { figure as known } from '../../parts/figures.ts';
+import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
 import { calculate, defaultSpan, minimumRiskDays, spans } from './calculate.ts';
 import { Growth, Money, Rolling } from './charts.tsx';
@@ -91,9 +92,47 @@ function Years({ years }: { years: Year[] }) {
   );
 }
 
+type Evening = ReturnType<typeof calculate>['evenings'][number];
+
+/** The first evening has no evening before it, so its last two figures are empty. */
+function Evenings({ rows, count, query }: { rows: Evening[]; count: number } & Pick<PerformanceProps, 'query'>) {
+  return (
+    <details>
+      <summary>Evenings</summary>
+      <p>{count > rows.length ? `The newest ${rows.length} of ${count} evenings.` : `${count} evenings.`}</p>
+      <Table<Evening>
+        fixed
+        query={query}
+        sections={rows.length ? [{ rows }] : []}
+        total={null}
+        empty="No complete evenings."
+        columns={[
+          { key: 'day', title: 'Day', get: (row) => row.day },
+          { key: 'value', title: 'Value', format: 'dollars', get: (row) => known(row.value, 'Cash unknown.') },
+          {
+            key: 'outside',
+            title: 'Money from outside',
+            format: 'signed dollars',
+            get: ({ change }) => change && known(change.addsUp ? change.outsideMoney : null, change.reason ?? ''),
+          },
+          {
+            key: 'return',
+            title: 'Return',
+            format: 'percent',
+            get: ({ change }) => change && known(change.return, change.reason ?? ''),
+          },
+        ]}
+      />
+    </details>
+  );
+}
+
 export default function Performance({ query, ...data }: PerformanceProps) {
   const span = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
-  const { result, years, index, growth, money, rolling, difference, risk, reason } = calculate(data, span);
+  const { result, years, index, growth, money, rolling, evenings, eveningCount, difference, risk, reason } = calculate(
+    data,
+    span,
+  );
   const unavailable = result ? result.reason : (reason ?? 'Need at least two complete evenings.');
   const riskReason = unavailable ?? (!risk ? `Need a span of at least ${minimumRiskDays} days.` : null);
   const after = result?.afterCosts;
@@ -199,6 +238,7 @@ export default function Performance({ query, ...data }: PerformanceProps) {
       </dl>
       <h2>Calendar years</h2>
       <Years years={years} />
+      <Evenings rows={evenings} count={eveningCount} query={query} />
     </>
   );
 }

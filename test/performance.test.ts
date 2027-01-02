@@ -172,6 +172,29 @@ test('money paid in between two evenings is drawn on the day of the next one', (
   ]);
 });
 
+test('the evenings do not explain the return, or the oldest ones are shown in place of the newest', () => {
+  const { evenings, eveningCount, result } = calculate(sample, 'month');
+  assert.equal(evenings.length, eveningCount);
+  assert.equal(evenings[0]?.day, result?.to);
+  assert.deepEqual(evenings.at(-1), { day: result?.from, value: result?.start, change: undefined });
+  const returns = evenings.flatMap(({ change }) => (change ? [change.return ?? Number.NaN] : []));
+  same(returns.reduce((product, one) => product * (1 + one), 1) - 1, result?.afterCosts);
+  const year = calculate(sample, 'year');
+  assert.equal(year.evenings.length, 60);
+  assert.equal(year.eveningCount, 366);
+  assert.equal(year.evenings[0]?.day, year.result?.to);
+});
+
+test('every evening that does not add up has the reason of the first one', () => {
+  const data = structuredClone(sample);
+  for (const one of data.history.accounts.ZQ1 ?? []) {
+    if (one.day >= '2029-12-10') one.cash += 50;
+    if (one.day >= '2029-12-20') one.shares.ZQA = 1;
+  }
+  const reasons = calculate(data, 'month').evenings.flatMap(({ change }) => change?.reason ?? []);
+  assert.deepEqual(reasons, ['2029-12-20 shares do not add up', '2029-12-10 value does not add up']);
+});
+
 test('a short span does not say how many more days the rolling figures need', () => {
   function rolling(from: string, step = 1) {
     const data = structuredClone(sample);
@@ -309,6 +332,7 @@ test('a cash mismatch presents holdings as the account or compares them to SPY',
 
   const html = render(data);
   assert.match(html, /A gap is an evening whose return is unknown/);
+  assert.match(html, /<th scope="row"><time>2029-12-31/);
   assert.match(html, /over time are not known\. 2029-12-31 value does not add up/);
   assert.match(html, /Return of the holdings alone/);
   assert.match(html, /<summary title="2029-12-31 value does not add up"/);
