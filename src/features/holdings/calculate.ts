@@ -9,10 +9,11 @@ import { type Reports, reportOf } from '../../parts/report.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
 import type { Figure } from '../../parts/table.tsx';
 import { groups } from './groups/list.ts';
+import { movedSince } from './late.ts';
 
 export type { Row };
 
-type Input = {
+export type Input = {
   holdings: readonly (Security & { account: string })[];
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>;
   history: History;
@@ -185,6 +186,7 @@ export function calculate(
     sections,
     total,
     live: liveShare(held, status.at),
+    moved: movedSince(held, { market, history }, status.at),
     movers: movers(symbols),
     day: {
       label: 'Day',

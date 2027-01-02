@@ -15,6 +15,7 @@ export type Row = {
   closeDay?: string | undefined;
   price?: Figure;
   localPrice?: number | null;
+  currency?: string;
   weight?: Figure;
   dayChange?: Figure;
   dayShare?: Figure;

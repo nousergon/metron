@@ -269,6 +269,38 @@ test('a holding without a quote of today passes for live, or nobody can see whic
   assert.equal(calculate({ ...data, market: { ...data.market, now: '2030-01-02T17:00:00-05:00' } }).live, null);
 });
 
+test('the range of the change adds up the holdings as if they moved together, or ignores the age of the quotes', () => {
+  const days = Array.from({ length: 61 }, (_, i) => new Date(Date.UTC(2029, 9, 1 + i)).toISOString().slice(0, 10));
+  // It gains and loses a tenth in turn, or the other way round.
+  const closes = (first: number) =>
+    days.map((day, i) => ({ day, close: 10 * (1 + first) ** Math.ceil(i / 2) * (1 - first) ** Math.floor(i / 2) }));
+  const histories = { ZQA: closes(0.1), ZQB: closes(-0.1), ZQC: closes(0.1).slice(1), ZQD: closes(0.1) };
+  const quote = { day: '2030-01-02', last: 10, previous: 10 };
+  const range = (symbols: string[], now = '11:13') =>
+    calculate({
+      holdings: symbols.map((symbol) => ({ account: 'ZQ1', symbol, currency: 'USD', quantity: 1 })),
+      history: { accounts: {}, transactions: [] },
+      market: {
+        now: `2030-01-02T${now}:00-05:00`,
+        indexQuote: { ...quote, at: '2030-01-02T10:58:00-05:00' },
+        indexHistory: histories.ZQA,
+        quotes: { ZQA: quote, ZQB: quote, ZQC: quote, ZQD: { ...quote, at: '2030-01-02T10:13:00-05:00' } },
+        histories,
+        closes: {},
+        rates: {},
+      },
+    }).moved;
+  const one = { minutes: 15, dollars: 1.96 * Math.sqrt(60 / 59) * Math.sqrt(15 / 390), without: [] };
+  same(range(['ZQA']), one);
+  same(range(['ZQA'], '11:58'), { ...one, minutes: 60, dollars: 2 * one.dollars });
+  same(range(['ZQA', 'ZQB']), { ...one, dollars: 0 });
+  same(range(['ZQA', 'ZQC']), { ...one, without: ['ZQC'] });
+  same(range(['ZQA', 'ZQD']), { ...one, minutes: 60, dollars: one.dollars * (1 + 2) });
+  assert.equal(range(['ZQC']), null);
+  assert.equal(range(['ZQA'], '17:00'), null);
+  assert.match(whole(), /The quotes are up to 2 minutes old\..* can have moved by ±<span>\$[\d.]+<\/span>/);
+});
+
 test('the lead over the S&P 500 is the difference to SPY that the page Performance shows', () => {
   const [, year] = calculate(sample).returns;
   const { difference } = performance(sample, 'year');

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { PricesNowResult } from '../../core/prices-now.ts';
-import { column, figure } from '../../parts/figures.ts';
+import { column, figure, ratio } from '../../parts/figures.ts';
 import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
@@ -65,7 +65,8 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
-  const { status, live, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
+  const { status, live, moved, unknown, day: today, returns, movers, funds, sections, total } = calculate(data, mode);
+  const ofTotal = ratio(moved?.dollars, total.value);
   const without = [query.without ?? []].flat();
   const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
@@ -85,6 +86,15 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
       {live && <Live {...live} />}
+      {moved && (
+        <p>
+          The quotes are up to {moved.minutes} {moved.minutes === 1 ? 'minute' : 'minutes'} old. In that time the change
+          of the day, and the one since the open, can have moved by ±{writeFigure(moved.dollars, 'dollars')}
+          {ofTotal !== null && ofTotal >= 0.0005 && <>, or ±{writeFigure(ofTotal, 'share')} of holdings and cash</>}, 19
+          times in 20.
+          {moved.without.length > 0 && ` Not counted, for lack of 60 days of prices: ${moved.without.join(', ')}.`}
+        </p>
+      )}
       {unknown.length > 0 && (
         <p>
           Nobody knows yet what {unknown.join(', ')} {unknown.length > 1 ? 'hold' : 'holds'}, so the figures of today
