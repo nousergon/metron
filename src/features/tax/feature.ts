@@ -1,6 +1,7 @@
 import type { Feature, Props } from '../types.ts';
 
-const uses = ['history', 'market'] as const;
+// In `history` a transaction can have the day on which it counts for returns; for tax its own day decides.
+const uses = ['portfolio', 'market'] as const;
 type Source = (typeof uses)[number];
 export type TaxProps = Props<Source>;
 
