@@ -10,6 +10,19 @@ Being built. Needs Node 24 or newer.
 | `npm run check` | Checks boundaries, lint, types, tests and the build  |
 | `npm run fix`   | Corrects the format, and what the linter can correct |
 
+## Show a stored portfolio
+
+Without these settings the pages show sample data.
+
+| Setting               | What it is                                                     |
+| --------------------- | -------------------------------------------------------------- |
+| `METRON_DATABASE_URL` | The address of the Postgres database that `take-in` writes to  |
+| `METRON_PORTFOLIO`    | The name of the portfolio in the statements that were taken in |
+| `METRON_MARKET`       | The folder with the market's files                             |
+| `METRON_AUTH_URL`     | The address of the sign-in service                             |
+| `METRON_OWNER_ID`     | The only visitor who may see the pages, by that service's id   |
+| `METRON_SIGN_IN_URL`  | Where a visitor signs in                                       |
+
 ## Add a feature
 
 1. Copy `src/features/about/` to `src/features/{name}/`.
