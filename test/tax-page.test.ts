@@ -131,6 +131,79 @@ test('open gains differ from the lots or priced lots with complete histories dif
   }
 });
 
+const sell = { ...buy, kind: 'sell' };
+
+test('the parts of a cent of a purchase that is sold in three are lost in its rows', () => {
+  const { sold, years } = calculate(
+    purchases(5, [
+      { ...own, symbol: 'ZQA', kind: 'buy', date: '2028-01-02', quantity: 3, amount: 10 },
+      { ...sell, date: '2028-02-01', price: 5 },
+      { ...sell, date: '2028-02-02', price: 5 },
+      { ...sell, date: '2028-02-03', price: 5 },
+    ]),
+  );
+  const lot = { cost: 10 / 3, proceeds: 5, gain: 5 / 3 };
+  const rows = ['2028-02-03', '2028-02-02', '2028-02-01'].map((closed) => ({ ...lot, closed }));
+  same(sold, [{ year: 2028, soFar: false, rows, unknown: 0 }]);
+  same(years, [{ year: 2028, shortTerm: 5 }]);
+});
+
+test('a share that was held for one year to the day is long-term in the sold lots', () => {
+  const bought = { ...buy, date: '2028-03-01' };
+  const { sold } = calculate(
+    purchases(5, [bought, { ...sell, date: '2029-03-01' }, bought, { ...sell, date: '2029-03-02' }]),
+  );
+  same(sold, [{ rows: [{ term: 'long' }, { term: 'short' }] }]);
+});
+
+test('a sold lot has one rate for the day of its purchase and of its sale', () => {
+  const data = purchases(5, [
+    { ...buy, price: 50, currency: 'SEK' },
+    { ...sell, date: '2029-01-02', price: 60, currency: 'SEK' },
+  ]);
+  data.portfolio.ratesByDay = { SEK: { [buy.date]: 0.1, '2029-01-02': 0.2 } };
+  same(calculate(data).sold, [{ rows: [{ cost: 5, proceeds: 12, gain: 7 }] }]);
+});
+
+test('the sold lots of a year are not those of its gains in the table of the years', () => {
+  for (const accounts of [[], ['ZQ1'], ['ZQ2']]) {
+    const { sold, years } = calculate(taxable(...accounts));
+    assert.ok(sold.length);
+    const gainOf = (one: (typeof sold)[number], term: string) =>
+      one.rows.reduce((sum, lot) => sum + (lot.term === term ? (lot.gain ?? 0) : 0), 0);
+    for (const row of years) {
+      const one = sold.find(({ year }) => year === row.year);
+      same(one ? [gainOf(one, 'short'), gainOf(one, 'long')] : [0, 0], [row.shortTerm, row.longTerm]);
+    }
+  }
+});
+
+test('a sale without a known cost has a gain of 0, or a phone hides what a sale gained', () => {
+  const data = purchases(5, [
+    { ...own, symbol: 'ZQB', kind: 'transfer-in', date: '2028-01-02' },
+    { ...sell, symbol: 'ZQB', date: '2029-02-01' },
+    buy,
+    { ...sell, date: '2030-01-02', price: 50 },
+  ]);
+  same(calculate(data).sold, [
+    { year: 2030, soFar: true, unknown: 0 },
+    { year: 2029, soFar: false, unknown: 1, rows: [{ cost: null, gain: null, proceeds: 30 }] },
+  ]);
+  const html = renderToStaticMarkup(createElement(Page, { ...data, query: {} }));
+  const part = html.slice(html.indexOf('>Sold lots<'), html.indexOf('>Open gains<'));
+  assert.match(part, /<details open=""><summary>2030 so far<\/summary>.*<details><summary>2029<\/summary>/);
+  assert.match(part, /2029<\/summary>.*The gain is unknown for 1 of 1 lot\./);
+  const [first = ''] = part.match(/<table.*?<\/table>/) ?? [];
+  assert.deepEqual(
+    [...first.matchAll(/<th scope="col">([^<]+)</g)].map((match) => match[1]),
+    ['Symbol', 'Sold on', 'Gain'],
+  );
+  assert.deepEqual(
+    [...first.matchAll(/<dt>([^<]+)</g)].map((match) => match[1]),
+    ['Bought on', 'Shares', 'Proceeds', 'Cost', 'Term'],
+  );
+});
+
 test('a phone hides the open gain or leaves out the purchase details', () => {
   const html = renderToStaticMarkup(createElement(Page, { ...purchases(40, [buy]), query: {} }));
   const table = html.slice(html.indexOf('>Open lots<'), html.indexOf('>Transactions<'));

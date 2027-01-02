@@ -1,6 +1,7 @@
 import { lots } from '../../core/lots.ts';
 import { pricesNow } from '../../core/prices-now.ts';
 import { valuation } from '../../parts/positions.ts';
+import { closedInDollars } from '../../tax/dollars.ts';
 import { income } from '../../tax/income.ts';
 import { openInDollars } from '../../tax/open-lots.ts';
 import type { TaxProps } from './feature.ts';
@@ -52,8 +53,18 @@ export function calculate({ market, portfolio }: Input) {
     (one) =>
       one.kind === 'sell' && incomplete.some(({ account, symbol }) => one.account === account && one.symbol === symbol),
   );
+  const soFar = (year: number) => String(year) === today.slice(0, 4);
+  // The newest sale is first, so the newest year is too.
+  const sales = closedInDollars(closed, ratesByDay).sort((a, b) => b.closed.localeCompare(a.closed));
+  const sold = Map.groupBy(sales, (lot) => Number(lot.closed.slice(0, 4)));
   return {
-    years: years.map((one) => ({ ...one, soFar: String(one.year) === today.slice(0, 4) })),
+    years: years.map((one) => ({ ...one, soFar: soFar(one.year) })),
+    sold: Array.from(sold, ([year, rows]) => ({
+      year,
+      soFar: soFar(year),
+      rows,
+      unknown: rows.filter((lot) => lot.gain === null).length,
+    })),
     leftOut: leftOut + unexplained.length,
     transactions,
     open: { ...gains, losses: 0 - gains.losses },
@@ -61,4 +72,6 @@ export function calculate({ market, portfolio }: Input) {
   };
 }
 
-export type Year = ReturnType<typeof calculate>['years'][number];
+type Page = ReturnType<typeof calculate>;
+export type Year = Page['years'][number];
+export type SoldInYear = Page['sold'][number];
