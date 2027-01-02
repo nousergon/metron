@@ -1,6 +1,6 @@
 import type { PricesNowInput, PricesNowResult } from '../core/prices-now.ts';
 import { trading } from '../core/trading.ts';
-import { type Holding, rateOf, type ValuesInput, values } from '../core/values.ts';
+import { type Holding, own, pricedIn, rateOf, type ValuesInput, values } from '../core/values.ts';
 import { type Column, figure, type Row, ratio, sumFigure, zeroCost } from './figures.ts';
 
 /** The evenings of each account: those that all share, and all that were recorded where that is more. */
@@ -30,34 +30,40 @@ export function isDay(day: string | undefined): day is string {
 }
 
 export function valuation(
-  market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>,
+  market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates' | 'currencies'>,
   { prices, day }: PricesNowResult,
 ) {
-  const { closes, rates } = market;
+  const { closes, rates, currencies } = market;
   const today = marketDate.format(new Date(market.now));
 
-  const bySecurity = new Map<string, ReturnType<typeof trading>>();
+  const byHistory = new Map<unknown, ReturnType<typeof trading>>();
   const benchmark = market.indexHistory ?? market.histories?.SPY ?? [];
 
   function securityRows(held: readonly Security[], fallback = closes): Row[] {
-    const { holdings: valued } = values({ holdings: held, closes: fallback, rates, quotes: prices });
+    const { holdings: valued } = values({
+      holdings: held,
+      closes: fallback,
+      rates,
+      quotes: prices,
+      ...(currencies && { currencies }),
+    });
     return held.map((holding, index) => {
       const one = valued[index];
       if (!one) throw new Error('Missing valuation');
       const rate = rateOf(holding.currency, rates);
       const broker = one.priceFrom === 'broker';
       const price = !broker && day && one.priceDay === day ? prices[one.symbol] : undefined;
-      const rows = market.histories?.[one.symbol] ?? [];
-      if (!bySecurity.has(one.symbol)) bySecurity.set(one.symbol, trading({ history: rows, index: benchmark }));
+      const rows = (pricedIn(currencies, holding) && own(market.histories, one.symbol)) || [];
+      if (!byHistory.has(rows)) byHistory.set(rows, trading({ history: rows, index: benchmark }));
       const notes = [];
       if (broker) notes.push('Broker price');
       if (day && one.priceFrom && one.priceDay !== day) notes.push(one.priceDay ?? 'Unknown price date');
-      if (one.priceFrom === 'quote' && market.quotes?.[one.symbol]?.suspect) notes.push('Suspect quote');
+      if (one.priceFrom === 'quote' && own(market.quotes, one.symbol)?.suspect) notes.push('Suspect quote');
       const priceReason = Number.isFinite(one.price) ? 'Exchange rate unavailable.' : 'Price unavailable.';
       const gainReason = Number.isFinite(one.value) ? 'Cost unavailable.' : priceReason;
       return {
         name: one.symbol,
-        trading: bySecurity.get(one.symbol),
+        trading: byHistory.get(rows),
         closeDay: rows.at(-1)?.day,
         description: holding.name,
         kind: holding.kind,

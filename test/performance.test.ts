@@ -371,6 +371,30 @@ test('the names do not add up to the difference to the index, or a foreign one i
   );
   // The fund has only its broker's price.
   assert.equal(withoutReturn, 1);
+  Object.assign(data.market.currencies ?? {}, { ZQC: 'USD' });
+  assert.equal(calculate(data).why.withoutReturn, 2, 'prices of another listing make a return');
+  // ZQ2 holds the listing in dollars that the prices are of, and ZQ1 the one in kronor.
+  const held = data.holdings.find((one) => one.symbol === 'ZQC');
+  assert.ok(held);
+  for (const one of data.history.accounts.ZQ2?.filter((one) => one.day >= '2029-12-28') ?? []) {
+    one.shares.ZQC = 2;
+    one.holdings += 2 * ((one.day === day ? closes[1] : closes[0]) ?? 0);
+  }
+  const dollars = { ...held, account: 'ZQ2', currency: 'USD', quantity: 2 };
+  for (const holdings of [
+    [...data.holdings, dollars],
+    [dollars, ...data.holdings],
+  ]) {
+    const { names, withoutReturn } = calculate({ ...data, holdings }).why;
+    same(
+      names?.find((one) => one.symbol === 'ZQC'),
+      {
+        ourWeight: (2 * (closes[0] ?? 0)) / ((before ?? 0) + 2 * (closes[0] ?? 0)),
+        return: (closes[1] ?? 0) / (closes[0] ?? 0) - 1,
+      },
+    );
+    assert.equal(withoutReturn, 2);
+  }
 });
 
 test('the names of another day explain the difference, or names that do not explain it are shown', () => {

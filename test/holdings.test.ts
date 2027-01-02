@@ -872,6 +872,48 @@ test('a broker price override cannot leave the same fund showing a live move bel
   );
 });
 
+test('a fund held in another currency takes its dollar price, or changes the price of the fund', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const dollars = { ...holding, symbol: 'DIA', quantity: 2, currency: 'USD', brokerValue: 20, brokerDay: '2030-01-02' };
+  const kronor = { ...dollars, account: 'ZQ2', quantity: 1, currency: 'SEK', brokerValue: 300 };
+  function rows(holdings: (typeof sample.holdings)[number][], currency = 'USD') {
+    const market = {
+      ...sample.market,
+      currencies: { DIA: currency },
+      quotes: { DIA: { day: '2030-01-02', last: 12, previous: 10 } },
+      histories: { DIA: [close(10)] },
+    };
+    const { sections, funds } = calculate({ ...sample, holdings, market });
+    return { held: sections.map(({ rows }) => rows[0]), fund: funds.find((row) => row.name === 'DIA') };
+  }
+  const both = rows([kronor, dollars]);
+  same(both, {
+    held: [
+      { value: 24, note: '', closeDay: '2029-12-31', dayShare: 0.2 },
+      { value: 30, note: 'Broker price', dayShare: { value: null } },
+    ],
+    fund: { price: 12, dayShare: 0.2, note: '' },
+  });
+  assert.equal(both.held[1]?.closeDay, undefined);
+  same(rows([kronor]).fund, { price: 12, dayShare: 0.2 });
+  same(rows([kronor], 'SEK').fund, { price: { value: null }, dayShare: { value: null }, note: '' });
+});
+
+test('the split of another listing changes the earnings per share of a holding', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const histories = { ZQA: [close(50), { day: '2030-01-02', close: 25, split: 2 }] };
+  const eps = (currency: string) =>
+    calculate({
+      ...sample,
+      reports: { ZQA: sample.reports.ZQA?.map((one) => ({ ...one, filed: '2030-01-01' })) ?? null },
+      holdings: [{ ...holding, symbol: 'ZQA', currency, brokerValue: 50 }],
+      market: { ...sample.market, currencies: { ZQA: 'USD' }, quotes: {}, histories },
+    }).sections[0]?.rows[0]?.company?.valuation.eps;
+  assert.deepEqual([eps('USD'), eps('SEK')], [2, 4]);
+});
+
 test('the sample supplies prices and close returns for every index fund even without holdings', () => {
   const { funds } = calculate({ ...sample, holdings: [] });
   assert.equal(funds.length, 5);

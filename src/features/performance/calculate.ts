@@ -4,6 +4,7 @@ import { dayReturn, indexLine, type LinePoint } from '../../core/growth.ts';
 import { type Period, periods } from '../../core/periods.ts';
 import { calendarDays, MIN_DAYS, type RatioDay, ROLLING_FROM, ratios } from '../../core/ratios.ts';
 import { byYear, overPeriod, since } from '../../core/results.ts';
+import { own, pricedIn } from '../../core/values.ts';
 import type { PerformanceProps } from './feature.ts';
 
 export const spans = {
@@ -119,17 +120,26 @@ function why(
   const indexReturn = index[at - 1]?.day === from ? dayReturn(index, at, false) : null;
   if (indexReturn === null) return { missing: `The price of the index is missing for ${from} or ${day}.` };
 
+  const key = (account: string, symbol: string) => JSON.stringify([account, symbol]);
   const currencies = new Map<string, string>();
   for (const one of [...history.transactions, ...holdings]) {
-    if ('quantity' in one) currencies.set(one.symbol, one.currency);
+    if ('quantity' in one) currencies.set(key(one.account, one.symbol), one.currency);
   }
-  const shares = input.observations.find((one) => one.day === from)?.shares ?? {};
-  const held = Object.entries(shares).map(([symbol, quantity]) => {
-    const rows = market.histories?.[symbol] ?? [];
+  const shares = Object.entries(history.accounts).flatMap(([account, evenings]) =>
+    Object.entries(evenings.find((one) => one.day === from)?.shares ?? {}).map(
+      ([symbol, quantity]) => [symbol, quantity, currencies.get(key(account, symbol)) ?? ''] as const,
+    ),
+  );
+  const held = shares.map(([symbol, quantity, currency]) => {
+    // Another listing of the symbol is a name of its own, without a return.
+    if (!pricedIn(market.currencies, { symbol, currency })) {
+      return { symbol: `${symbol} in ${currency}`, value: 0, return: null };
+    }
+    const rows = own(market.histories, symbol) ?? [];
     const row = rows.findIndex((one) => one.day === day);
     const close = rows[row - 1]?.close;
     const change = dayReturn(rows, row, false);
-    const [before, after] = [from, day].map((one) => rateOn(history.ratesByDay, currencies.get(symbol) ?? '', one));
+    const [before, after] = [from, day].map((one) => rateOn(history.ratesByDay, currency, one));
     if (close === undefined || change === null || !before || !after) return { symbol, value: 0, return: null };
     return { symbol, value: quantity * close * before, return: ((1 + change) * after) / before - 1 };
   });

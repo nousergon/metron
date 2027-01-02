@@ -26,6 +26,8 @@ export type ValuesInput = {
   holdings: readonly Holding[];
   closes: Record<string, Close | undefined>;
   quotes?: Record<string, Quote | undefined>;
+  /** What the closes and quotes of a symbol are in. Without an entry they are in the holding's currency. */
+  currencies?: Readonly<Record<string, string>>;
   rates: Record<string, number | null | undefined>;
 };
 
@@ -60,8 +62,9 @@ export type ValuesResult = {
   };
 };
 
-function own<T>(map: Record<string, T | undefined> | undefined, key: string): T | undefined {
-  if (map === undefined || !Object.hasOwn(map, key)) return undefined;
+/** An entry of the map itself: a symbol can be named like something that every object has, such as `constructor`. */
+export function own<T>(map: Readonly<Record<string, T | undefined>> | null | undefined, key: string): T | undefined {
+  if (map == null || !Object.hasOwn(map, key)) return undefined;
   return map[key];
 }
 
@@ -69,6 +72,14 @@ export function rateOf(currency: string, rates: ValuesInput['rates']): number | 
   if (currency === 'USD') return 1;
   const rate = own(rates, currency);
   return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 && rate !== 1 ? rate : null;
+}
+
+/** Whether the prices of a symbol are in the currency in which it is held. Two listings can share a symbol. */
+export function pricedIn(
+  currencies: ValuesInput['currencies'],
+  { symbol, currency }: Pick<Holding, 'symbol' | 'currency'>,
+): boolean {
+  return (own(currencies, symbol) ?? currency) === currency;
 }
 
 /** Values each holding in its own currency and in dollars, and sums the known ones. */
@@ -85,8 +96,9 @@ export function values(input: ValuesInput): ValuesResult {
   let previousValueSum = 0;
 
   for (const holding of input.holdings) {
-    const quote = own(input.quotes, holding.symbol);
-    const close = own(input.closes, holding.symbol);
+    const fits = pricedIn(input.currencies, holding);
+    const quote = fits ? own(input.quotes, holding.symbol) : undefined;
+    const close = fits ? own(input.closes, holding.symbol) : undefined;
     const rate = rateOf(holding.currency, input.rates);
 
     let price: number | null = null;

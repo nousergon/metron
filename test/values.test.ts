@@ -86,6 +86,24 @@ test('an inherited property is not market data', () => {
   });
 });
 
+test('a price in another currency values a holding', () => {
+  const holding = { symbol: 'ZQSE', quantity: 2, cost: 50, currency: 'SEK' };
+  const result = values({
+    holdings: [holding, { ...holding, brokerValue: 80, brokerDay: '2030-06-02' }, { ...holding, currency: 'USD' }],
+    closes: { ZQSE: { close: 30, day: '2030-06-03' } },
+    quotes: { ZQSE: { last: 35, previous: 30, day: '2030-06-04' } },
+    rates: { SEK: 0.1 },
+    currencies: { ZQSE: 'USD' },
+  });
+  same(result, {
+    holdings: [
+      { price: null, value: null, dayChange: null },
+      { price: 40, value: 8, priceFrom: 'broker', dayChange: null },
+      { price: 35, value: 70, dayChange: 10 },
+    ],
+  });
+});
+
 test('a foreign rate of one is not used', () => {
   const result = values({
     holdings: [{ symbol: 'ZQSE', quantity: 100, cost: 3000, currency: 'SEK' }],

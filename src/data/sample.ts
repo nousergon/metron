@@ -4,7 +4,7 @@ import { dayReturn, type PriceRow } from '../core/growth.ts';
 import { lots, positions } from '../core/lots.ts';
 import type { PricesNowInput, PricesNowResult, QuoteNow } from '../core/prices-now.ts';
 import type { Transaction } from '../core/transactions.ts';
-import { type Close, values } from '../core/values.ts';
+import { type Close, type ValuesInput, values } from '../core/values.ts';
 
 export const indexFunds = [
   { symbol: 'DIA', name: 'Dow' },
@@ -217,12 +217,14 @@ export function sampleAt(moment: PricesNowResult['state'], seed = 42) {
   const time = { open: '11:00', closed: '17:00', late: '12:00' }[moment];
   const quotes: Record<string, QuoteNow> = {};
   const histories = { ...data.market.histories };
+  const currencies: Record<string, string> = {};
   for (const [i, { symbol }] of indexFunds.entries()) {
     histories[symbol] = data.market.indexHistory.map(({ day }, n) => ({ day, close: 50 + i + Math.sin(n + i) }));
   }
   for (const { symbol, currency } of [...securities, ...indexFunds]) {
     const close = histories[symbol]?.at(-1);
     if (!close) continue;
+    currencies[symbol] = currency;
     const previous = close.close;
     const open = previous * 1.01;
     const last = open * 0.995;
@@ -231,12 +233,13 @@ export function sampleAt(moment: PricesNowResult['state'], seed = 42) {
       histories[symbol] = [...(histories[symbol] ?? []), { day, close: last }];
     }
   }
-  const prices: PricesNowInput = {
+  const prices: PricesNowInput & Pick<ValuesInput, 'currencies'> = {
     now: `${day}T${time}:00-05:00`,
     indexQuote: { day, at, last: 100 },
     indexHistory: data.market.indexHistory,
     quotes,
     histories,
+    currencies,
   };
   return { ...data, market: { closes, rates: data.market.rates, ...prices } };
 }
