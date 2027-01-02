@@ -37,9 +37,9 @@ function compared({ portfolio, market }: Omit<AttributionProps, 'query'>, from: 
   for (const one of [...portfolio.transactions, ...portfolio.holdings]) {
     if ('quantity' in one) currencies.set(one.symbol, one.currency);
   }
-  const shares = portfolio.observations?.find(({ day }) => day === from)?.shares ?? {};
+  const evening = portfolio.observations?.find(({ day }) => day === from);
   const withoutValue: string[] = [];
-  const holdings = Object.entries(shares).flatMap(([symbol, quantity]) => {
+  const holdings = Object.entries(evening?.shares ?? {}).flatMap(([symbol, quantity]) => {
     if (!quantity) return [];
     const close = rows(symbol).find(({ day }) => day === from)?.close;
     const currency = currencies.get(symbol) ?? '';
@@ -60,7 +60,10 @@ function compared({ portfolio, market }: Omit<AttributionProps, 'query'>, from: 
   });
   const result =
     missing.length || indexReturn === null || !members ? null : span({ holdings, members, sectorReturns, indexReturn });
-  return { missing, withoutValue, held: holdings.length + withoutValue.length, result };
+  // The evening had a broker's value for some that have no close. What still has none there makes the part smaller.
+  const valued = holdings.reduce((sum, { value }) => sum + value, 0);
+  const covered = result && (result.covered * valued) / Math.max(valued, evening?.holdings ?? 0);
+  return { missing, withoutValue, held: holdings.length + withoutValue.length, covered, result };
 }
 
 export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof typeof spans = defaultSpan) {
@@ -74,7 +77,7 @@ export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof t
   const { result, ...rest } =
     members && period
       ? compared(data, period.from, period.to)
-      : { missing: [], withoutValue: [], held: 0, result: null };
+      : { missing: [], withoutValue: [], held: 0, covered: null, result: null };
   const sectors = (result?.sectors ?? []).map((one) => ({
     name: one.sector,
     ours: one.ours,

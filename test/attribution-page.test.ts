@@ -52,8 +52,11 @@ test('the page leaves unsaid what its figures count, or what they leave out', ()
   const page = text(data);
   assert.match(page, /From 2029-11-30 to 2029-12-31, with the shares held on the first of these days/);
   assert.match(page, /All returns are without dividends/);
-  assert.match(page, /cover 59\.7% of the value\..*: ZQB\./);
-  assert.match(page, /the value on 2029-11-30 is unknown: ZQE\./);
+  // The broker's value of ZQE is in the whole.
+  assert.match(page, /cover at most 54\.5% of the value\..*a price: ZQB\..*without a close on 2029-11-30: ZQE\./);
+  const ZQE = (data.market.histories?.ZQD ?? []).map(({ day }) => ({ day, close: 50 }));
+  const all = { ...data, market: { ...data.market, histories: { ...data.market.histories, ZQE } } };
+  assert.doesNotMatch(text(all), /at most|without a close/);
   assert.match(page, /The index's shares are those of 2029-12-31, because older ones aren't kept/);
 });
 

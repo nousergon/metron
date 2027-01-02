@@ -29,7 +29,7 @@ function Missing({ all }: { all: ReturnType<typeof calculate> }) {
 export default function Attribution({ query, ...data }: AttributionProps) {
   const chosen = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
   const all = calculate(data, chosen);
-  const { period, result, sectors, total, withoutValue } = all;
+  const { period, result, sectors, total, withoutValue, covered } = all;
   return (
     <>
       <h1>Attribution</h1>
@@ -70,15 +70,14 @@ export default function Attribution({ query, ...data }: AttributionProps) {
               </div>
             ))}
           </dl>
-          {result.leftOut.length > 0 && (
+          {covered !== null && result.leftOut.length + withoutValue.length > 0 && (
             <p>
-              These figures cover {share.format(result.covered)} of the value. Left out are funds, bonds and stocks
-              without a sector or a price: {result.leftOut.join(', ')}.
-            </p>
-          )}
-          {withoutValue.length > 0 && (
-            <p>
-              Left out too, because the value on {period.from} is unknown: {withoutValue.join(', ')}.
+              These figures cover {withoutValue.length > 0 && 'at most '}
+              {share.format(covered)} of the value.
+              {result.leftOut.length > 0 &&
+                ` Left out are funds, bonds and stocks without a sector or a price: ${result.leftOut.join(', ')}.`}
+              {withoutValue.length > 0 &&
+                ` Left out are holdings without a close on ${period.from}: ${withoutValue.join(', ')}. If the broker gave no value either, the figures cover less.`}
             </p>
           )}
           <h2>Sector by sector</h2>
