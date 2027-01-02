@@ -63,7 +63,13 @@ function compared({ portfolio, market }: Omit<AttributionProps, 'query'>, from: 
   // The evening had a broker's value for some that have no close. What still has none there makes the part smaller.
   const valued = holdings.reduce((sum, { value }) => sum + value, 0);
   const covered = result && (result.covered * valued) / Math.max(valued, evening?.holdings ?? 0);
-  return { missing, withoutValue, held: holdings.length + withoutValue.length, covered, result };
+  const counted = (result?.stocks ?? []).flatMap(({ symbol, points }) => {
+    const one = holdings.find((holding) => holding.symbol === symbol);
+    return one && one.return !== null ? [{ symbol, value: one.value, return: one.return, points }] : [];
+  });
+  const whole = counted.reduce((sum, { value }) => sum + value, 0);
+  const stocks = counted.map(({ value, ...one }) => ({ ...one, share: value / whole }));
+  return { missing, withoutValue, held: holdings.length + withoutValue.length, covered, result, stocks };
 }
 
 export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof typeof spans = defaultSpan) {
@@ -77,7 +83,7 @@ export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof t
   const { result, ...rest } =
     members && period
       ? compared(data, period.from, period.to)
-      : { missing: [], withoutValue: [], held: 0, covered: null, result: null };
+      : { missing: [], withoutValue: [], held: 0, covered: null, result: null, stocks: [] };
   const sectors = (result?.sectors ?? []).map((one) => ({
     name: one.sector,
     ours: one.ours,
@@ -96,7 +102,18 @@ export function calculate(data: Omit<AttributionProps, 'query'>, chosen: keyof t
     bySectors: result.bySectors,
     byStocks: result.byStocks,
   };
-  return { members, period, ...rest, result, sectors, total };
+  const { missing, held } = rest;
+  let reason: string | null = null;
+  if (!members) reason = "There are no figures, because there is no list of the index's members.";
+  else if (!period) reason = 'There are no figures, because there are no two evenings after days of trading.';
+  else if (missing.length) {
+    reason = `There are no figures, because these have no price for each day from ${period.from} to ${period.to}: ${missing.join(', ')}.`;
+  } else if (!held) reason = `No holdings on ${period.from}.`;
+  else if (!result) {
+    reason = `There are no figures from ${period.from} to ${period.to}. They need a stock with a sector and prices, no share that was sold short, and a sector for each member of the index.`;
+  }
+  return { period, ...rest, result, reason, sectors, total };
 }
 
 export type Sector = ReturnType<typeof calculate>['sectors'][number];
+export type Stock = ReturnType<typeof calculate>['stocks'][number];

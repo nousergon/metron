@@ -24,7 +24,8 @@ const key = ({ account, name, subject }: Omit<NamedFigure, 'portfolio' | 'value'
   JSON.stringify([account, name, subject]);
 
 test('a figure of the holdings page is missing from the named figures, rounded, or under the wrong account', async () => {
-  const lines = await figures(features, 'ZQMAIN', evening);
+  const holdings = features.filter(({ name }) => name === 'holdings');
+  const lines = await figures(holdings, 'ZQMAIN', evening);
   const found = new Map(lines.map((one) => [key(one), one]));
   function page(accounts: string[]) {
     const { holdings, history } = choose(sample.portfolio, accounts);
@@ -94,7 +95,7 @@ test('a return of the holdings alone passes for that of the account, whose own i
   assert.ok(last);
   const accounts = { ...sample.portfolio.accounts, [first]: [...evenings.slice(0, -1), { ...last, cash: { USD: 1 } }] };
   const lines = await figures(features, 'ZQMAIN', { ...evening, portfolio: { ...sample.portfolio, accounts } });
-  const returns = lines.filter(({ account, name }) => account === first && /^return.*month$/.test(name));
+  const returns = lines.filter(({ account, name }) => account === first && /^return\..*month$/.test(name));
   assert.deepEqual(
     returns.map(({ name, value }) => [name, typeof value]),
     [
@@ -208,8 +209,9 @@ test('the command writes to the database, uses a quote or the clock, or leaves o
       ['ZQ One', 'ZQNONE', null],
     ],
   );
+  // Each other page's figures, which are all unknown here, have a test of their own.
   const values = lines
-    .filter((one) => !ofStock.includes(one))
+    .filter((one) => !ofStock.includes(one) && !/^(risk|attribution)\./.test(one.name))
     .map(({ account, name, subject, value }) => [account, name, subject, value].join(' '));
   assert.deepEqual(values, [
     'ZQ One cash  ',

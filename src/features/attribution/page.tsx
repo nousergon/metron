@@ -1,35 +1,13 @@
 import { Table, writeFigure } from '../../parts/table.tsx';
 import { queryParams } from '../../parts/table-address.ts';
-import { calculate, defaultSpan, type Sector, spans } from './calculate.ts';
+import { calculate, defaultSpan, type Sector, type Stock, spans } from './calculate.ts';
 import type { AttributionProps } from './feature.ts';
 
 const share = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-function Missing({ all }: { all: ReturnType<typeof calculate> }) {
-  const { members, period, missing, held } = all;
-  if (!members) return <p>There are no figures, because there is no list of the index's members.</p>;
-  if (!period) return <p>There are no figures, because there are no two evenings after days of trading.</p>;
-  const between = `${period.from} to ${period.to}`;
-  if (missing.length) {
-    return (
-      <p>
-        There are no figures, because these have no price for each day from {between}: {missing.join(', ')}.
-      </p>
-    );
-  }
-  if (!held) return <p>No holdings on {period.from}.</p>;
-  return (
-    <p>
-      There are no figures from {between}. They need a stock with a sector and prices, no share that was sold short, and
-      a sector for each member of the index.
-    </p>
-  );
-}
-
 export default function Attribution({ query, ...data }: AttributionProps) {
   const chosen = (Object.keys(spans) as (keyof typeof spans)[]).find((key) => key === query.span) ?? defaultSpan;
-  const all = calculate(data, chosen);
-  const { period, result, sectors, total, withoutValue, covered } = all;
+  const { period, result, reason, sectors, total, stocks, withoutValue, covered } = calculate(data, chosen);
   return (
     <>
       <h1>Attribution</h1>
@@ -44,7 +22,7 @@ export default function Attribution({ query, ...data }: AttributionProps) {
           );
         })}
       </nav>
-      {!result && <Missing all={all} />}
+      {reason && <p>{reason}</p>}
       {result && period && (
         <>
           <p>
@@ -101,6 +79,31 @@ export default function Attribution({ query, ...data }: AttributionProps) {
             The index's shares are those of {result.day}, because older ones aren't kept. So they can differ from those
             at the start.
           </p>
+          <h2>Stock by stock</h2>
+          <Table<Stock>
+            fixed
+            query={query}
+            sections={[{ rows: stocks }]}
+            total={{ symbol: 'Total', share: 1, return: result.portfolio, points: result.difference }}
+            empty=""
+            columns={[
+              { key: 'symbol', title: 'Symbol', get: (row) => row.symbol },
+              { key: 'points', title: 'Points', format: 'points', get: (row) => row.points },
+              { key: 'share', title: 'Share of the value', format: 'share', get: (row) => row.share },
+              { key: 'return', title: 'Return', format: 'points', get: (row) => row.return },
+            ]}
+          />
+          <p>
+            A stock's points are its share of the value times its return less that of the index. They add up to the
+            difference from the index.
+          </p>
+          {Math.abs(result.spyGap) > 0.005 && (
+            <p>
+              SPY did {(Math.abs(result.spyGap) * 100).toFixed(2)} points {result.spyGap > 0 ? 'better' : 'worse'} than
+              the index worked out from its sectors. Against SPY, the difference would be that much{' '}
+              {result.spyGap > 0 ? 'lower' : 'higher'}.
+            </p>
+          )}
         </>
       )}
     </>

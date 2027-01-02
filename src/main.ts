@@ -6,6 +6,7 @@ import { features } from './features/list.ts';
 import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
+import { countStreak } from './jobs/streak.ts';
 import { failed, sync } from './jobs/sync.ts';
 import { isDay } from './parts/positions.ts';
 import { open } from './store/db.ts';
@@ -18,6 +19,7 @@ const needs = {
   evening: 'market',
   explain: 'from,name,reason',
   figures: 'market,portfolio',
+  streak: 'market,portfolio',
   sync: '',
   'take-in': '',
 };
@@ -56,7 +58,7 @@ try {
   const db = await open(url);
   let lines: object[];
   try {
-    if (command !== 'figures') {
+    if (command !== 'figures' && command !== 'streak') {
       at = 'database upgrade';
       if ((await upgrade(db)).unknown.length) throw new Error();
     }
@@ -80,6 +82,9 @@ try {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);
       lines = [{ ...counts, milliseconds, peakMb: resourceUsage().maxRSS / 1024 }];
+    } else if (command === 'streak') {
+      at = 'counting';
+      lines = [await countStreak(db, { market, portfolio })];
     } else if (command === 'explain') {
       at = 'explaining';
       await explain(db, { name, account, from, reason });
