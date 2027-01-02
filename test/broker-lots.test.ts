@@ -68,6 +68,7 @@ test('missing shares close the oldest lot and only the missing part of the next'
       { quantity: 1, cost: 10 },
     ],
     unexplained: [{ symbol: 'ZQAA', quantity: -5 }],
+    incomplete: [{ symbol: 'ZQAA' }],
   });
   assert.deepEqual(input, before);
 });
@@ -158,12 +159,18 @@ test('a sale of few shares disappears beside one of many, or the error of adding
     [[0.3], [0.1, 0.2], null],
     [[0.1, 0.2], [0.3], null],
     [[1_000_000.3], [1_000_000.1, 0.2], null],
-  ] as const) {
+    [[2_000_000, 0.000001], Array(2500).fill(800), 0.000001],
+    [[32, 0.000000001], [32], 0.000000001],
+  ] as [number[], number[], number | null][]) {
     const closedLots = listed.map((quantity) => ({ ...lot, quantity }));
     const { closed } = fromStatement({ ...input, transactions: sell(...sold), closedLots });
     const [more] = closed.slice(listed.length);
-    assert.equal(more === undefined ? null : Number(more.quantity.toPrecision(3)), missing);
+    assert.equal(more?.quantity ?? null, missing);
   }
+  // What `lots` takes for nothing is no sale, and its fee isn't taken from another one.
+  const nothing = { ...sale, quantity: 1e-10, fees: 1 };
+  const { closed } = fromStatement({ ...input, transactions: [...sell(1), nothing] });
+  same(closed, [{ quantity: 1, proceeds: 30 }]);
 });
 
 test('more sold than bought matters although the broker lists the sale, or is not noticed when it does not', () => {
