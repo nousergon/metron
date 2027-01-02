@@ -3,6 +3,7 @@ import { arrayBuffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { SnapshotError, source } from './data/source.ts';
 import { features } from './features/list.ts';
+import { againstBrokers, everyAccount } from './jobs/against-broker.ts';
 import { explain, readFigures, storeComparison } from './jobs/compare.ts';
 import { EveningJobError, recordEvening } from './jobs/evening.ts';
 import { figures } from './jobs/figures.ts';
@@ -15,6 +16,7 @@ import { TakeInError, takeIn } from './store/take-in.ts';
 import { upgrade } from './store/upgrade.ts';
 
 const needs = {
+  'against-broker': 'market',
   compare: 'market,portfolio',
   evening: 'market',
   explain: 'from,name,reason',
@@ -23,6 +25,7 @@ const needs = {
   sync: '',
   'take-in': '',
 };
+const readsOnly = ['against-broker', 'figures', 'streak'];
 const verb = process.argv[2] ?? '';
 const command = Object.hasOwn(needs, verb) ? (verb as keyof typeof needs) : 'take-in';
 const started = performance.now();
@@ -58,7 +61,7 @@ try {
   const db = await open(url);
   let lines: object[];
   try {
-    if (command !== 'figures' && command !== 'streak') {
+    if (!readsOnly.includes(command)) {
       at = 'database upgrade';
       if ((await upgrade(db)).unknown.length) throw new Error();
     }
@@ -78,6 +81,11 @@ try {
         at = 'comparing';
         lines = [await storeComparison(db, { day, portfolio, other, ours })];
       } else lines = ours;
+    } else if (command === 'against-broker') {
+      at = 'reading the portfolios';
+      const accounts = await everyAccount(db);
+      at = 'reading the market';
+      lines = [await againstBrokers(accounts, market)];
     } else if (command === 'evening') {
       const counts = await recordEvening(db, market);
       const milliseconds = Math.round(performance.now() - started);

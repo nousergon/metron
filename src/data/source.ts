@@ -7,7 +7,7 @@ import { about, canNameFile, history, quotes, rate } from './market.ts';
 import { members, sectorMembers } from './members.ts';
 import { factorFunds, indexFunds, sectorFunds } from './sample.ts';
 
-const index = 'SPY';
+export const index = 'SPY';
 
 /** Each account under the name that the pages show and the address lists between commas. */
 function named(stored: readonly StoredAccount[]) {
