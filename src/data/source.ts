@@ -7,6 +7,7 @@ import { facts } from './filings.ts';
 import { about, canNameFile, history, quotes, rate, type SavedQuotes } from './market.ts';
 import { members, sectorMembers } from './members.ts';
 import { factorFunds, indexFunds, sectorFunds } from './sample.ts';
+import { together } from './statement.ts';
 
 export const index = 'SPY';
 
@@ -133,11 +134,7 @@ export async function source(
   const said = new Map(
     Array.from(
       Map.groupBy(held, ({ symbol }) => symbol),
-      ([symbol, rows]) => {
-        const all = new Set(rows.flatMap(({ kind }) => kind ?? []));
-        const [kind] = all.size === 1 ? all : [];
-        return [symbol, { name: rows.find(({ name }) => name)?.name, kind }] as const;
-      },
+      ([symbol, rows]) => [symbol, together(rows)] as const,
     ),
   );
   const portfolio = {

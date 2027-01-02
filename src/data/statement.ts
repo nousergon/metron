@@ -4,7 +4,9 @@ import { readTransactions, type Transaction } from '../core/transactions.ts';
 
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
 /** The name and the kind are what the broker says, for a holding that the price files don't know. */
-type Holding = Position & { value: number | null; name?: string; kind?: string };
+const kinds = ['stock', 'fund', 'bond', 'option', 'crypto'] as const;
+type Said = { name?: string; kind?: (typeof kinds)[number] };
+type Holding = Position & Said & { value: number | null };
 type OpenLot = Position & { acquired: string | null };
 type ClosedLot = OpenLot & { key: string; closed: string; proceeds: number | null };
 
@@ -113,12 +115,17 @@ function lot(row: Row, at: string): OpenLot {
 }
 
 /** What the broker doesn't say is left out, so that a holding looks the same before and after it was stored. */
-function said(row: Row, at: string): Pick<Holding, 'name' | 'kind'> {
-  const { name = null, kind = null } = row;
-  return {
-    ...(name !== null && { name: text(name, `${at}.name`) }),
-    ...(kind !== null && { kind: text(kind, `${at}.kind`) }),
-  };
+function said(row: Row, at: string): Said {
+  // A kind that we have no word for is unknown, and no reason to refuse the holding.
+  const kind = kinds.find((one) => one === row.kind);
+  return { ...(row.name != null && { name: text(row.name, `${at}.name`) }), ...(kind && { kind }) };
+}
+
+/** What rows of one symbol say together: the first name, and the kind if no two of them disagree. */
+export function together(rows: readonly Said[]): Said {
+  const name = rows.find((one) => one.name)?.name;
+  const [kind, ...others] = new Set(rows.flatMap((one) => one.kind ?? []));
+  return { ...(name && { name }), ...(kind && !others.length && { kind }) };
 }
 
 function sum(a: number | null, b: number | null, at: string): number | null {
@@ -145,7 +152,13 @@ function holdings(value: unknown): Snapshot<Holding> {
     previous.cost = sum(previous.cost, row.cost, `${at}.cost`);
     previous.value = sum(previous.value, row.value, `${at}.value`);
   }
-  return { complete, rows: [...bySymbol.values()].filter((row) => row.quantity !== 0) };
+  const words = Map.groupBy(rows, (row) => row.symbol);
+  return {
+    complete,
+    rows: [...bySymbol.values()]
+      .filter((row) => row.quantity !== 0)
+      .map(({ name, kind, ...row }) => ({ ...row, ...together(words.get(row.symbol) ?? []) })),
+  };
 }
 
 function transactions(value: unknown, account: string): Statement['transactions'] {

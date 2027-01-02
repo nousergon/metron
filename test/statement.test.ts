@@ -112,6 +112,20 @@ test('holdings add by symbol without changing the source or guessing unknown tot
   same(readLine({ ...statement, holdings: { complete: true, rows: [holding, offset] } }), { holdings: { rows: [] } });
 });
 
+test('the name or kind of a later row is lost, one of two kinds wins, or a kind that nobody knows is kept', () => {
+  const said = (...rows: object[]) => {
+    const line = { ...statement, holdings: { complete: true, rows: rows.map((one) => ({ ...holding, ...one })) } };
+    const read = readLine(line);
+    const [row] = read.type === 'statement' ? read.holdings.rows : [];
+    return [row?.name, row?.kind];
+  };
+  const bond = { name: 'ZQ Bank 5% 2035', kind: 'bond' };
+  assert.deepEqual(said({}, bond), [bond.name, 'bond']);
+  assert.deepEqual(said(bond, { kind: 'fund' }, bond), [bond.name, undefined]);
+  assert.deepEqual(said({ ...bond, kind: 'other' }), [bond.name, undefined]);
+  assert.throws(() => said({ name: '' }), /holdings.rows\[0\].name/);
+});
+
 test('one holding cannot mix currencies', () => {
   const rows = [holding, { ...holding, currency: 'EUR' }];
   assert.throws(() => readLine({ ...statement, holdings: { complete: true, rows } }), /holdings.*\[1\].*currency/);

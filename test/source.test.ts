@@ -129,7 +129,7 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
 });
 
 test("a broker's name replaces that of the price file, or a kind on which brokers disagree is shown", async (t) => {
-  const bond = { name: 'ZQ Bank 5% 2035', kind: 'bond', value: 5 };
+  const bond = { name: 'ZQ Bank 5% 2035', kind: 'bond' as const, value: 5 };
   const stored = [
     account('ZQ1', 'ZQ One', [row('ZQ 5/35', 1), row('ZQA', 1, bond), row('ZQTWO', 1, { ...bond, kind: 'fund' })]),
     account('ZQ2', 'ZQ Two', [row('ZQ 5/35', 1, bond), row('ZQTWO', 1, bond)]),
