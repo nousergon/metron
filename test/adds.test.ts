@@ -53,7 +53,8 @@ test('a total is right although an account lacks its cash', async () => {
   const data = { ...sample, ...choose({ ...portfolio, accounts }, []) };
   for (const page of ['holdings', 'accounts']) {
     const sums = await features.find(({ name }) => name === page)?.adds?.();
-    assert.deepEqual(sums?.default(data).map(adds), ['unknown', 'right', 'right', 'unknown'], page);
+    const kinds = page === 'accounts' ? ['unknown', 'right'] : [];
+    assert.deepEqual(sums?.default(data).map(adds), ['unknown', 'right', 'right', ...kinds, 'unknown'], page);
   }
 });
 
