@@ -44,6 +44,8 @@ Both take `--quotes FILE`, a saved file of the form of `quotes.json`, and then g
 
 `src/core/follows.ts` estimates a fund that has one price a day from the quote of one that moves like it. It answers only if the quote is one of today and its day before is the day of the fund's newest close. The price isn't a close, so nothing stores it.
 
+`src/core/trading-days.ts` is the one place that knows which days the market was open. It knows them from the days of the index file alone, without a calendar of holidays. For a day before the first or after the last of them its answer is null, which is not the same as no day missed.
+
 `src/data/filings.ts` reads the collector's SEC filing Parquet files with the same `hyparquet` reader as market data. It returns only the facts needed by `src/core/company.ts`, preserving the latest US GAAP report date and whether foreign forms were present even when those rows are discarded. The company calculation takes filings, prices and splits as inputs. The company figures page can pass the reader's result directly and supply the valuation date for the 15-month freshness check.
 
 `src/data/source.ts` makes the object that the pages take, like the one in `src/data/sample.ts`, from a stored portfolio and the collector's folder. A symbol that is stored in another currency than that of its prices gets nothing of the market for any account, because the calculations know a stock by its symbol alone.
