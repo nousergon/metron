@@ -60,8 +60,9 @@ export type ValuesResult = {
   };
 };
 
-function own<T>(map: Record<string, T | undefined> | undefined, key: string): T | undefined {
-  if (map === undefined || !Object.hasOwn(map, key)) return undefined;
+/** Takes only what the map itself has, never what every object inherits. */
+export function own<T>(map: Readonly<Record<string, T | undefined>> | null | undefined, key: string): T | undefined {
+  if (!map || !Object.hasOwn(map, key)) return undefined;
   return map[key];
 }
 
