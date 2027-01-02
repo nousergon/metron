@@ -62,6 +62,9 @@ export function valuation(
       const price = !broker && day && one.priceDay === day ? prices[one.symbol] : undefined;
       const rows = market.histories?.[one.symbol] ?? [];
       if (!bySecurity.has(one.symbol)) bySecurity.set(one.symbol, trading({ history: rows, index: benchmark }));
+      const before = one.value !== null && one.dayChange !== null ? one.value - one.dayChange : null;
+      const overnight =
+        before !== null && price?.sinceOpen != null && price.overnight !== null ? price.overnight * before : null;
       const notes = [];
       if (broker) notes.push('Broker price');
       if (day && one.priceFrom && one.priceDay !== day) notes.push(one.priceDay ?? 'Unknown price date');
@@ -81,6 +84,12 @@ export function valuation(
         dayShare: figure(price ? one.dayShare : null, 'Day change unavailable.'),
         overnight: figure(price?.overnight, 'Change before opening unavailable.'),
         sinceOpen: figure(price?.sinceOpen, 'Change since opening unavailable.'),
+        overnightDollars: figure(overnight, 'Change before opening unavailable.'),
+        sinceOpenDollars: figure(
+          overnight !== null && one.dayChange !== null ? one.dayChange - overnight : null,
+          'Change since opening unavailable.',
+        ),
+        before: overnight !== null && before !== null ? before : undefined,
         value: figure(one.value, priceReason),
         gain: figure(one.gain, gainReason),
         share: figure(one.gainShare, one.cost === 0 ? zeroCost : gainReason),
