@@ -1,12 +1,18 @@
 import type { Statement } from '../data/statement.ts';
 import { type ClosedLot, lots, type OpenLot, term } from './lots.ts';
+import type { Transaction } from './transactions.ts';
 
-type Open = OpenLot & { currency: string };
 export type Closed = Omit<ClosedLot, 'closed' | 'proceeds'> & { closed: string | null; proceeds: number | null };
+/** What is used of a statement. The transactions of the sample have no key. */
+type Listed = Pick<Statement, 'holdings' | 'openLots' | 'closedLots'> & {
+  account: { id: string };
+  transactions: readonly Transaction[];
+};
 type Shares = { symbol: string; quantity: number };
-type Result = {
+/** Of one account. `incomplete` are the symbols for which the lots may be wrong. */
+export type AccountLots = {
   from: 'broker' | 'transactions';
-  open: Open[];
+  open: OpenLot[];
   closed: Closed[];
   unexplained: Shares[];
   incomplete: string[];
@@ -18,7 +24,7 @@ function totals(rows: Shares[]) {
   return sums;
 }
 
-function brokerLots({ account: { id: account }, openLots, closedLots, transactions }: Statement) {
+function brokerLots({ account: { id: account }, openLots, closedLots, transactions }: Listed) {
   const open = openLots.rows
     .filter((lot) => lot.quantity !== 0)
     .map((lot) => ({
@@ -41,20 +47,12 @@ function brokerLots({ account: { id: account }, openLots, closedLots, transactio
   return { open, closed, incomplete };
 }
 
-function transactionLots({ transactions, holdings, openLots, closedLots }: Statement) {
+function transactionLots({ transactions, openLots, closedLots }: Listed) {
   const result = lots(transactions);
-  const currencies = new Map<string, string>();
-  for (const one of transactions) {
-    if (one.kind === 'buy' || one.kind === 'reinvest' || one.kind === 'transfer-in') {
-      currencies.set(one.symbol, one.currency);
-    }
-  }
-  for (const row of holdings.rows) currencies.set(row.symbol, row.currency);
-  const open = result.open.map((lot) => ({ ...lot, currency: currencies.get(lot.symbol) ?? 'USD' }));
   const incomplete = new Set(result.incomplete.map((one) => one.symbol));
   for (const lot of openLots.rows) incomplete.add(lot.symbol);
   for (const lot of closedLots) incomplete.add(lot.symbol);
-  return { open, closed: result.closed, incomplete };
+  return { open: result.open, closed: result.closed, incomplete };
 }
 
 export function sameShares(total: number, shares: number) {
@@ -62,7 +60,7 @@ export function sameShares(total: number, shares: number) {
 }
 
 /** Close missing shares oldest first, without inventing a sale. */
-function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed[]): Shares[] {
+function reconcile(holdings: Statement['holdings'], open: OpenLot[], closed: Closed[]): Shares[] {
   if (!holdings.complete) return [];
   const held = new Map(holdings.rows.map((row) => [row.symbol, row.quantity]));
   const groups = Map.groupBy(open, (lot) => lot.symbol);
@@ -104,7 +102,7 @@ function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed
   return unexplained;
 }
 
-export function fromStatement(statement: Statement): Result {
+export function fromStatement(statement: Listed): AccountLots {
   const broker = statement.openLots.complete;
   const { open, closed, incomplete } = broker ? brokerLots(statement) : transactionLots(statement);
   const unexplained = reconcile(statement.holdings, open, closed);

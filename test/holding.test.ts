@@ -1,10 +1,24 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import { buildSync } from 'esbuild';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { choose } from '../src/core/choice.ts';
-import { sample, sampleAt } from '../src/data/sample.ts';
+import { ownLots, sample, sampleAt } from '../src/data/sample.ts';
 import { calculate } from '../src/features/holding/calculate.ts';
 import { calculate as holdings } from '../src/features/holdings/calculate.ts';
 import { features, findFeature, menu } from '../src/features/list.ts';
+
+/** The sample with more transactions, or other holdings, and the lots that follow from them. */
+function changed(
+  data: Parameters<typeof calculate>[0],
+  transactions: typeof sample.portfolio.transactions,
+  holdings = data.holdings,
+) {
+  const lots = ownLots(Object.keys(data.portfolio.taxTypes), transactions, holdings);
+  return { ...data, holdings, portfolio: { ...data.portfolio, transactions, lots } };
+}
 
 test('hiding Holding in the menu keeps its address', () => {
   const feature = findFeature(features, 'holding');
@@ -49,11 +63,11 @@ test('a sold position keeps its history only in the selling account', () => {
   assert.ok(held);
   const { symbol, account, currency, quantity } = held;
   const sale = { kind: 'sell', symbol, account, currency, quantity, date: '2029-12-31', price: 50 } as const;
-  const data = {
-    ...sample,
-    holdings: sample.holdings.filter((one) => one.symbol !== symbol),
-    portfolio: { ...sample.portfolio, transactions: [...sample.portfolio.transactions, sale] },
-  };
+  const data = changed(
+    sample,
+    [...sample.portfolio.transactions, sale],
+    sample.holdings.filter((one) => one.symbol !== symbol),
+  );
   const result = calculate(data, { symbol });
   assert.ok(result && !result.position && result.sold.length);
   assert.deepEqual(
@@ -88,8 +102,7 @@ test('a dividend cannot establish a yield on an incomplete statement', () => {
     date: '2029-06-15',
     amount: 5,
   } as const;
-  const portfolio = { ...sample.portfolio, transactions: [...sample.portfolio.transactions, dividend] };
-  const result = calculate({ ...sample, portfolio }, { symbol: dividend.symbol });
+  const result = calculate(changed(sample, [...sample.portfolio.transactions, dividend]), { symbol: dividend.symbol });
   assert.ok(result?.incomplete);
   assert.equal(result.yieldShare, null);
 });
@@ -193,8 +206,7 @@ test('fractional purchases keep the dividend yield when shares differ only by ro
     price: 50,
   }));
   const dividend = { kind: 'dividend', account, currency, symbol, date: '2029-06-15', amount: 5 } as const;
-  const portfolio = { ...sample.portfolio, transactions: [...transactions, dividend] };
-  const result = calculate({ ...sample, holdings: [{ ...held, quantity: 0.3 }], portfolio }, { symbol });
+  const result = calculate(changed(sample, [...transactions, dividend], [{ ...held, quantity: 0.3 }]), { symbol });
   assert.equal(result?.incomplete, false);
   assert.ok(typeof result.position?.value === 'number');
   assert.equal(result.yieldShare, dividend.amount / result.position.value);
@@ -211,8 +223,7 @@ test('open lots in an account missing from the position invalidate the dividend 
     quantity: 1,
     price: 40,
   } as const;
-  const portfolio = { ...data.portfolio, transactions: [...data.portfolio.transactions, buy] };
-  const result = calculate({ ...data, portfolio }, { symbol: buy.symbol });
+  const result = calculate(changed(data, [...data.portfolio.transactions, buy]), { symbol: buy.symbol });
   assert.ok(result?.incomplete);
   assert.equal(result.yieldShare, null);
 });
@@ -237,10 +248,41 @@ test('stale shares in one account invalidate the combined dividend yield', () =>
   const account = 'ZQ2';
   const buy = { kind: 'buy', account, symbol, currency, quantity, date: '2029-01-02', price: 40 } as const;
   const holdings = [...data.holdings, { ...held, account }];
-  const portfolio = { ...data.portfolio, transactions: [...data.portfolio.transactions, buy] };
-  const result = calculate({ ...data, holdings, portfolio }, { symbol });
+  const result = calculate(changed(data, [...data.portfolio.transactions, buy], holdings), { symbol });
   assert.equal(result?.incomplete, false);
   assert.match(result.position?.note ?? '', /Stale shares/);
   assert.equal(result.yieldShare, null);
   assert.match(result.yieldReason ?? '', /Stale shares/);
+});
+
+const bundle = buildSync({
+  entryPoints: ['src/features/holding/page.tsx'],
+  bundle: true,
+  format: 'cjs',
+  jsx: 'automatic',
+  loader: { '.css': 'empty' },
+  packages: 'external',
+  platform: 'node',
+  write: false,
+}).outputFiles[0]?.text;
+assert.ok(bundle);
+const module = { exports: {} };
+new Function('module', 'require', bundle)(module, createRequire(import.meta.url));
+const { default: Page } = module.exports as typeof import('../src/features/holding/page.tsx');
+
+test('a sale hides what it brought, one without a known lot has an invented one, or an open lot what it is worth', () => {
+  const trade = { account: 'ZQ1', symbol: 'ZQA', currency: 'USD', price: 60 } as const;
+  const held = sample.holdings.filter((one) => one.symbol === 'ZQA').slice(0, 1);
+  assert.ok(held[0]);
+  const lots = (...kinds: ('buy' | 'sell')[]) => {
+    const trades = kinds.map((kind) => ({ ...trade, kind, date: '2029-03-15', quantity: 1 }));
+    const data = changed(sample, trades, held);
+    const html = renderToStaticMarkup(createElement(Page, { ...data, query: { symbol: 'ZQA' } }));
+    return html.replaceAll(/<[^>]*>/g, ' ').replaceAll(/\s+/g, ' ');
+  };
+  const unknown = lots('sell');
+  assert.match(unknown, /Lots Incomplete lot history\./);
+  assert.doesNotMatch(unknown, /Sold ZQ1/);
+  assert.match(lots('buy', 'sell'), /Sold ZQ1 · 2029-03-15 .* 1 shares · Proceeds \$60\.00 · Cost \$60\.00 · Gain /);
+  assert.match(lots('buy'), /Open ZQ1 · 2029-03-15 .* 1 shares · Value \$49\.98 · Cost \$60\.00 · Gain -\$10\.02 /);
 });
