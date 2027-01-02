@@ -161,12 +161,21 @@ test('a sale of few shares disappears beside one of many, or the error of adding
     [[1_000_000.3], [1_000_000.1, 0.2], null],
     [[2_000_000, 0.000001], Array(2500).fill(800), 0.000001],
     [[32, 0.000000001], [32], 0.000000001],
+    [[2_000_000.000000001], [2_000_000], 0.000000001],
+    [[2_000_000, 0.000000001], [2_000_000.000000001], null],
+    [[0.000000001], [0.0000000005, 0.0000000005], null],
   ] as [number[], number[], number | null][]) {
     const closedLots = listed.map((quantity) => ({ ...lot, quantity }));
     const { closed } = fromStatement({ ...input, transactions: sell(...sold), closedLots });
     const [more] = closed.slice(listed.length);
     assert.equal(more?.quantity ?? null, missing);
   }
+  // The same where the transactions' own lots lose it.
+  const buy = { ...sale, kind: 'buy', date: '2030-01-01' } as const;
+  const bits = [32, 0.000000001].map((quantity) => ({ ...buy, quantity }));
+  const openLots = { complete: false, rows: [] };
+  const all = fromStatement({ ...input, openLots, transactions: [...bits, ...sell(32.000000001)] });
+  same(all, { closed: [{ quantity: 32 }, { quantity: 0.000000001, cost: null }], incomplete: unclear });
   // What `lots` takes for nothing is no sale, and its fee isn't taken from another one.
   const nothing = { ...sale, quantity: 1e-10, fees: 1 };
   const { closed } = fromStatement({ ...input, transactions: [...sell(1), nothing] });

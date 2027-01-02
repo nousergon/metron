@@ -82,20 +82,20 @@ function reconcile(holdings: Statement['holdings'], open: OpenLot[], closed: Clo
   return unexplained;
 }
 
-/** Of a share, in exact sums: more than any quantity from `NOTHING` on has. */
-const DECIMALS = 24;
+/** In exact sums, of a share: more than any float has. */
+const DECIMALS = 400;
 
 type Sale = Extract<Transaction, { kind: 'sell' }>;
 
-/** Adds quantities as the decimal numbers that they are, so that nothing of them is lost or left over. */
-function total(quantities: readonly number[], minus: readonly number[] = []) {
+/** What the quantities are more than others, added as the decimal numbers that they are written as: nothing is rounded. */
+function beyond(quantities: readonly number[], others: readonly number[]) {
   const exact = (quantity: number) => {
-    // A float keeps the first 15 digits of a decimal number.
-    const [digits = '', exponent] = quantity.toExponential(14).split('e');
-    return BigInt(digits.replace('.', '')) * 10n ** BigInt(Number(exponent) + DECIMALS - 14);
+    const [digits = '', exponent] = quantity.toExponential().split('e');
+    const [whole = '', part = ''] = digits.split('.');
+    return BigInt(whole + part) * 10n ** BigInt(DECIMALS + Number(exponent) - part.length);
   };
   const added = (all: bigint, one: number) => all + exact(one);
-  return Number(quantities.reduce(added, 0n) - minus.reduce(added, 0n)) / 10 ** DECIMALS;
+  return Number(`${quantities.reduce(added, 0n) - others.reduce(added, 0n)}e-${DECIMALS}`);
 }
 
 function sum(values: readonly (number | null)[]) {
@@ -109,8 +109,8 @@ function withoutLots(sales: readonly Sale[], listed: readonly Closed[]): Closed[
     const [first] = group;
     if (!first) continue;
     const { account, symbol, currency, date: closed } = first;
-    const lots = listed.filter((one) => one.closed === closed && one.currency === currency && one.quantity >= NOTHING);
-    const quantity = total(
+    const lots = listed.filter((one) => one.closed === closed && one.currency === currency);
+    const quantity = beyond(
       group.map((one) => one.quantity),
       lots.map((one) => one.quantity),
     );
@@ -148,17 +148,14 @@ export function fromStatement(statement: Input): AccountLots {
   for (const symbol of new Set(rows.map((one) => one.symbol))) {
     const is = (one: { symbol: string }) => one.symbol === symbol;
     const listed = broker.closed.filter(is);
-    const explained = !own.incomplete.some(is);
-    if (explained && !openLots.complete && !listed.length) {
-      closed.push(...own.closed.filter(is));
-      continue;
-    }
-    const unknown = withoutLots(sales.filter(is), listed);
-    closed.push(...listed, ...unknown);
+    const byBroker = openLots.complete || listed.length > 0;
+    const sold = byBroker ? listed : own.closed.filter(is);
+    const unknown = withoutLots(sales.filter(is), sold);
+    closed.push(...sold, ...unknown);
     // Where the broker names the symbol, its list of the open lots must be there too: the sold ones don't tell which
     // are left. Where it doesn't, the transactions must have nothing of it either.
     const named = listed.length > 0 || (openLots.complete && open.some(is));
-    const known = named ? openLots.complete : explained && !own.open.some(is);
+    const known = named ? openLots.complete : !own.incomplete.some(is) && !(byBroker && own.open.some(is));
     if (!known || unknown.length) incomplete.add(symbol);
   }
   closed.sort((a, b) => (a.closed ?? '').localeCompare(b.closed ?? ''));
