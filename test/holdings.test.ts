@@ -275,28 +275,47 @@ test('the range of the change adds up the holdings as if they moved together, or
   const closes = (first: number) =>
     days.map((day, i) => ({ day, close: 10 * (1 + first) ** Math.ceil(i / 2) * (1 - first) ** Math.floor(i / 2) }));
   const histories = { ZQA: closes(0.1), ZQB: closes(-0.1), ZQC: closes(0.1).slice(1), ZQD: closes(0.1) };
-  const quote = { day: '2030-01-02', last: 10, previous: 10 };
+  const at = '2030-01-02T10:58:00-05:00';
+  const quote = { day: '2030-01-02', last: 10, previous: 10, at };
+  const early = { ...quote, at: '2030-01-02T10:13:00-05:00' };
   const range = (symbols: string[], now = '11:13') =>
     calculate({
       holdings: symbols.map((symbol) => ({ account: 'ZQ1', symbol, currency: 'USD', quantity: 1 })),
       history: { accounts: {}, transactions: [] },
       market: {
         now: `2030-01-02T${now}:00-05:00`,
-        indexQuote: { ...quote, at: '2030-01-02T10:58:00-05:00' },
+        indexQuote: quote,
         indexHistory: histories.ZQA,
-        quotes: { ZQA: quote, ZQB: quote, ZQC: quote, ZQD: { ...quote, at: '2030-01-02T10:13:00-05:00' } },
+        quotes: {
+          ZQA: quote,
+          ZQB: quote,
+          ZQC: quote,
+          ZQD: early,
+          ZQE: { ...quote, at: null },
+          ZQF: { ...quote, at: 'soon' },
+        },
         histories,
         closes: {},
         rates: {},
       },
     }).moved;
-  const one = { minutes: 15, dollars: 1.96 * Math.sqrt(60 / 59) * Math.sqrt(15 / 390), without: [] };
+  const one = {
+    minutes: 15,
+    dollars: 1.96 * Math.sqrt(60 / 59) * Math.sqrt(15 / 390),
+    withoutTime: [],
+    withoutPrices: [],
+  };
   same(range(['ZQA']), one);
   same(range(['ZQA'], '11:58'), { ...one, minutes: 60, dollars: 2 * one.dollars });
   same(range(['ZQA', 'ZQB']), { ...one, dollars: 0 });
-  same(range(['ZQA', 'ZQC']), { ...one, without: ['ZQC'] });
+  same(range(['ZQA', 'ZQC']), { ...one, withoutPrices: ['ZQC'] });
   same(range(['ZQA', 'ZQD']), { ...one, minutes: 60, dollars: one.dollars * (1 + 2) });
-  assert.equal(range(['ZQC']), null);
+  // The oldest quote is that of a holding that isn't counted.
+  histories.ZQD = histories.ZQD.slice(1);
+  same(range(['ZQA', 'ZQD']), { ...one, minutes: 60, withoutPrices: ['ZQD'] });
+  same(range(['ZQA', 'ZQE', 'ZQF']), { ...one, withoutTime: ['ZQE', 'ZQF'] });
+  same(range(['ZQC']), { minutes: 15, dollars: null, withoutPrices: ['ZQC'] });
+  same(range(['ZQE']), { minutes: null, dollars: null, withoutTime: ['ZQE'] });
   assert.equal(range(['ZQA'], '17:00'), null);
   assert.match(whole(), /The quotes are up to 2 minutes old\..* can have moved by ±<span>\$[\d.]+<\/span>/);
 });
