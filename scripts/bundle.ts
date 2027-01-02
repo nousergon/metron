@@ -35,6 +35,12 @@ await cp(standalone, web, {
 });
 await cp('.next/static', join(web, '.next/static'), { recursive: true, filter: include });
 
+/** The text under the heading "License", up to the next heading. Only the name of a licence is no text. */
+function licenceIn(readme: string) {
+  const part = readme.split(/^#+ *licen[cs]e *$|^licen[cs]e *\n-+$/im)[1]?.split(/^#+ |^.+\n[-=]{3,}$/m)[0];
+  return part && /warrant/i.test(part) ? `${part.trim()}\n` : undefined;
+}
+
 // The standalone trace and esbuild both omit licence files. Include Next's vendored packages too.
 const packages = new Set(['scheduler']);
 for (const input of Object.keys(metafile.inputs)) {
@@ -50,10 +56,14 @@ for (const name of packages) {
   const files = (await readdir(source)).filter((file) => /^(licen[cs]e|copying|notice)\b/i.test(file));
   if (files.length) {
     for (const file of files) await cp(join(source, file), join(output, file));
-  } else if (name === 'pg-types' || name === 'pgpass') {
-    const license = (await readFile(join(source, 'README.md'), 'utf8')).match(/^## License\s+([\s\S]+)/im);
-    if (!license?.[1]) throw new Error('Missing licence');
-    await writeFile(join(output, 'LICENSE'), license[1]);
+    continue;
+  }
+  const { license } = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
+  const text = await readFile(join(source, 'README.md'), 'utf8').then(licenceIn, () => undefined);
+  if (text) {
+    await writeFile(join(output, 'LICENSE'), text);
+  } else if (license === 'Unlicense') {
+    await writeFile(join(output, 'LICENSE'), `${name} is in the public domain: https://unlicense.org\n`);
   } else {
     // These declare MIT but omit its text. Each takes it from a package of the same author.
     const owner = {
@@ -61,8 +71,7 @@ for (const name of packages) {
       'next/dist/compiled/@edge-runtime/cookies': 'next/license.md',
       '@nodable/entities': 'fast-xml-parser/LICENSE',
     }[name];
-    const { license } = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
-    if (license !== 'MIT' || !owner) throw new Error('Missing licence');
+    if (license !== 'MIT' || !owner) throw new Error(`Missing licence of ${name}`);
     await cp(join('node_modules', owner), join(output, 'LICENSE'));
   }
 }
