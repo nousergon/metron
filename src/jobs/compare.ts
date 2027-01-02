@@ -37,6 +37,18 @@ export async function explain(db: Db, one: { name: string; account: string; from
   );
 }
 
+type Explanation = { name: string; account: string; from: string };
+
+export async function explanations(db: Db): Promise<Explanation[]> {
+  return (await db.query<Explanation>('select name, account, from_day as "from" from explained')).rows;
+}
+
+export function isExplained(known: readonly Explanation[], day: string, one: { name: string; account: string }) {
+  return known.some(
+    ({ name, account, from }) => name === one.name && from <= day && (!account || account === one.account),
+  );
+}
+
 /** Compares the figures of one evening and keeps both sides, in place of an earlier comparison of that evening. */
 export async function storeComparison(
   db: Db,
@@ -61,10 +73,7 @@ export async function storeComparison(
       reason: mine?.reason ?? theirs?.reason,
     };
   });
-  const { rows: known } = await db.query<{ name: string; account: string }>(
-    'select name, account from explained where from_day <= $1',
-    [day],
-  );
+  const known = await explanations(db);
   await db.query('begin');
   try {
     // A second run waits here, so that it replaces what the first one stored.
@@ -82,9 +91,7 @@ export async function storeComparison(
     await db.query('rollback').catch(() => {});
     throw error;
   }
-  const unexplained = differences.filter(
-    (one) => !known.some(({ name, account }) => name === one.name && (!account || account === one.account)),
-  );
+  const unexplained = differences.filter((one) => !isExplained(known, day, one));
   const differ: Record<string, number> = {};
   for (const { name } of unexplained) differ[name] = (differ[name] ?? 0) + 1;
   return {
