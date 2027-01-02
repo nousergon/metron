@@ -245,11 +245,13 @@ test('live figures change with the next close, replace those of the evening, or 
     openLots: { complete: true, rows: [] },
     closedLots: [],
   };
-  const evening = { type: 'evening', account: 'ZQ1', day, value: 70, cost: 60, cash: 4, shares: { ZQA: 3, ZQB: 2 } };
-  await takeIn(db, [statement, evening].map((one) => JSON.stringify(one)).join('\n'));
-  prices(folder, 'SPY', { '2030-01-02': 50 });
-  prices(folder, 'ZQA', { '2030-01-02': 20 });
-  prices(folder, 'ZQB', { '2030-01-02': 5 });
+  const evening = { type: 'evening', account: 'ZQ1', value: 70, cost: 60, shares: { ZQA: 3, ZQB: 2 } };
+  const before = { ...evening, day: '2030-01-02', cash: 4 };
+  await takeIn(db, [statement, before].map((one) => JSON.stringify(one)).join('\n'));
+  // The index has no close of the day on which another market closed last.
+  prices(folder, 'SPY', { '2030-01-01': 50 });
+  prices(folder, 'ZQA', { '2030-01-01': 10, '2030-01-02': 20 });
+  prices(folder, 'ZQB', { '2030-01-01': 4, '2030-01-02': 5 });
 
   const path = join(folder, 'saved.json');
   const quote = { last: 22, at: `${day}T15:00:00Z`, day, previous: 20, previous_day: '2030-01-02', currency: 'USD' };
@@ -282,6 +284,7 @@ test('live figures change with the next close, replace those of the evening, or 
   for (const [symbol, close] of Object.entries({ SPY: 52, ZQA: 23, ZQB: 6 })) {
     prices(folder, symbol, { '2030-01-02': { SPY: 50, ZQA: 20, ZQB: 5 }[symbol] ?? 0, [day]: close, '2030-01-04': 9 });
   }
+  await takeIn(db, JSON.stringify({ ...evening, day, cash: 9 }));
   assert.deepEqual(await live(), ours);
 
   const stored = async () =>
@@ -304,9 +307,22 @@ test('live figures change with the next close, replace those of the evening, or 
     { SPY: { ...spy, at: 'ZQ' } },
     { SPY: { ...spy, day: undefined } },
     { SPY: spy, ZQA: { ...quote, day: '2030-01-04' } },
+    { SPY: spy, ZQA: { ...quote, last: null } },
+    { SPY: spy, ZQA: { ...quote, last: '22' } },
+    { SPY: spy, ZQA: { ...quote, previous: true } },
+    { SPY: spy, ZQA: { ...quote, open: 0 } },
+    { SPY: spy, ZQA: { ...quote, at: day } },
+    { SPY: spy, ZQA: { ...quote, at: '2030-01-05T15:00:00Z' } },
+    // Without a quote of the index nobody knows from which day the changes are.
+    { ZQA: quote },
+    { SPY: { ...spy, currency: 'SEK' }, ZQA: quote },
+    { SPY: { ...spy, at: `${day}T02:00:00Z` }, ZQA: quote },
   ]) {
     save(bad);
-    await assert.rejects(savedQuotes(path));
+    await assert.rejects(live());
   }
+  // It is the next day in Tokyo when New York has the evening before.
+  save({ SPY: spy, ZQA: { ...quote, at: '2030-01-02T23:30:00Z' } });
+  assert.equal((await live()).length, ours.length);
   await assert.rejects(savedQuotes(join(folder, 'none.json')));
 });

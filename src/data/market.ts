@@ -23,6 +23,7 @@ export type Quote = {
   day: string;
   previous: number;
   previous_day: string;
+  open?: number | null;
   currency: string;
   suspect?: boolean;
 };
@@ -174,11 +175,27 @@ export async function quotes(folder: string, files: ReadonlyMap<string, History 
 /** Quotes of one day, as they stood at the newest time in their file. */
 export type SavedQuotes = { day: string; now: string; quotes: Record<string, Quote> };
 
-/** A saved file of the form of `quotes.json`. Its own newest time is now, so it gives the same on any later day. */
+const hour = 3_600_000;
+
+/** A quote as the collector writes it: its prices are numbers, and its time falls on its day somewhere on earth. */
+function isWhole({ last, previous, open, at, day }: Quote): boolean {
+  const isPrice = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0;
+  if (!isPrice(last) || !isPrice(previous) || !(open === undefined || open === null || isPrice(open))) return false;
+  if (typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(at)) return false;
+  const time = Date.parse(at);
+  if (!Number.isFinite(time)) return false;
+  return [-12, 0, 14].some((zone) => new Date(time + zone * hour).toISOString().slice(0, 10) === day);
+}
+
+/**
+ * A saved file of the form of `quotes.json`. Its own newest time is now, so it gives the same on any later day. One bad
+ * quote fails the file, since a comparison with it would replace a good one.
+ */
 export async function savedQuotes(path: string): Promise<SavedQuotes> {
   const quotes = (await entries<Quote>(dirname(path), basename(path), 'quotes')) ?? {};
-  const [day, ...others] = new Set(Object.values(quotes).map((one) => one.day));
-  const newest = Math.max(...Object.values(quotes).flatMap(({ at }) => Date.parse(at) || []));
-  if (!day || others.length || !Number.isFinite(newest)) throw new Error('The quotes are not of one day and time');
+  const all = Object.values(quotes);
+  const [day, ...others] = new Set(all.map((one) => one.day));
+  if (!day || others.length || !all.every(isWhole)) throw new Error('The quotes are not whole and of one day');
+  const newest = Math.max(...all.map(({ at }) => Date.parse(at)));
   return { day, now: new Date(newest).toISOString(), quotes };
 }
