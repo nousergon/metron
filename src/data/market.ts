@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
 import type { TradingPrice } from '../core/trading.ts';
@@ -17,7 +17,7 @@ type Collector = { currency: string; first: string; last: string };
 export type History = Collector & { rows: Price[] };
 
 type Details = { name: string; kind: string; sector: string | null; currency: string; last: string; problem?: string };
-type Quote = {
+export type Quote = {
   last: number;
   at: string;
   day: string;
@@ -160,8 +160,8 @@ export async function about(folder: string) {
 }
 
 /** The quotes of the symbols in `files`, without one in another currency than the prices of its file. */
-export async function quotes(folder: string, files: ReadonlyMap<string, History | null>) {
-  const quotes = await entries<Quote>(folder, 'quotes.json', 'quotes');
+export async function quotes(folder: string, files: ReadonlyMap<string, History | null>, saved?: SavedQuotes) {
+  const quotes = saved?.quotes ?? (await entries<Quote>(folder, 'quotes.json', 'quotes'));
   return (
     quotes &&
     Object.entries(quotes).filter(([symbol, { currency }]) => {
@@ -169,4 +169,16 @@ export async function quotes(folder: string, files: ReadonlyMap<string, History 
       return file ? file.currency === currency : files.has(symbol);
     })
   );
+}
+
+/** Quotes of one day, as they stood at the newest time in their file. */
+export type SavedQuotes = { day: string; now: string; quotes: Record<string, Quote> };
+
+/** A saved file of the form of `quotes.json`. Its own newest time is now, so it gives the same on any later day. */
+export async function savedQuotes(path: string): Promise<SavedQuotes> {
+  const quotes = (await entries<Quote>(dirname(path), basename(path), 'quotes')) ?? {};
+  const [day, ...others] = new Set(Object.values(quotes).map((one) => one.day));
+  const newest = Math.max(...Object.values(quotes).flatMap(({ at }) => Date.parse(at) || []));
+  if (!day || others.length || !Number.isFinite(newest)) throw new Error('The quotes are not of one day and time');
+  return { day, now: new Date(newest).toISOString(), quotes };
 }

@@ -3,7 +3,7 @@ import { choose } from '../core/choice.ts';
 import { rateOf } from '../core/values.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
 import { facts } from './filings.ts';
-import { about, canNameFile, history, quotes, rate } from './market.ts';
+import { about, canNameFile, history, quotes, rate, type SavedQuotes } from './market.ts';
 import { members, sectorMembers } from './members.ts';
 import { factorFunds, indexFunds, sectorFunds } from './sample.ts';
 
@@ -57,15 +57,18 @@ function until(day: string, one: StoredAccount): StoredAccount {
 }
 
 /**
- * Without a time, it is the evening of the index's last close: no quotes, and nothing of a later day. The filings have
- * no such limit.
+ * Without a time, it is the evening of the index's last close: no quotes, and nothing of a later day. With saved quotes,
+ * it is their time, with the closes of the days before. The filings have no such limit.
  */
-export async function source(all: readonly StoredAccount[], { market, now }: { market: string; now?: string }) {
+export async function source(
+  all: readonly StoredAccount[],
+  { market, now, saved }: { market: string; now?: string; saved?: SavedQuotes | undefined },
+) {
   const indexFile = await history(market, index);
-  const indexHistory = indexFile?.rows;
+  const indexHistory = saved ? indexFile?.rows.filter(({ day }) => day < saved.day) : indexFile?.rows;
   const lastClose = indexHistory?.at(-1)?.day;
   if (!indexHistory || !lastClose) throw new Error('Missing prices of the index');
-  const stored = now ? all : all.map((one) => until(lastClose, one));
+  const stored = now ? all : all.map((one) => until(saved?.day ?? lastClose, one));
   const known = <T extends { rows: { day: string }[] }>(file: T | null): T | null =>
     file && !now ? { ...file, rows: file.rows.filter(({ day }) => day <= lastClose) } : file;
   const accounts = named(stored);
@@ -85,7 +88,7 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
   const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
     known(await history(market, symbol)),
   );
-  const quoted = new Map(now ? await quotes(market, files) : []);
+  const quoted = new Map(now || saved ? await quotes(market, files, saved) : []);
   // The calculations know a stock by its symbol alone. One that is stored in another currency than that of its prices
   // may be another listing, and they would value both at the same price.
   const unlike = new Set(
@@ -152,7 +155,7 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
     history: counted,
     market: {
       // After the close in New York on that day, in summer and in winter.
-      now: now ?? `${lastClose}T23:00:00Z`,
+      now: saved?.now ?? now ?? `${lastClose}T23:00:00Z`,
       closes: record(
         histories.flatMap(([symbol, rows]) =>
           rows.slice(-1).map(({ day, close }) => [symbol, { day, close }] as const),

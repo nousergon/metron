@@ -24,9 +24,14 @@ const limits = { shares: 1e-9, money: 0.01, return: 1e-6, ratio: 1e-6 };
 /** A difference of exactly the limit is the same, and subtracting can make it look larger by less than this. */
 const ARITHMETIC = 1e-9;
 
+/** A figure at a time of the day with the market open. The others are those of an evening. */
+export function isLive({ name }: Pick<Key, 'name'>) {
+  return name.startsWith('live.');
+}
+
 function kindOf(name: string): Kind {
   if (name === 'shares') return 'shares';
-  if (/^((price|value|cost|gain|cash)$|(change|income|tax)\.)/.test(name)) return 'money';
+  if (/^((price|value|cost|gain|cash)$|(change|income|tax|live)\.)/.test(name)) return 'money';
   return /^(return|attribution)\./.test(name) ? 'return' : 'ratio';
 }
 
