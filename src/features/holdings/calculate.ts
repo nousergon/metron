@@ -122,7 +122,8 @@ export function calculate(
     // Use the displayed dollar price, including when accounts have no common price.
     if (row.price !== undefined) {
       const facts = own(reports, row.name);
-      const splits = own(market.histories, row.name)?.flatMap(({ day, split }) =>
+      // Without a day of its last close the row has no prices, and then no splits either: they are another listing's.
+      const splits = (row.closeDay ? own(market.histories, row.name) : undefined)?.flatMap(({ day, split }) =>
         split != null && split !== 1 && day <= today ? [{ day, ratio: split }] : [],
       );
       row.company = company({

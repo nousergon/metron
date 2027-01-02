@@ -111,7 +111,11 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
         : (accounts.find((one) => one.stale)?.stale ?? null);
   const yieldShare = yieldReason ? null : ratio(sumFigure(amounts), current?.value);
 
-  const fits = (held.length ? held : trades).some(({ currency }) => pricedIn(market.currencies, { symbol, currency }));
+  const priced = ({ currency }: { currency: string }) => pricedIn(market.currencies, { symbol, currency });
+  const fits = (held.length ? held : trades).some(priced);
+  // The prices are those of one listing, and say so if the portfolio has another one too.
+  const listing =
+    fits && ![...held, ...trades].every(priced) ? `${symbol} in ${own(market.currencies, symbol)}` : symbol;
   const rows = usableHistory((fits && own(market.histories, symbol)) || []);
   const fund = market.histories?.SPY ?? [];
   const end = rows.at(-1)?.day ?? fund.at(-1)?.day ?? today;
@@ -126,7 +130,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     return { name, points: indexLine({ index, days }).line };
   }
   const events = new Map<string, { day: string; label: string; above: boolean }>();
-  for (const { kind, date } of trades) {
+  for (const { kind, date } of trades.filter(priced)) {
     if (date < first || date > end || !['buy', 'reinvest', 'sell'].includes(kind)) continue;
     const above = kind === 'sell';
     const label = above ? 'Sale' : 'Purchase';
@@ -134,6 +138,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
   }
   return {
     symbol,
+    listing,
     position: current,
     accounts,
     open,
@@ -144,7 +149,7 @@ export function calculate(data: Omit<HoldingProps, 'query'>, query: HoldingProps
     yieldReason,
     range,
     events: [...events.values()],
-    lines: days.length ? [line(symbol, rows), line('SPY', spy)] : [],
+    lines: days.length ? [line(listing, rows), line('SPY', spy)] : [],
     end,
     performance: performance(rows, end),
     spyEnd,

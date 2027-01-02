@@ -120,14 +120,22 @@ function why(
   const indexReturn = index[at - 1]?.day === from ? dayReturn(index, at, false) : null;
   if (indexReturn === null) return { missing: `The price of the index is missing for ${from} or ${day}.` };
 
+  const key = (account: string, symbol: string) => JSON.stringify([account, symbol]);
   const currencies = new Map<string, string>();
   for (const one of [...history.transactions, ...holdings]) {
-    if ('quantity' in one) currencies.set(one.symbol, one.currency);
+    if ('quantity' in one) currencies.set(key(one.account, one.symbol), one.currency);
   }
-  const shares = input.observations.find((one) => one.day === from)?.shares ?? {};
-  const held = Object.entries(shares).map(([symbol, quantity]) => {
-    const currency = currencies.get(symbol) ?? '';
-    const rows = (pricedIn(market.currencies, { symbol, currency }) && own(market.histories, symbol)) || [];
+  const shares = Object.entries(history.accounts).flatMap(([account, evenings]) =>
+    Object.entries(evenings.find((one) => one.day === from)?.shares ?? {}).map(
+      ([symbol, quantity]) => [symbol, quantity, currencies.get(key(account, symbol)) ?? ''] as const,
+    ),
+  );
+  const held = shares.map(([symbol, quantity, currency]) => {
+    // Another listing of the symbol is a name of its own, without a return.
+    if (!pricedIn(market.currencies, { symbol, currency })) {
+      return { symbol: `${symbol} in ${currency}`, value: 0, return: null };
+    }
+    const rows = own(market.histories, symbol) ?? [];
     const row = rows.findIndex((one) => one.day === day);
     const close = rows[row - 1]?.close;
     const change = dayReturn(rows, row, false);

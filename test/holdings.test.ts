@@ -900,6 +900,20 @@ test('a fund held in another currency takes its dollar price, or changes the pri
   same(rows([kronor], 'SEK').fund, { price: { value: null }, dayShare: { value: null }, note: '' });
 });
 
+test('the split of another listing changes the earnings per share of a holding', () => {
+  const [holding] = sample.holdings;
+  assert.ok(holding);
+  const histories = { ZQA: [close(50), { day: '2030-01-02', close: 25, split: 2 }] };
+  const eps = (currency: string) =>
+    calculate({
+      ...sample,
+      reports: { ZQA: sample.reports.ZQA?.map((one) => ({ ...one, filed: '2030-01-01' })) ?? null },
+      holdings: [{ ...holding, symbol: 'ZQA', currency, brokerValue: 50 }],
+      market: { ...sample.market, currencies: { ZQA: 'USD' }, quotes: {}, histories },
+    }).sections[0]?.rows[0]?.company?.valuation.eps;
+  assert.deepEqual([eps('USD'), eps('SEK')], [2, 4]);
+});
+
 test('the sample supplies prices and close returns for every index fund even without holdings', () => {
   const { funds } = calculate({ ...sample, holdings: [] });
   assert.equal(funds.length, 5);

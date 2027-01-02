@@ -73,6 +73,22 @@ test('the chart shows the prices of another listing, or a symbol named construct
   const other = calculate({ ...sample, market }, { symbol });
   assert.deepEqual(other?.lines, []);
   assert.equal(other.performance['One year'], null);
+  const held = sample.holdings.find((one) => one.symbol === symbol);
+  assert.ok(held);
+  const buy = {
+    kind: 'buy',
+    symbol,
+    account: 'ZQ2',
+    currency: 'USD',
+    date: '2029-06-15',
+    quantity: 1,
+    price: 30,
+  } as const;
+  const history = { ...sample.history, transactions: [...sample.history.transactions, buy] };
+  const both = [...sample.holdings, { ...held, account: 'ZQ2', currency: 'USD', quantity: 1 }];
+  const mixed = calculate({ ...sample, market, holdings: both, history }, { symbol });
+  assert.deepEqual([mixed?.listing, mixed?.lines[0]?.name], ['ZQC in USD', 'ZQC in USD']);
+  assert.deepEqual(mixed?.events, [{ day: buy.date, label: 'Purchase', above: false }]);
   const holdings = sample.holdings.map((one) => (one.symbol === symbol ? { ...one, symbol: 'constructor' } : one));
   assert.deepEqual(calculate({ ...sample, holdings }, { symbol: 'constructor' })?.lines, []);
 });

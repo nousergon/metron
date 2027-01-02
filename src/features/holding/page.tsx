@@ -102,7 +102,7 @@ export default function Holding({ query, ...data }: HoldingProps) {
         <thead>
           <tr>
             <th>Period</th>
-            <th>{symbol}</th>
+            <th>{result.listing}</th>
             <th>SPY</th>
           </tr>
         </thead>
