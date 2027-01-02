@@ -7,8 +7,11 @@ export type Figure = number | { value: number | null; reason: string; reported?:
 type Format = keyof typeof formats;
 /** With `phone`, a narrow screen prefers it. One of `details` is only in the row's details there. */
 type Column = { key: string; title: string; phone?: boolean | 'details' };
-type TextColumn<Row> = Column & { get: (row: Row) => string };
-type LabelColumn<Row> = TextColumn<Row> & {
+/** A text, or why it is unknown. What doesn't exist is an empty text. */
+type Text = string | { reason: string };
+type TextColumn<Row> = Column & { get: (row: Row) => Text };
+type LabelColumn<Row> = Column & {
+  get: (row: Row) => string;
   detail?: (row: Row) => ReactNode;
   sectionKey?: (row: Row) => string;
 };
@@ -85,8 +88,17 @@ export function writeFigure(figure: Figure | undefined, format: Format) {
   );
 }
 
-function writeText(text: string) {
+function writeText(text: Text) {
+  // The format is of no use without a value.
+  if (typeof text === 'object') return writeFigure({ value: null, ...text }, 'number');
   return text ? <span>{text}</span> : null;
+}
+
+/** What a column sorts by. Null is unknown, and goes last. */
+function sortValue<Row>(column: FigureColumn<Row> | TextColumn<Row>, row: Row) {
+  if ('format' in column) return figureValue(column.get(row));
+  const text = column.get(row);
+  return typeof text === 'string' ? text : null;
 }
 
 const phoneLimit = 4;
@@ -109,12 +121,13 @@ export function Table<Row>({ columns: base, groups, sections, total, empty, quer
     const direction = sort.direction === 'asc' ? 1 : -1;
     const sortable = pinLast ? rows.slice(0, -1) : rows;
     const ordered = sortable.toSorted((a, b) => {
-      if (!('format' in sorted)) return direction * sorted.get(a).localeCompare(sorted.get(b), 'en-US');
-      const first = figureValue(sorted.get(a));
-      const second = figureValue(sorted.get(b));
+      const first = sortValue(sorted, a);
+      const second = sortValue(sorted, b);
       if (first === null) return second === null ? 0 : 1;
       if (second === null) return -1;
-      return direction * (first - second);
+      if (typeof first === 'string' && typeof second === 'string')
+        return direction * first.localeCompare(second, 'en-US');
+      return direction * (Number(first) - Number(second));
     });
     return pinLast ? ordered.concat(rows.slice(-1)) : ordered;
   }

@@ -102,3 +102,28 @@ test('two columns with the same key show different figures, so a sort by it is r
   }
   assert.ok(twice, 'no two groups share a column');
 });
+
+test('a text that is unknown comes before those that are known, or hides its reason', () => {
+  const texts = { ZQ0: 'b', ZQ1: { reason: 'ZQ reason.' }, ZQ2: '', ZQ3: 'a', ZQ4: { reason: 'ZQ other.' } };
+  type Name = keyof typeof texts;
+  const sorted = (direction: string) => {
+    const html = renderToStaticMarkup(
+      createElement(Table<Name>, {
+        query: { sort: 'text', direction },
+        columns: [
+          { key: 'name', title: 'Name', get: (name) => name },
+          { key: 'text', title: 'Text', get: (name) => texts[name] },
+        ],
+        sections: [{ rows: Object.keys(texts) as Name[] }],
+        total: null,
+        empty: '',
+      }),
+    );
+    assert.match(html, /<td><details><summary aria-label="—: unavailable"><span>—<\/span><\/summary>ZQ reason\.</);
+    // What doesn't exist is an empty cell.
+    assert.match(html, /ZQ2<\/th><td><\/td>/);
+    return [...html.matchAll(/<th scope="row">(ZQ\d)/g)].map(([, name]) => name);
+  };
+  assert.deepEqual(sorted('asc'), ['ZQ2', 'ZQ3', 'ZQ0', 'ZQ1', 'ZQ4']);
+  assert.deepEqual(sorted('desc'), ['ZQ0', 'ZQ3', 'ZQ2', 'ZQ1', 'ZQ4']);
+});
