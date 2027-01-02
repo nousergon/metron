@@ -5,7 +5,7 @@ import type { StoredAccount } from '../store/portfolio.ts';
 import { facts } from './filings.ts';
 import { about, canNameFile, history, quotes, rate } from './market.ts';
 import { members } from './members.ts';
-import { indexFunds } from './sample.ts';
+import { factorFunds, indexFunds } from './sample.ts';
 
 const index = 'SPY';
 
@@ -81,7 +81,7 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
     ...(statement?.closedLots ?? []),
   ]);
 
-  const uses = [...held, ...lots, ...traded, ...indexFunds];
+  const uses = [...held, ...lots, ...traded, ...indexFunds, ...factorFunds];
   const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
     known(await history(market, symbol)),
   );
