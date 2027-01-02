@@ -63,12 +63,12 @@ export function calculate(
     });
   }
 
-  if (holdings.length === 0) {
+  // The prices and the evenings can both lag the actual market date.
+  const valued = byAccountRows(holdings, history, freshness);
+  if (holdings.length === 0 && !valued.some((one) => one.unknown)) {
     return { status, funds: marketFunds([]), sections: [], total: null, returns: [], movers: null };
   }
 
-  // The prices and the evenings can both lag the actual market date.
-  const valued = byAccountRows(holdings, history, freshness);
   const accounts = new Set(valued.map((one) => one.account));
   const { recorded = history.accounts } = history;
   let previousTotal: number | null = 0;

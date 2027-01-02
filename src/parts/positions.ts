@@ -29,6 +29,10 @@ export function isDay(day: string | undefined): day is string {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
 }
 
+const none = figure(null, 'Shares unavailable.');
+/** In place of the holdings of an account whose shares nobody knows, so that no sum looks complete. */
+const unknownShares = { value: none, cost: none, gain: none, dayChange: none };
+
 export function valuation(
   market: PricesNowInput & Pick<ValuesInput, 'closes' | 'rates'>,
   { prices, day }: PricesNowResult,
@@ -88,12 +92,15 @@ export function valuation(
     return [...accounts].map((account) => {
       const held = byAccount.get(account) ?? [];
       const rows = securityRows(held);
+      const sharesDay = own(freshness?.sharesAsOf, account);
+      // Only a complete list, which has a day, says that an account holds nothing.
+      const unknown = !held.length && freshness !== undefined && sharesDay === undefined;
+      if (unknown) rows.push({ name: 'Shares', ...unknownShares });
       const evenings = Object.hasOwn(recorded, account) ? recorded[account] : undefined;
       rows.push({ name: 'Cash', value: figure(evenings?.at(-1)?.cash, 'Cash unavailable for the last evening.') });
-      const sharesDay = own(freshness?.sharesAsOf, account);
       const stale =
         isDay(sharesDay) && staleThrough && sharesDay < staleThrough ? `Stale shares as of ${sharesDay}` : undefined;
-      return { account, rows, stale };
+      return { account, rows, stale, unknown };
     });
   }
   return { today, securityRows, byAccountRows };

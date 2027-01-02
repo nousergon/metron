@@ -114,7 +114,13 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
           ['Cash', 20],
         ],
       ],
-      ['ZQ Two 2', [['Cash', { value: null }]]],
+      [
+        'ZQ Two 2',
+        [
+          ['Shares', { value: null, reason: 'Shares unavailable.' }],
+          ['Cash', { value: null }],
+        ],
+      ],
     ],
   );
   same(sections[0]?.rows[1], { description: 'ZQ Fund', kind: 'fund', note: 'Broker price' });
@@ -126,6 +132,32 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
   assert.deepEqual({ ...data.reports }, { ZQA: null, ZQC: null });
   assert.deepEqual(data.freshness.tradingDays, days);
   assert.deepEqual({ ...data.freshness.sharesAsOf }, { 'ZQ One  old': '2030-01-03', 'ZQ Two': '2030-01-03' });
+});
+
+test('an account whose shares never came whole holds nothing, or is missing in the total without a word', async (t) => {
+  const folder = market(t);
+  const known = account('ZQ1', 'ZQ One', [row('ZQA', 2)]);
+  const second = { ...account('ZQ2', 'ZQ Two', []), evenings: [] };
+  const { statement } = second;
+  assert.ok(statement);
+  const incomplete = { ...statement, holdings: { complete: false, rows: [] } };
+  for (const one of [
+    { ...second, statement: null, holdingsDay: null },
+    { ...second, statement: incomplete, holdingsDay: null },
+  ]) {
+    const { total } = calculate(await source([known, one], { market: folder, now }));
+    same(total, {
+      holdings: { value: 100, reason: 'Omitted: ZQ Two: Shares.' },
+      dayChange: { value: 20, reason: 'Omitted: ZQ Two: Shares.' },
+    });
+    for (const mode of ['account', 'symbol', 'kind'] as const) {
+      const alone = calculate(await source([one], { market: folder, now }), mode);
+      same(alone.sections[0]?.rows[0], { name: 'Shares', value: { value: null, reason: 'Shares unavailable.' } });
+      assert.ok(typeof alone.total?.holdings === 'object' && alone.total.holdings.value === null);
+    }
+  }
+  // A complete list without a row says that there are none.
+  assert.equal(calculate(await source([second], { market: folder, now })).total, null);
 });
 
 test('two listings of one symbol are valued at the price of one', async (t) => {
