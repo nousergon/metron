@@ -1,8 +1,9 @@
 import { promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
 import type { TradingPrice } from '../core/trading.ts';
+import { isDay, marketDate } from '../parts/positions.ts';
 
 export { dayReturns } from '../core/growth.ts';
 
@@ -159,9 +160,31 @@ export async function about(folder: string) {
   return symbols && { symbols };
 }
 
-/** The quotes of the symbols in `files`, without one in another currency than the prices of its file. */
-export async function quotes(folder: string, files: ReadonlyMap<string, History | null>) {
-  const quotes = await entries<Quote>(folder, 'quotes.json', 'quotes');
+export type SavedQuotes = { day: string; now: string; quotes: Record<string, Quote> };
+
+/** A file like `quotes.json` of one day, and the newest time in it. That time takes the place of the clock. */
+export async function savedQuotes(path: string): Promise<SavedQuotes> {
+  const quotes = await entries<Quote>(dirname(path), basename(path), 'quotes');
+  const all = Object.values(quotes ?? {});
+  const [day, ...others] = new Set(all.map((one) => one.day));
+  // Without its zone, a time is another one on another computer.
+  const times = all
+    .map(({ at }) => (/(Z|[+-]\d\d:\d\d)$/.test(at) ? Date.parse(at) : Number.NaN))
+    .filter(Number.isFinite);
+  const now = times.length ? new Date(times.reduce((a, b) => Math.max(a, b))) : null;
+  if (!quotes || !isDay(day) || others.length || !now || marketDate.format(now) !== day) {
+    throw new Error('The quotes have no time of their day, or more than one day');
+  }
+  if (!all.every(({ last }) => Number.isFinite(last) && last > 0)) throw new Error('A quote has no price');
+  return { day, now: now.toISOString(), quotes };
+}
+
+/**
+ * The quotes of the symbols in `files`, without one in another currency than the prices of its file. They are those of
+ * the folder unless there are saved ones.
+ */
+export async function quotes(folder: string, files: ReadonlyMap<string, History | null>, saved?: SavedQuotes) {
+  const quotes = saved ? saved.quotes : await entries<Quote>(folder, 'quotes.json', 'quotes');
   return (
     quotes &&
     Object.entries(quotes).filter(([symbol, { currency }]) => {

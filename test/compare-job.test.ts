@@ -59,6 +59,26 @@ test('a second run keeps rows of the first, touches another day, or a run cut sh
   assert.deepEqual(await figures(db), stored);
 });
 
+test('the live figures of a day replace those of its evening, or the reverse', async (t) => {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  const evening = list({ value: 50 }, { name: 'price', subject: 'ZQA', value: 7 });
+  const live = (value: number) => readFigures(line({ name: 'live.value', value }), portfolio, true);
+  const store = (ours: ReturnType<typeof list>) => storeComparison(db, { day, portfolio, other: ours, ours });
+  for (const ours of [evening, live(60), live(70), evening]) await store(ours);
+  assert.deepEqual(
+    (await figures(db)).map((one) => [one.name, one.ours]),
+    [
+      ['live.value', 70],
+      ['price', 7],
+      ['value', 50],
+    ],
+  );
+  assert.throws(() => list({ name: 'live.value', value: 1 }));
+  assert.throws(() => readFigures(line({ value: 1 }), portfolio, true));
+});
+
 test('an explanation hides an earlier day, another name or another account, or the difference itself', async (t) => {
   const db = new PGlite({ parsers });
   t.after(() => db.close());
@@ -191,6 +211,20 @@ test('a command prints what is private, stores a part of bad input, or compares 
     differ: { value: 2 },
   });
   assert.equal((await database(figures)).length, 4 + onlyOurs);
+
+  const quotes = join(folder, 'saved.json');
+  const withQuotes = ['compare', '--market', folder, '--portfolio', portfolio, '--quotes', quotes];
+  const quote = { last: 51, at: '2030-01-04T15:00:00Z', day: '2030-01-04', currency: 'USD' };
+  const livePrice = line({ name: 'live.price', subject: 'ZQA', value: 51 });
+  const stored = await database(figures);
+  writeFileSync(quotes, JSON.stringify({ quotes: { SPY: quote, ZQA: { ...quote, day } } }));
+  assert.deepEqual(run(livePrice, withQuotes), [1, '', 'Error: compare reading the quotes\n']);
+  writeFileSync(quotes, JSON.stringify({ quotes: { SPY: quote, ZQA: quote } }));
+  assert.deepEqual(run(good.join('\n'), withQuotes), [1, '', 'Error: compare standard input\n']);
+  assert.deepEqual(await database(figures), stored);
+  const result = JSON.parse(String(run(livePrice, withQuotes)[1]));
+  assert.deepEqual([result.day, result.compared, result.same], [20300104, 1, 1]);
+  assert.ok((await database(figures)).slice(stored.length).every(({ name }) => String(name).startsWith('live.')));
 
   const why = ['explain', '--name', 'value', '--reason', 'secret'];
   for (const bad of [

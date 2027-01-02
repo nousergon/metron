@@ -3,7 +3,7 @@ import { choose } from '../core/choice.ts';
 import { rateOf } from '../core/values.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
 import { facts } from './filings.ts';
-import { about, canNameFile, history, quotes, rate } from './market.ts';
+import { about, canNameFile, history, quotes, rate, type SavedQuotes } from './market.ts';
 import { members, sectorMembers } from './members.ts';
 import { factorFunds, indexFunds, sectorFunds } from './sample.ts';
 
@@ -37,12 +37,12 @@ function record<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
 
 export class SnapshotError extends Error {}
 
-/** An account as it was known in the evening of a day. What came later is left out. */
-function until(day: string, one: StoredAccount): StoredAccount {
+/** An account as it was known on a day, with the evenings until `lastEvening`. What came later is left out. */
+function until(day: string, lastEvening: string, one: StoredAccount): StoredAccount {
   const { statement, holdingsDay } = one;
   // Only the newest holdings are stored, so those of an earlier day can't be told from a later or an incomplete list.
   if (!statement?.holdings.complete || holdingsDay === null || holdingsDay > day) {
-    throw new SnapshotError('The holdings of an account are incomplete or newer than the last close');
+    throw new SnapshotError('The holdings of an account are incomplete or newer than the day of the prices');
   }
   return {
     ...one,
@@ -52,22 +52,29 @@ function until(day: string, one: StoredAccount): StoredAccount {
       closedLots: statement.closedLots.filter(({ closed }) => closed <= day),
     },
     counted: one.counted.filter(({ date }) => date <= day),
-    evenings: one.evenings.filter((evening) => evening.day <= day),
+    evenings: one.evenings.filter((evening) => evening.day <= lastEvening),
   };
 }
 
 /**
  * Without a time, it is the evening of the index's last close: no quotes, and nothing of a later day. The filings have
- * no such limit.
+ * no such limit. With saved quotes, it is the time of the newest one: they are the prices of their day, and no close or
+ * evening of that day counts, so that they give the same when those are there.
  */
-export async function source(all: readonly StoredAccount[], { market, now }: { market: string; now?: string }) {
+export async function source(
+  all: readonly StoredAccount[],
+  { market, ...time }: { market: string; now?: string; saved?: SavedQuotes | undefined },
+) {
+  const { saved } = time;
+  const now = saved ? saved.now : time.now;
   const indexFile = await history(market, index);
-  const indexHistory = indexFile?.rows;
+  const indexHistory = indexFile?.rows.filter(({ day }) => !saved || day < saved.day);
   const lastClose = indexHistory?.at(-1)?.day;
   if (!indexHistory || !lastClose) throw new Error('Missing prices of the index');
-  const stored = now ? all : all.map((one) => until(lastClose, one));
+  const past = saved || !now;
+  const stored = past ? all.map((one) => until(saved?.day ?? lastClose, lastClose, one)) : all;
   const known = <T extends { rows: { day: string }[] }>(file: T | null): T | null =>
-    file && !now ? { ...file, rows: file.rows.filter(({ day }) => day <= lastClose) } : file;
+    file && past ? { ...file, rows: file.rows.filter(({ day }) => day <= lastClose) } : file;
   const accounts = named(stored);
   const of = <T>(rows: (one: StoredAccount) => readonly T[] | undefined) =>
     accounts.flatMap(([account, one]) => (rows(one) ?? []).map((row) => ({ ...row, account })));
@@ -85,7 +92,9 @@ export async function source(all: readonly StoredAccount[], { market, now }: { m
   const files = await readAll([index, ...uses.map(({ symbol }) => symbol)], async (symbol) =>
     known(await history(market, symbol)),
   );
-  const quoted = new Map(now ? await quotes(market, files) : []);
+  const quoted = new Map(now ? await quotes(market, files, saved) : []);
+  // Its quote says which day it is. Without it the other prices would count as those of another day.
+  if (saved && !quoted.has(index)) throw new SnapshotError('The quotes lack the index');
   // The calculations know a stock by its symbol alone. One that is stored in another currency than that of its prices
   // may be another listing, and they would value both at the same price.
   const unlike = new Set(

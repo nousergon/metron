@@ -4,13 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { parquetWriteBuffer } from 'hyparquet-writer';
+import { savedQuotes } from '../src/data/market.ts';
 import { source } from '../src/data/source.ts';
 import type { Statement } from '../src/data/statement.ts';
 import { calculate as accounts } from '../src/features/accounts/calculate.ts';
 import { calculate as holding } from '../src/features/holding/calculate.ts';
 import { calculate } from '../src/features/holdings/calculate.ts';
+import { features } from '../src/features/list.ts';
 import { calculate as tax } from '../src/features/tax/calculate.ts';
 import type { Data } from '../src/features/types.ts';
+import { figures, live } from '../src/jobs/figures.ts';
 import type { StoredAccount } from '../src/store/portfolio.ts';
 import { same } from './same.ts';
 
@@ -273,6 +276,71 @@ test('figures of an evening use a later price, rate, trade or evening, or holdin
     { ...stored, statement: null },
     { ...stored, statement: { ...statement, holdings: { ...statement.holdings, complete: false } } },
   ]) {
-    await assert.rejects(source([stored, wrong], { market: folder }), /incomplete or newer than the last close/);
+    await assert.rejects(source([stored, wrong], { market: folder }), /incomplete or newer than the day of the prices/);
   }
+});
+
+test('live figures change once the day is over, take a close for a live price, or follow the clock', async (t) => {
+  const folder = market(t);
+  const today = '2030-01-04';
+  const file = join(folder, 'saved.json');
+  const quote = { day: today, at: `${today}T15:00:00Z`, previous: 20, previous_day: days[1], currency: 'USD' };
+  const quotes = {
+    SPY: { ...quote, last: 92, previous: 91 },
+    ZQA: { ...quote, last: 22, at: `${today}T10:05:00-05:00` },
+  };
+  const write = (content: unknown) => writeFileSync(file, JSON.stringify(content));
+  write({ quotes });
+  prices(folder, 'portfolio/ZQA', [15, 20]);
+  const held = account('ZQ1', 'ZQ One', [row('ZQA', 3), row('ZQOLD', 1)]);
+  const evening = { value: 68, holdings: 68, cost: null, cash: 10, shares: {} };
+  held.evenings = [{ ...evening, day: '2030-01-03' }];
+  const make = async () => {
+    const saved = await savedQuotes(file);
+    return { saved, lines: live(await figures(features, 'ZQMAIN', await source([held], { market: folder, saved }))) };
+  };
+  const first = await make();
+  assert.equal(first.saved.now, '2030-01-04T15:05:00.000Z');
+  const ofOne = first.lines.filter((one) => one.account === 'ZQ One');
+  assert.deepEqual(
+    ofOne.map(({ name, subject, value }) => [name, subject, value]),
+    [
+      ['live.change.day', null, 6],
+      ['live.change.day', 'ZQA', 6],
+      ['live.change.day', 'ZQOLD', null],
+      ['live.price', 'ZQA', 22],
+      ['live.price', 'ZQOLD', 8],
+      ['live.value', null, 84],
+      ['live.value', 'ZQA', 66],
+      ['live.value', 'ZQOLD', 8],
+    ],
+  );
+  assert.equal(ofOne[2]?.reason, 'Day change unavailable.');
+  // The closes of that day and the next, and the evening.
+  for (const symbol of ['SPY', 'ZQA', 'ZQOLD']) {
+    prices(folder, `portfolio/${symbol}`, [15, symbol === 'ZQOLD' ? 8 : 20, 30, 40], 'USD', [
+      ...days,
+      today,
+      '2030-01-07',
+    ]);
+  }
+  held.evenings = [...held.evenings, { ...evening, day: today, cash: 70 }];
+  assert.deepEqual(await make(), first);
+
+  const { ZQA: one } = quotes;
+  for (const bad of [
+    {},
+    { quotes: {} },
+    { quotes: { ZQA: { ...one, at: null } } },
+    { quotes: { ZQA: { ...one, at: '2030-01-04T10:00:00' } } },
+    { quotes: { ZQA: { ...one, at: '2030-01-03T10:00:00Z' } } },
+    { quotes: { ...quotes, ZQA: { ...one, day: '2030-01-03' } } },
+    { quotes: { ...quotes, ZQA: { ...one, last: null } } },
+  ]) {
+    write(bad);
+    await assert.rejects(savedQuotes(file), JSON.stringify(bad));
+  }
+  await assert.rejects(savedQuotes(join(folder, 'none.json')));
+  write({ quotes: { ZQA: one } });
+  await assert.rejects(make(), { message: 'The quotes lack the index' });
 });

@@ -18,6 +18,15 @@ type Feature = {
   }>;
 };
 
+/** How a live figure's name begins. */
+export const LIVE = 'live.';
+const PRICED = ['price', 'value', 'change.day'];
+
+/** What an open market changes, under names of its own, so that it can stand beside the figures of the evening. */
+export function live(figures: readonly NamedFigure[]): NamedFigure[] {
+  return figures.filter(({ name }) => PRICED.includes(name)).map((one) => ({ ...one, name: LIVE + one.name }));
+}
+
 /** Every feature's named figures: of all accounts together, and of each one as if chosen alone. */
 export async function figures(
   features: readonly Feature[],

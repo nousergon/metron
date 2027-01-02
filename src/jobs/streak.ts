@@ -2,12 +2,13 @@ import { type DayResult, streak } from '../core/streak.ts';
 import { history } from '../data/market.ts';
 import type { Db } from '../store/db.ts';
 import { explanations, isExplained } from './compare.ts';
+import { LIVE } from './figures.ts';
 
 type Compared = { day: string; account: string; name: string; same: boolean; compared: boolean };
 
 const number = (day: string | null) => day && Number(day.replaceAll('-', ''));
 
-/** Counts what `compare` stored, with the explanations of now. */
+/** Counts the evenings that `compare` stored, with the explanations of now. Live figures are of no evening. */
 export async function countStreak(db: Db, { market, portfolio }: { market: string; portfolio: string }) {
   const days = (await history(market, 'SPY'))?.rows.map(({ day }) => day);
   if (!days?.length) throw new Error('No day of trading');
@@ -17,8 +18,8 @@ export async function countStreak(db: Db, { market, portfolio }: { market: strin
   // A figure that only one side has is a difference.
   const { rows } = await db.query<Compared>(
     `select day, account, name, bool_and(same is true) as same, bool_or(side = 'both') as compared
-     from figure where portfolio = $1 group by day, account, name`,
-    [portfolio],
+     from figure where portfolio = $1 and not starts_with(name, $2) group by day, account, name`,
+    [portfolio, LIVE],
   );
   const known = await explanations(db);
   const byDay = Map.groupBy(rows, ({ day }) => day);

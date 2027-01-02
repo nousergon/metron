@@ -84,6 +84,9 @@ test('a figure of one side alone is no difference, or a later explanation does n
   assert.deepEqual([after.days, after.from, after.to, after.stoppedBy], [3, 20280501, 20280503, 'start']);
   // A day on which SPY has no usable close can't be compared, and it stays a day.
   await db.query("delete from figure where day = '2028-05-02'");
+  // Live figures of that day are no comparison of its evening.
+  await db.exec(`insert into figure (day, portfolio, account, name, subject, side, same)
+    values ('2028-05-02', 'ZQMAIN', 'ZQ One', 'live.value', '', 'both', true)`);
   const gap = await count('ZQMAIN');
   assert.deepEqual([gap.days, gap.stoppedBy], [1, 'not compared']);
   await assert.rejects(count('ZQNONE'));

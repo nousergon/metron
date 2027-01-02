@@ -26,7 +26,7 @@ const ARITHMETIC = 1e-9;
 
 function kindOf(name: string): Kind {
   if (name === 'shares') return 'shares';
-  if (/^((price|value|cost|gain|cash)$|(change|income|tax)\.)/.test(name)) return 'money';
+  if (/^((price|value|cost|gain|cash)$|(change|income|tax|live)\.)/.test(name)) return 'money';
   return /^(return|attribution)\./.test(name) ? 'return' : 'ratio';
 }
 
