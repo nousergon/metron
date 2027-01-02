@@ -29,7 +29,7 @@ export function calculate({ holdings, market, history, freshness, portfolio }: O
     const empty = sharesKnown ? 0 : figure(null, 'Shares unavailable.');
     const value = held.length ? sumFigure(held) : empty;
     const unknown = [cash, value].find((one) => amount(one) === null);
-    return { account, rows, held, stale, cash, value, together: unknown ?? sumFigure(rows) };
+    return { account, rows, held, stale, sharesKnown, cash, value, together: unknown ?? sumFigure(rows) };
   });
 
   const named = (account: string, rows: readonly Row[]) =>
@@ -59,10 +59,10 @@ export function calculate({ holdings, market, history, freshness, portfolio }: O
       valued.flatMap(({ account, held, value }) => (held.length ? named(account, held) : [{ name: account, value }])),
     ),
     cash: sumFigure(valued.map(({ account, cash }) => ({ name: account, value: cash }))),
-    // An account whose value isn't known as a whole is left out as a whole, and named.
+    // The total of the holdings page: what has no value is named, and an account of unknown shares is left out whole.
     together: sumFigure(
-      valued.flatMap(({ account, rows, together }) =>
-        amount(together) === null ? [{ name: account, value: together }] : named(account, rows),
+      valued.flatMap(({ account, rows, sharesKnown, together }) =>
+        sharesKnown ? named(account, rows) : [{ name: account, value: together }],
       ),
     ),
     dayChange: heading(columns, 'Total', all, null).dayChange,

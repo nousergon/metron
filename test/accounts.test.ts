@@ -85,11 +85,37 @@ test('unknown cash is left out of the total without saying whose, or counts as z
   const { accounts, total } = calculate(input);
   const [first, second, third] = accounts;
   assert.deepEqual(second?.together, { value: null, reason: 'Cash unavailable for the last evening.' });
-  assert.equal(typeof second.value, 'number');
+  assert.ok(typeof second.value === 'number');
   assert.ok(typeof first?.together === 'number' && typeof third?.together === 'number');
   assert.ok(total && typeof total.together === 'object' && total.together.value !== null);
-  same(total.together.value, first.together + third.together);
-  assert.equal(total.together.reason, 'Omitted: ZQ2.');
+  same(total.together.value, first.together + second.value + third.together);
+  assert.equal(total.together.reason, 'Omitted: ZQ2: Cash.');
+});
+
+test('the total is another one than on the holdings page when an account has no cash or no prices', () => {
+  const noCash = data();
+  Object.assign(noCash.history.recorded.ZQ2?.at(-1) ?? {}, { cash: null });
+  const noPrices = data();
+  noPrices.holdings = noPrices.holdings.map(({ brokerValue, ...one }) =>
+    one.account === 'ZQ2'
+      ? { ...one, symbol: 'ZQNONE' }
+      : { ...one, ...(brokerValue !== undefined && { brokerValue }) },
+  );
+  for (const input of [noCash, noPrices]) {
+    // With another account of unknown shares beside it.
+    const holdings = input.holdings.filter(({ account }) => account !== 'ZQ3');
+    const { ZQ3: _, ...sharesAsOf } = input.freshness.sharesAsOf;
+    for (const some of [input, { ...input, holdings, freshness: { ...input.freshness, sharesAsOf } }]) {
+      const { total, accounts } = calculate(some);
+      assert.ok(typeof total?.together === 'object' && typeof accounts[1]?.together === 'object');
+      assert.equal(accounts[1].together.value, null);
+      for (const mode of ['account', 'symbol', 'kind'] as const) {
+        const expected = calculateHoldings(some, mode).total?.value;
+        assert.ok(typeof expected === 'object' && expected.value !== null);
+        assert.equal(total.together.value, expected.value);
+      }
+    }
+  }
 });
 
 test('an account without holdings is worth its cash only if a complete list said that it has none', () => {
