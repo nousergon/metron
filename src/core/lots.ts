@@ -13,6 +13,8 @@ export type OpenLot = {
   quantity: number;
   costPerShare: number | null;
   cost: number | null;
+  /** That of the cost. */
+  currency: string;
 };
 
 export type ClosedLot = {
@@ -48,12 +50,12 @@ export type Position = {
   meanDaysHeld: number | null;
 };
 
-type Lot = { acquired: string | null; quantity: number; costPerShare: number | null };
+type Lot = { acquired: string | null; quantity: number; costPerShare: number | null; currency: string };
 type Holding = { account: string; symbol: string; lots: Lot[]; complete: boolean };
 type CashMove = { account: string; currency: string; value: number; holding: Holding | undefined };
 
 /** Less than this much of a share is nothing. */
-const NOTHING = 1e-9;
+export const NOTHING = 1e-9;
 const DAY = 86_400_000;
 
 /** Long from the day after the purchase, one year later by the calendar. A 29 February that isn't there is 1 March. */
@@ -128,6 +130,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
           acquired: date,
           quantity: one.quantity,
           costPerShare: cost / one.quantity,
+          currency,
         });
         move(-cost);
         break;
@@ -138,9 +141,10 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
         const perShare = one.price - (one.fees ?? 0) / one.quantity;
         const parts = take(sold.lots, one.quantity);
         if (parts === undefined) sold.complete = false;
-        for (const { acquired, quantity, costPerShare } of parts ?? []) {
+        for (const { acquired, quantity, costPerShare, currency: paid } of parts ?? []) {
           const proceeds = quantity * perShare;
-          const cost = costPerShare === null ? null : quantity * costPerShare;
+          // A cost in another currency than the sale can't be taken from it.
+          const cost = costPerShare === null || paid !== currency ? null : quantity * costPerShare;
           const gain = cost === null ? null : proceeds - cost;
           const part = {
             account,
@@ -178,6 +182,7 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
           acquired: known?.acquired ?? null,
           quantity,
           costPerShare: known?.costPerShare ?? null,
+          currency,
         });
         break;
       }
@@ -223,9 +228,9 @@ export function lots(transactions: readonly Transaction[], enteredCosts: readonl
       incomplete.push({ account, symbol });
       continue;
     }
-    for (const { acquired, quantity, costPerShare } of held) {
+    for (const { acquired, quantity, costPerShare, currency } of held) {
       const cost = costPerShare === null ? null : quantity * costPerShare;
-      open.push({ account, symbol, acquired, quantity, costPerShare, cost });
+      open.push({ account, symbol, acquired, quantity, costPerShare, cost, currency });
     }
   }
 
