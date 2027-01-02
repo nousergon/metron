@@ -109,16 +109,12 @@ function unknownOutside(one: Transaction, rate: number | null): string | null {
   return rate === null ? `${one.date} missing exchange rate` : null;
 }
 
-function changes(
-  from: Observation<Cash>,
-  to: Observation<Cash>,
-  transactions: Transaction[],
-  flows: Flow[],
-  rates: RatesByDay,
-) {
+type Known = { cash: Cash; shares: Readonly<Record<string, number>> | null };
+
+function changes(from: Known, to: Known, transactions: readonly Transaction[], flows: Flow[], rates: RatesByDay) {
   const cash = balances(from.cash);
   let missingRate: string | null = null;
-  const shares = new Map(Object.entries(from.shares));
+  const shares = new Map(Object.entries(from.shares ?? {}));
   let missingValue = false;
   let outsideMoney = 0;
   let outsideReason: string | null = null;
@@ -191,9 +187,16 @@ function changes(
     }
   }
 
-  const sharesMatch = matches(shares, new Map(Object.entries(to.shares)), 1e-6);
+  const sharesMatch = matches(shares, new Map(Object.entries(to.shares ?? {})), 1e-6);
   const cashMatches = matches(cash, balances(to.cash), 0.01);
   return { outsideMoney, outsideReason, income, costs, sharesMatch, cashMatches, missingValue, missingRate };
+}
+
+/** Whether the one evening and the transactions since give the shares and the cash of the other. */
+export function addsUp(from: Known, to: Known, transactions: readonly Transaction[], rates: RatesByDay): boolean {
+  if (from.cash === null || to.cash === null || !from.shares || !to.shares) return false;
+  const { sharesMatch, cashMatches, missingRate } = changes(from, to, transactions, [], rates);
+  return sharesMatch && cashMatches && missingRate === null;
 }
 
 function unavailable(days: Day[], reason: string) {
