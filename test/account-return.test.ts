@@ -96,36 +96,28 @@ test('rounding allows one cent and one millionth of a share, plus floating point
   assert.equal(balanced(10, 5.0000010001), false);
 });
 
-test('the order of the rows of one day decides whether two evenings add up', () => {
-  const day = '2030-01-02';
+test('the order of the rows of one day, or a rounding error, decides whether two evenings add up', () => {
   const trade = (kind: 'buy' | 'sell', quantity: number, price: number) =>
-    ({ account: 'one', currency: 'USD', date: day, symbol: 'ZQAA', kind, quantity, price }) as Transaction;
-  const split: Transaction = { account: 'one', currency: 'USD', date: day, symbol: 'ZQAA', kind: 'split', ratio: 2 };
-  const none = { holdings: 0, cash: 0, shares: {} };
-  // The last digit of the sums would differ, and each is at the limit of what may be missing.
-  const paid = [
-    { ...none, cash: 100 },
-    { ...none, cash: 0.01, shares: { ZQAA: 2 } },
-  ] as const;
-  const sold = [
-    { ...none, shares: { ZQAA: 100 } },
-    { ...none, cash: 100, shares: { ZQAA: 0.000001 } },
-  ] as const;
-  const divided = [
-    { ...none, cash: 50, shares: { ZQAA: 5 } },
-    { ...none, cash: 40, shares: { ZQAA: 11 } },
-  ] as const;
-  for (const [[from, to], rows] of [
-    [paid, [trade('buy', 1, 8.21), trade('buy', 1, 91.79)]],
-    [sold, [trade('sell', 0.02, 1), trade('sell', 99.98, 1)]],
-    [divided, [split, trade('buy', 1, 10)]],
+    ({ account: 'one', currency: 'USD', date: '2030-01-02', symbol: 'ZQAA', kind, quantity, price }) as Transaction;
+  const split = (account: string, ratio = 2): Transaction => {
+    return { account, currency: 'USD', date: '2030-01-02', symbol: 'ZQAA', kind: 'split', ratio };
+  };
+  // The cash and the shares of both evenings. What is missing is always as much as may be.
+  for (const [cash, shares, cashAfter, sharesAfter, ...rows] of [
+    [100, 0, 0.01, 2, trade('buy', 1, 8.21), trade('buy', 1, 91.79)],
+    [8_000_000, 0, 0.01, 200_000, trade('buy', 100_000, 20.0000006), trade('buy', 100_000, 59.9999994)],
+    [10.01, 0, 0.01, 1, ...[0.33333337, 0.33333337, 0.33333326].map((part) => trade('buy', part, 10.01))],
+    [0, 100, 100, 0.000001, trade('sell', 0.02, 1), trade('sell', 99.98, 1)],
+    [50, 5, 40, 11, split('one'), trade('buy', 1, 10)],
+    // Two splits of one account are the same two for the other, which lists only one of them.
+    [0, 5, 0, 20, split('one'), split('one'), split('two')],
   ] as const) {
     const observations = [
-      { ...from, day: '2030-01-01' },
-      { ...to, day: '2030-01-03' },
+      { day: '2030-01-01', holdings: 0, cash, shares: { ZQAA: shares } },
+      { day: '2030-01-03', holdings: 0, cash: cashAfter, shares: { ZQAA: sharesAfter } },
     ];
     for (const transactions of [rows, rows.toReversed()]) {
-      assert.equal(accountReturn({ observations, transactions }).days[0]?.addsUp, true);
+      assert.equal(accountReturn({ observations, transactions }).days[0]?.addsUp, true, JSON.stringify(transactions));
     }
   }
 });
