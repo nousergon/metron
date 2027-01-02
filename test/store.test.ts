@@ -19,6 +19,7 @@ test('a second upgrade keeps the account and records the step only once', async 
   same((await db.query('select name from step order by name')).rows, [
     { name: '001-start.sql' },
     { name: '002-transaction-cost-per-share.sql' },
+    { name: '003-figure-side.sql' },
   ]);
   same((await db.query('select id from account')).rows, [{ id: 'one' }]);
 });
