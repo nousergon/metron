@@ -975,6 +975,31 @@ test('the largest sector is first, one without a value comes after them, and no 
   assert.deepEqual(rows('desc'), ['Technology', 'ZQY', 'ZQX', 'Industrials', 'ZQZ']);
 });
 
+test('the page at the last close is the one that the evening would show, and only an open market has the choice', () => {
+  const query = { rows: 'kind', group: 'position', sort: 'value', direction: 'desc', accounts: ['ZQ1', 'ZQ2'] };
+  const closing = choice(whole(sample, query), 'Last close');
+  assert.deepEqual(closing, { ...query, prices: 'close' });
+  const html = whole(sample, closing);
+  const market = { ...sample.market, quotes: null, indexQuote: null };
+  const evening = { ...sample, market };
+  const choices = /<p class="choices">Prices.*?<\/p>/;
+  const same = (page: string) =>
+    page.replace(choices, '').replaceAll('prices=close&amp;', '').replaceAll('&amp;prices=close', '');
+  assert.equal(same(html), whole(evening, query));
+  assert.match(html, /<p>Closing prices of /);
+  assert.deepEqual(choice(html, 'Live'), { ...query, prices: 'live' });
+  const row = calculate(evening)
+    .sections.flatMap(({ rows }) => rows)
+    .find(({ name }) => name === 'ZQA');
+  const newest = sample.market.histories?.ZQA?.at(-1)?.close;
+  assert.equal(amount(row?.value), amount(newest) * amount(row?.shares));
+  // At another word the page is live. After the close both links are gone, and the address changes nothing.
+  assert.match(whole(sample, { prices: 'zqx' }), /<p>Live prices, /);
+  const late = { ...sample, market: { ...sample.market, now: '2030-01-02T22:00:00Z' } };
+  assert.doesNotMatch(whole(late), choices);
+  assert.equal(whole(late, { prices: 'close' }).replaceAll(/\?prices=close(&amp;)?/g, '?'), whole(late));
+});
+
 test('no figure counts a kind that is hidden, and the returns, which would, are not shown', () => {
   const everything = calculate(sample);
   const rows = (result: typeof everything) => result.sections.flatMap((section) => section.rows);

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import type { PricesNowResult } from '../../core/prices-now.ts';
+import { type PricesNowResult, pricesNow } from '../../core/prices-now.ts';
 import { column, figure, ratio } from '../../parts/figures.ts';
 import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
@@ -88,6 +88,10 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   const all = query.group === 'all';
   const group = groups.find((one) => groupKey(one) === query.group) ?? groups[0];
   const mode = (Object.keys(modes) as (keyof typeof modes)[]).find((key) => key === query.rows) ?? 'account';
+  // Outside the trading hours the newest prices are closing prices, so there is nothing to choose.
+  const trading = pricesNow({ now: data.market.now, indexQuote: data.market.indexQuote ?? null }).state !== 'closed';
+  const lastClose = trading && query.prices === 'close';
+  const market = lastClose ? { ...data.market, quotes: null, indexQuote: null } : data.market;
   const {
     kinds,
     hidden,
@@ -101,7 +105,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
     funds,
     sections,
     total,
-  } = calculate(data, mode, [query.hide ?? []].flat());
+  } = calculate({ ...data, market }, mode, [query.hide ?? []].flat());
   const without = [query.without ?? []].flat();
   const compared = rivals.filter(({ symbol }) => !without.includes(symbol));
   const held = data.holdings.length > 0;
@@ -128,6 +132,13 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       <Refresh pauseMs={refreshPauseMs(status.state)} />
       <h1>Holdings</h1>
       <p>{priceLine(status)}</p>
+      {trading && (
+        <p className="choices">
+          Prices
+          {link('prices', 'live', 'Live', !lastClose)}
+          {link('prices', 'close', 'Last close', lastClose)}
+        </p>
+      )}
       {live && <Live {...live} />}
       {moved && <Moved {...moved} total={total.value} />}
       {unknown.length > 0 && (
