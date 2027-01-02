@@ -4,7 +4,7 @@ import { column, figure, ratio } from '../../parts/figures.ts';
 import { gains, price } from '../../parts/position.ts';
 import { Refresh } from '../../parts/refresh.tsx';
 import { Table, writeFigure } from '../../parts/table.tsx';
-import { queryParams, selection } from '../../parts/table-address.ts';
+import { keepName, queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
 import { atClose } from '../../parts/trading.ts';
 import { calculate, modes, type Row, rivals } from './calculate.ts';
@@ -120,6 +120,10 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
   function link(field: string, key: string, name: string, active: boolean, className?: string) {
     return anchor(queryParams({ ...query, [field]: key }), name, active, className);
   }
+  /** A choice that the next visit begins with. */
+  function lasting(field: string, key: string, name: string, active: boolean) {
+    return anchor(queryParams({ ...query, [field]: key, [keepName]: field }), name, active);
+  }
   /** Adds the key to those of its field, or takes it out again. */
   function toggle(field: string, key: string, name: string, active: boolean) {
     const params = queryParams(query);
@@ -135,8 +139,8 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
       {trading && (
         <p className="choices">
           Prices
-          {link('prices', 'live', 'Live', !lastClose)}
-          {link('prices', 'close', 'Last close', lastClose)}
+          {lasting('prices', 'live', 'Live', !lastClose)}
+          {lasting('prices', 'close', 'Last close', lastClose)}
         </p>
       )}
       {live && <Live {...live} />}
@@ -196,7 +200,7 @@ export default function Holdings({ query, ...data }: HoldingsProps) {
         {link('group', 'all', 'All', all, 'wide-only')}
       </nav>
       <nav aria-label="Rows" className="choices">
-        {Object.entries(modes).map(([key, name]) => link('rows', key, name, key === mode))}
+        {Object.entries(modes).map(([key, name]) => lasting('rows', key, name, key === mode))}
       </nav>
       {kinds.length > 0 && (
         <p className="choices">

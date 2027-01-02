@@ -53,7 +53,7 @@ test('the owner is kept out', async (t) => {
 test('another person who is signed in sees the portfolio, or an address that does not exist', async (t) => {
   await door(t, '{"user":{"id":"ZQOTHER"}}');
   const refusal = { passed: false, status: 403, text: 'This page is not for you.', location: null, cache };
-  for (const path of ['/', '/holdings?accounts=ZQ1&rows=kind', '/nothing/here', '/_next/data/zq.json']) {
+  for (const path of ['/', '/holdings?accounts=ZQ1&rows=kind&keep=rows', '/nothing/here', '/_next/data/zq.json']) {
     assert.deepEqual(await open(path), refusal);
     assert.equal(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: path }), true, path);
   }

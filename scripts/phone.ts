@@ -115,6 +115,8 @@ async function check(browser: Browser) {
       for (const link of links) {
         const address = new URL(link);
         if (address.origin !== origin) throw new Error('Unexpected navigation');
+        // The mark for the next visit leads to the address without it.
+        address.searchParams.delete('keep');
         // The same choices in another order are the same page.
         address.searchParams.sort();
         addresses.add(address.href);

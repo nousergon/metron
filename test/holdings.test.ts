@@ -678,8 +678,11 @@ test('the last choice of rows and prices is gone on the next visit, or wins over
     await stream.allReady;
     return text(stream);
   };
-  for (const { name, value } of chosen(new URL('http://zq.example/holdings?rows=sector&prices=close')))
-    cookies.set(name, { value });
+  for (const link of ['rows=sector&keep=rows', 'prices=close&keep=prices']) {
+    const choice = chosen(new URL(`http://zq.example/holdings?${link}`));
+    assert.ok(choice);
+    cookies.set(choice.name, { value: choice.value });
+  }
   const html = await visit({});
   assert.match(html, /<strong>Last close<.*<strong>By sector</);
   assert.deepEqual(choice(html, 'Position'), { rows: 'sector', prices: 'close', group: 'position' });
@@ -999,8 +1002,8 @@ test('the largest sector is first, one without a value comes after them, and no 
 
 test('the page at the last close is the one that the evening would show, and only an open market has the choice', () => {
   const query = { rows: 'kind', group: 'position', sort: 'value', direction: 'desc', accounts: ['ZQ1', 'ZQ2'] };
-  const closing = choice(whole(sample, query), 'Last close');
-  assert.deepEqual(closing, { ...query, prices: 'close' });
+  const closing = { ...query, prices: 'close' };
+  assert.deepEqual(choice(whole(sample, query), 'Last close'), { ...closing, keep: 'prices' });
   const html = whole(sample, closing);
   const market = { ...sample.market, quotes: null, indexQuote: null };
   const evening = { ...sample, market };
@@ -1009,7 +1012,7 @@ test('the page at the last close is the one that the evening would show, and onl
     page.replace(choices, '').replaceAll('prices=close&amp;', '').replaceAll('&amp;prices=close', '');
   assert.equal(same(html), whole(evening, query));
   assert.match(html, /<p>Closing prices of /);
-  assert.deepEqual(choice(html, 'Live'), { ...query, prices: 'live' });
+  assert.deepEqual(choice(html, 'Live'), { ...query, prices: 'live', keep: 'prices' });
   const row = calculate(evening)
     .sections.flatMap(({ rows }) => rows)
     .find(({ name }) => name === 'ZQA');
@@ -1064,9 +1067,10 @@ test('a registered group renders its total and switching links retain grouping a
   });
   try {
     const query = { sort: 'value', direction: 'desc', tag: ['ZQ&', 'ZQ+'] };
-    const kind = choice(render(sample, query), 'By kind');
+    const kind = { ...query, rows: 'kind' };
+    assert.deepEqual(choice(render(sample, query), 'By kind'), { ...kind, keep: 'rows' });
     const chosen = choice(render(sample, kind), 'ZQExtra');
-    assert.deepEqual(chosen, { ...query, rows: 'kind', group: 'zqextra' });
+    assert.deepEqual(chosen, { ...kind, group: 'zqextra' });
     const html = render(sample, chosen);
     assert.equal(
       columnLinks(html)
