@@ -98,6 +98,24 @@ test('the month begins with an older close, misses a dividend, or has a figure w
   assert.equal(month(before, { ...first, dividend: NaN }, last), null);
 });
 
+test('one close of zero in a long history breaks every page that lists the holding', () => {
+  const rows = days(500);
+  const full = trading({ history: rows, index: rows });
+  const without = (at: number, close = 0) =>
+    trading({ history: rows.map((row, i) => (i === at ? { ...row, close } : row)), index: rows });
+  // Before all that the figures look at, only what follows the whole history moves, and by almost nothing.
+  const { rsi, macd, ...others } = without(5);
+  const { rsi: fullRsi, macd: fullMacd, ...fullOthers } = full;
+  assert.deepEqual(others, fullOthers);
+  assert.ok(Math.abs(Number(rsi) - Number(fullRsi)) < 1e-6 && Math.abs(Number(macd) - Number(fullMacd)) < 1e-6);
+  for (const bad of [0, -1]) {
+    same(without(490, bad), { returnTwelveMonths: null, rangeLow: null, inRange: null, against50: null, beta: null });
+    assert.ok(Number.isFinite(without(490, bad).rsi) && Number.isFinite(without(490, bad).dividendYield));
+    const { volume, volumeAgainst20, ...last } = without(499, bad);
+    assert.ok(Object.values(last).every((value) => value === null));
+  }
+});
+
 test('a replaced collector file updates cached highs, lows and volume, including empty fields', async (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'trading-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));

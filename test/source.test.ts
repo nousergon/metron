@@ -130,6 +130,28 @@ test('a stored holding gets a wrong value, or none, on the holdings page', async
   assert.deepEqual({ ...data.freshness.sharesAsOf }, { 'ZQ One  old': '2030-01-03', 'ZQ Two': '2030-01-03' });
 });
 
+test('a last close or rate of zero makes a holding worth nothing on the first page', async (t) => {
+  const folder = market(t);
+  const stored = [account('ZQ1', 'ZQ One', [row('ZQA', 2), row('ZQC', 3, { currency: 'SEK' }), row('ZQOLD', 4)])];
+  const valuesOf = async () => {
+    const data: Data = await source(stored, { market: folder, now });
+    assert.deepEqual(data.freshness?.tradingDays, days);
+    return calculate(data).sections.flatMap(({ rows }) => rows.map(({ name, value, note }) => [name, value, note]));
+  };
+  for (const bad of [0, -5]) {
+    prices(folder, 'portfolio/ZQA', [40, bad]);
+    prices(folder, 'portfolio/ZQOLD', [bad, bad]);
+    prices(folder, 'rates/SEK', [0.2, bad]);
+    assert.deepEqual(await valuesOf(), [
+      ['ZQA', 80, days[0]],
+      ['ZQC', 180, ''],
+      ['ZQOLD', { value: null, reason: 'Price unavailable.' }, ''],
+      ['Cash', 20, undefined],
+    ]);
+    prices(folder, 'portfolio/SPY', [90, bad]);
+  }
+});
+
 test('two listings of one symbol are valued at the price of one', async (t) => {
   const folder = market(t);
   const quote = { last: 400, at: now, day: '2030-01-03', previous: 300, previous_day: days[0], currency: 'SEK' };

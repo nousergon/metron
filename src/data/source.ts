@@ -1,6 +1,6 @@
 /** Makes the object that the pages take from a stored portfolio and the folder with the market's files. */
 import { choose } from '../core/choice.ts';
-import { newYorkDay } from '../core/prices-now.ts';
+import { newestRows, newYorkDay } from '../core/prices-now.ts';
 import { rateOf } from '../core/values.ts';
 import type { StoredAccount } from '../store/portfolio.ts';
 import { facts } from './filings.ts';
@@ -168,9 +168,10 @@ export async function source(
       // After the close in New York on that day, in summer and in winter.
       now: saved?.now ?? now ?? `${lastClose}T23:00:00Z`,
       closes: record(
-        histories.flatMap(([symbol, rows]) =>
-          rows.slice(-1).map(({ day, close }) => [symbol, { day, close }] as const),
-        ),
+        histories.flatMap(([symbol, rows]) => {
+          const { newest } = newestRows(rows);
+          return newest ? [[symbol, { day: newest.day, close: newest.close }] as const] : [];
+        }),
       ),
       rates: record(rates.map(([currency, closes]) => [currency, closes.at(-1)?.[1]])),
       histories: record(histories),

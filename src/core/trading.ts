@@ -1,4 +1,5 @@
 import { dayReturn, type PriceRow } from './growth.ts';
+import { isPrice } from './prices-now.ts';
 
 export type TradingPrice = PriceRow & {
   high?: number | null;
@@ -12,7 +13,7 @@ const volumeDays = 20;
 
 function adjusted(history: Input['history'], base: number) {
   let shares = 1;
-  const closes = new Array<number>(history.length);
+  const closes = new Array<number | null>(history.length);
   const volumes = [];
   let rangeHigh: number | null = null;
   let rangeLow: number | null = null;
@@ -20,10 +21,9 @@ function adjusted(history: Input['history'], base: number) {
   let dividends = 0;
   for (let i = history.length - 1; i >= 0; i--) {
     const row = history[i];
-    if (!row || !Number.isFinite(row.close) || row.close <= 0 || !Number.isFinite(shares) || shares <= 0) {
-      throw new Error('Invalid closing history');
-    }
-    closes[i] = row.close / shares;
+    if (!row || !Number.isFinite(shares) || shares <= 0) throw new Error('Invalid closing history');
+    const priced = isPrice(row.close);
+    closes[i] = priced ? row.close / shares : null;
     if (volumes.length < volumeDays) {
       const volume = row.volume == null ? null : row.volume * shares;
       volumes.push(volume !== null && Number.isFinite(volume) && volume >= 0 ? volume : null);
@@ -31,7 +31,7 @@ function adjusted(history: Input['history'], base: number) {
     if (base >= 0 && i > base) {
       const high = row.high ?? row.close;
       const low = row.low ?? row.close;
-      if (!Number.isFinite(high) || high < row.close || !(low > 0 && low <= row.close)) {
+      if (!priced || !Number.isFinite(high) || high < row.close || !(low > 0 && low <= row.close)) {
         validRange = false;
       }
       rangeHigh = Math.max(rangeHigh ?? -Infinity, high / shares);
@@ -151,32 +151,37 @@ function returnThisMonth(history: readonly PriceRow[]) {
   );
 }
 
-/** Daily histories in date order, through the last close, independent of live quotes. */
+/**
+ * Daily histories in date order, through the last close, independent of live quotes. A close of zero or below is a gap
+ * of that day.
+ */
 export function trading({ history, index }: Input) {
   const last = history.at(-1);
   const cutoff = last ? new Date(Date.parse(last.day) - 365 * 86_400_000).toISOString().slice(0, 10) : '';
   const base = history.findLastIndex(({ day }) => day <= cutoff);
   const { closes, volumes, rangeHigh, rangeLow, dividends } = adjusted(history, base);
   const before = closes.at(-21);
+  const now = closes.at(-1) ?? null;
+  const known = now === null ? [] : closes.filter((close) => close !== null);
   return {
     returnToday: dayReturn(history, history.length - 1, true),
     returnMonth: returnThisMonth(history),
     returnYear: returnThisYear(history),
     returnTwelveMonths: compounded(history, base),
-    dividendYield: last && base >= 0 ? dividends / last.close : null,
+    dividendYield: now !== null && base >= 0 ? dividends / now : null,
     against50: against(closes, 50),
     against200: against(closes, 200),
     rangeLow,
     rangeHigh,
     inRange:
-      last && rangeLow !== null && rangeHigh !== null && rangeHigh > rangeLow
-        ? (last.close - rangeLow) / (rangeHigh - rangeLow)
+      now !== null && rangeLow !== null && rangeHigh !== null && rangeHigh > rangeLow
+        ? (now - rangeLow) / (rangeHigh - rangeLow)
         : null,
     volume: volumes.at(-1) ?? null,
     volumeAgainst20: against(volumes, volumeDays),
-    momentum20: last && before ? last.close / before - 1 : null,
-    rsi: strength(closes),
-    macd: macd(closes),
+    momentum20: now !== null && before ? now / before - 1 : null,
+    rsi: strength(known),
+    macd: macd(known),
     beta: beta({ history, index }),
   };
 }
