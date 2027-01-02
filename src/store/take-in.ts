@@ -17,44 +17,51 @@ type Current = { day: string; holdings_day: string | null; holdings_complete: bo
 const days = { '"transaction"': 'date', lot: 'closed' };
 type History = Record<string, string | number | boolean | null | undefined> & { account: string; key: string };
 
+/** How a row of a statement is known to be a stored one, the surest first. */
+const ways = {
+  key: 'stored.key = incoming.key',
+  other: 'incoming.key = any(stored.other_keys)',
+  same: 'same',
+};
+
 /**
  * Adds the rows of a statement that aren't stored yet. What is stored never changes.
  *
- * A broker can give a stored row another key. So a new key whose row says the same as a stored one is that one, unless
- * the statement has the stored one too: each stored row stands for one of a statement. The key is kept beside it.
+ * A broker can give a stored row another key. So a new key whose row says the same as a stored one is that one, and the
+ * key is kept beside it. Each stored row stands for one of a statement. All rows are looked up in one way before the
+ * next, so neither their order nor a row that only looks alike takes a stored one from the row whose key it has.
  */
-async function addHistory(db: Db, table: keyof typeof days, rows: readonly History[], counts: Counts) {
+async function addHistory(db: Db, table: keyof typeof days, rows: readonly History[], counts: Counts): Promise<number> {
   const day = days[table];
   // Typed values are compared, without counted_on: the evening job can change it without changing the trade.
   const said = (row: string) => `to_jsonb(${row}) - array['key', 'other_keys', 'counted_on']`;
-  const taken = rows.map(({ key }) => key);
-  let added = 0;
-  for (const values of rows) {
-    const columns = Object.keys(values).join(', ');
-    const {
-      rows: [stored],
-    } = await db.query<{ key: string; same: boolean }>(
-      `with incoming as (select * from jsonb_populate_record(null::${table}, $1))
-       select stored.key, same
-       from ${table} stored join incoming using (account)
-         cross join lateral (select incoming.key = any(stored.other_keys) as other) given
-         cross join lateral (select stored.${day} is not distinct from incoming.${day}
-           and ${said('stored')} = ${said('incoming')} as same) compared
-       where stored.key = incoming.key or ((other or same) and not stored.key = any($2))
-       order by stored.key = incoming.key desc, same desc, other desc, stored.key limit 1`,
-      [JSON.stringify(values), taken],
-    );
-    if (!stored) {
-      await db.query(
-        `insert into ${table} (${columns}) select ${columns} from jsonb_populate_record(null::${table}, $1)`,
-        [JSON.stringify(values)],
+  // A key that the statement has twice: the first one is taken in, and the others are then compared with it.
+  const first = [...new Map(rows.toReversed().map((one) => [one.key, one])).values()].reverse();
+  const repeated = rows.filter((one) => !first.includes(one));
+  const taken: string[] = [];
+  let left: readonly History[] = first;
+  for (const [way, condition] of Object.entries(ways)) {
+    const unknown: History[] = [];
+    for (const values of left) {
+      const {
+        rows: [stored],
+      } = await db.query<{ key: string; same: boolean }>(
+        `with incoming as (select * from jsonb_populate_record(null::${table}, $1))
+         select stored.key, same
+         from ${table} stored join incoming using (account)
+           cross join lateral (select stored.${day} is not distinct from incoming.${day}
+             and ${said('stored')} = ${said('incoming')} as same) compared
+         where ${condition} and not stored.key = any($2)
+         order by stored.key limit 1`,
+        [JSON.stringify(values), taken],
       );
-      added += 1;
-      continue;
-    }
-    taken.push(stored.key);
-    if (!stored.same) counts.differed += 1;
-    else if (stored.key !== values.key) {
+      if (!stored) {
+        unknown.push(values);
+        continue;
+      }
+      taken.push(stored.key);
+      if (!stored.same) counts.differed += 1;
+      if (way !== 'same') continue;
       // A key stays with the first row that it was given to, so the same input again changes nothing.
       const { rows } = await db.query(
         `update ${table} set other_keys = other_keys || $3::text where account = $1 and key = $2
@@ -63,8 +70,16 @@ async function addHistory(db: Db, table: keyof typeof days, rows: readonly Histo
       );
       counts.renamed += rows.length;
     }
+    left = unknown;
   }
-  return added;
+  for (const values of left) {
+    const columns = Object.keys(values).join(', ');
+    await db.query(
+      `insert into ${table} (${columns}) select ${columns} from jsonb_populate_record(null::${table}, $1)`,
+      [JSON.stringify(values)],
+    );
+  }
+  return left.length + (repeated.length ? await addHistory(db, table, repeated, counts) : 0);
 }
 
 async function takeStatement(db: Db, statement: Statement, counts: Counts) {

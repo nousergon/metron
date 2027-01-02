@@ -242,12 +242,39 @@ test('a trade or a sold lot that comes again under another key is stored twice, 
   assert.deepEqual(await run(again(['f'], { price: 21 })), ['abef', 0, 0]);
 });
 
+test('a row that only looks like a stored one takes it from the row whose key it has', async (t) => {
+  const corrected = again(['b'], { price: 21 });
+  for (const [stored, equal] of [
+    [again(['c'], { price: 21 }), again([])],
+    [again([]), again(['c'])],
+  ] as const) {
+    for (const parts of [
+      [corrected, equal],
+      [equal, corrected],
+    ]) {
+      const db = await database(t);
+      await takeIn(db, lines(again(['a']), again(['b']), stored));
+      const input = lines({
+        ...statement,
+        transactions: parts.flatMap(({ transactions }) => transactions),
+        closedLots: parts.flatMap(({ closedLots }) => closedLots),
+      });
+      for (const _ of ['once', 'again']) {
+        const { renamed, differed } = await takeIn(db, input);
+        assert.deepEqual([await keys(db), renamed, differed], ['ac', 0, 2]);
+      }
+    }
+  }
+});
+
 test('the same input again stores something else after a broker mixed up its keys', async (t) => {
   for (const [stored, ...input] of [
     // One key for two trades, and then the first of them under another key.
     [again(['a']), again(['a'], { price: 21 }), again(['b'])],
     // Two equal trades of which one statement names one and the next gives the other a new key.
     [again(['a', 'b']), again(['a']), again(['c'])],
+    // One key twice in a statement.
+    [again(['a']), again(['b', 'b', 'c', 'c'])],
     [again(['b', 'c']), again(['d', 'c']), again(['a', 'd']), again(['d'], { price: 21 }), again(['b', 'd', 'e'])],
   ]) {
     const db = await database(t);
