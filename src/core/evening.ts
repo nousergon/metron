@@ -1,15 +1,12 @@
-import type { Transaction } from './transactions.ts';
 import { rateOf, type ValuesInput, values } from './values.ts';
 
 type CashBalance = { currency: string; amount: number };
 type Cash = number | Readonly<Record<string, number>> | readonly CashBalance[] | null;
-type EveningTransaction = Pick<Transaction, 'date'> & { key: string; countedOn?: string | null };
 
 type EveningInput = Pick<ValuesInput, 'holdings'> &
   Partial<Pick<ValuesInput, 'closes' | 'rates'>> & {
     day: string;
     cash?: Cash;
-    transactions: readonly EveningTransaction[];
   };
 
 export function cashInDollars(cash: Cash | undefined, rates: ValuesInput['rates']): number | null {
@@ -70,8 +67,8 @@ export function complete({
   };
 }
 
-/** Values one account's reported holdings and cash, and selects transactions to mark on this day. */
-export function evening({ day, holdings, cash, transactions, closes = {}, rates = {} }: EveningInput) {
+/** Values one account's reported holdings and cash. */
+export function evening({ day, holdings, cash, closes = {}, rates = {} }: EveningInput) {
   const priced = values({
     holdings: holdings.map(({ brokerValue, brokerDay, ...holding }) =>
       brokerDay === day && brokerValue !== undefined && Number.isFinite(brokerValue)
@@ -98,6 +95,5 @@ export function evening({ day, holdings, cash, transactions, closes = {}, rates 
     cash: cashInDollars(cash, rates),
     shares: Object.fromEntries(shares),
     withoutPrice: priced.holdings.filter((one) => one.value === null).map((one) => one.symbol),
-    counted: transactions.filter((one) => !one.countedOn && one.date <= day).map((one) => one.key),
   };
 }

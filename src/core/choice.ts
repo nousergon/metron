@@ -24,8 +24,6 @@ type Portfolio = Omit<
   securities: Readonly<Record<string, { kind: string; sector: string | null }>>;
   ratesByDay: RatesByDay;
   taxTypes: Readonly<Record<string, string | null>>;
-  /** The transactions with the day on which they count for returns, where that differs from their own day. */
-  counted?: Sample['transactions'];
 };
 export type AccountRestriction = 'taxable';
 
@@ -33,11 +31,7 @@ function valued(one: Evening): one is Valued {
   return one.holdings !== null && one.shares !== null;
 }
 
-export function choose(
-  { counted, ...portfolio }: Portfolio,
-  accounts: readonly string[],
-  restriction?: AccountRestriction,
-) {
+export function choose(portfolio: Portfolio, accounts: readonly string[], restriction?: AccountRestriction) {
   const { ratesByDay, taxTypes } = portfolio;
   const names = Object.keys(taxTypes);
   const known = ({ account }: { account: string }) => Object.hasOwn(taxTypes, account);
@@ -46,8 +40,7 @@ export function choose(
     names.some((name) => !portfolio.accounts[name] || (!taxTypes[name] && taxTypes[name] !== null)) ||
     Object.keys(portfolio.accounts).length !== names.length ||
     !portfolio.holdings.every(known) ||
-    !portfolio.transactions.every(known) ||
-    !(counted ?? []).every(known)
+    !portfolio.transactions.every(known)
   ) {
     throw new Error('Incomplete account data');
   }
@@ -121,8 +114,7 @@ export function choose(
     },
     history: {
       ratesByDay,
-      /** For returns only: each on the day on which it counts. Lots and income take the portfolio's. */
-      transactions: counted?.filter(included) ?? transactions,
+      transactions,
       accounts: inDollars(aligned, true),
       /**
        * With the evenings that other accounts lack: what each account was worth last, not a history to add up. One of

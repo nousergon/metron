@@ -94,16 +94,6 @@ test('a dividend cannot establish a yield on an incomplete statement', () => {
   assert.equal(result.yieldShare, null);
 });
 
-test('a purchase or dividend that was reported late has the day on which it counts for returns', () => {
-  const counted = sample.portfolio.transactions.map((one) => ({ ...one, date: '2030-01-02' }));
-  const data = { ...sample, ...choose({ ...sample.portfolio, counted }, ['ZQ3']) };
-  assert.ok(data.history.transactions.every((one) => one.date === '2030-01-02'));
-  const late = calculate(data, { symbol: 'ZQF' });
-  const known = calculate({ ...sample, ...choose(sample.portfolio, ['ZQ3']) }, { symbol: 'ZQF' });
-  assert.ok(known?.open.length);
-  assert.deepEqual([late?.open, late?.annual, late?.events], [known.open, known.annual, known.events]);
-});
-
 test('dividends are measured against the selected position value', () => {
   const data = { ...sample, ...choose(sample.portfolio, ['ZQ3']) };
   const result = calculate(data, { symbol: 'ZQF' });

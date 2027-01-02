@@ -343,14 +343,3 @@ test('money from a retirement account is missing in the income, or anything else
   assert.deepEqual(deferred, { ...free, years: deferred.years, leftOut: deferred.leftOut });
   assert.ok(!free.transactions.some(({ account }) => account === 'ZQ3'));
 });
-
-test('a transaction that was reported late is income of the day on which it counts for returns', () => {
-  const sale = { ...own, symbol: 'ZQA', price: 50 };
-  const transactions = readTransactions([
-    { ...sale, kind: 'buy', date: '2028-12-01' },
-    { ...sale, kind: 'sell', date: '2028-12-29', price: 60 },
-  ]);
-  const counted = transactions.map((one) => ({ ...one, date: one.kind === 'sell' ? '2029-01-02' : one.date }));
-  const { portfolio } = choose({ ...sample.portfolio, transactions, counted }, [], restriction);
-  same(calculate({ market, portfolio }).years, [{ year: 2028, shortTerm: 10 }]);
-});
