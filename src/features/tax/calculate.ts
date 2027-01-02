@@ -11,7 +11,9 @@ type Input = Omit<TaxProps, 'query'>;
 /** The accounts are the taxable ones, which the frame has chosen. */
 export function calculate({ market, portfolio }: Input) {
   const { ratesByDay, deferredWithdrawals = [] } = portfolio;
-  const current = pricesNow(market);
+  // An estimate is no price at which a lot has a gain.
+  const { follows, ...known } = market;
+  const current = pricesNow(known);
   const { today } = valuation(market, current);
   const past = ({ date }: { date: string }) => date <= today;
   const transactions = portfolio.transactions.filter(past);

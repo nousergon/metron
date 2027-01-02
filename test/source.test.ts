@@ -276,3 +276,16 @@ test('figures of an evening use a later price, rate, trade or evening, or holdin
     await assert.rejects(source([stored, wrong], { market: folder }), /incomplete or newer than the last close/);
   }
 });
+
+test('a fund is not moved like one that nobody holds, or an estimate gets into the figures of an evening', async (t) => {
+  const folder = market(t);
+  prices(folder, 'portfolio/ZQI', [20, 30]);
+  prices(folder, 'portfolio/ZQE', [40], 'USD', days.slice(0, 1));
+  const stored = [account('ZQ1', 'ZQ One', [row('ZQE', 2)])];
+  const shown = async (time: { now?: string }) => {
+    const data = await source(stored, { market: folder, follows: { ZQE: 'ZQI' }, ...time });
+    return calculate(data).sections[0]?.rows[0];
+  };
+  assert.partialDeepStrictEqual(await shown({ now }), { value: 120, dayChange: 40, note: 'Estimated like ZQI' });
+  assert.partialDeepStrictEqual(await shown({}), { value: 80, note: '2030-01-02' });
+});

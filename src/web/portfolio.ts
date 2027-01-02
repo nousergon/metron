@@ -10,9 +10,16 @@ type Connect = (url: string) => Promise<Db & { end(): Promise<void> }>;
 async function read(settings: Settings, portfolio: string | undefined, connect: Connect) {
   const { METRON_DATABASE_URL: url, METRON_MARKET: market } = settings;
   if (!url || !market || !portfolio) throw new Error('Missing setting');
+  const follows = Object.fromEntries(
+    (settings.METRON_FOLLOWS?.split(',') ?? []).map((one) => {
+      const [symbol, like, ...rest] = one.split('=').map((name) => name.trim());
+      if (!symbol || !like || rest.length) throw new Error('Invalid setting');
+      return [symbol, like];
+    }),
+  );
   const db = await connect(url);
   const stored = await load(db, portfolio).finally(() => db.end());
-  return source(stored, { market, now: new Date().toISOString() });
+  return source(stored, { market, now: new Date().toISOString(), follows });
 }
 
 /**

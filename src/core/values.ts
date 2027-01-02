@@ -19,7 +19,7 @@ export type Quote = {
   last: number;
   previous: number | null;
   day: string;
-  from?: 'quote' | 'close';
+  from?: 'quote' | 'close' | 'estimate';
 };
 
 export type ValuesInput = {
@@ -29,7 +29,7 @@ export type ValuesInput = {
   rates: Record<string, number | null | undefined>;
 };
 
-export type PriceFrom = 'quote' | 'close' | 'broker' | null;
+export type PriceFrom = 'quote' | 'close' | 'estimate' | 'broker' | null;
 
 export type HoldingValue = {
   symbol: string;
@@ -96,7 +96,7 @@ export function values(input: ValuesInput): ValuesResult {
     if (quote) {
       price = quote.last;
       priceDay = quote.day;
-      priceFrom = quote.from === 'close' ? 'close' : 'quote';
+      priceFrom = quote.from ?? 'quote';
     } else if (close) {
       price = close.close;
       priceDay = close.day;

@@ -28,13 +28,15 @@ export type PricesNowInput = {
   quotes?: Readonly<Record<string, QuoteNow | undefined>> | null;
   histories?: Readonly<Record<string, readonly PriceRow[] | undefined>> | null;
   indexHistory?: readonly PriceRow[] | null;
+  /** For a fund with one price a day, the fund that it moves like until its own price of the day is there. */
+  follows?: Readonly<Record<string, string | undefined>>;
 };
 
 export type PriceNow = {
   last: number;
   previous: number | null;
   day: string;
-  from: 'quote' | 'close';
+  from: 'quote' | 'close' | 'estimate';
   overnight: number | null;
   sinceOpen: number | null;
 };
@@ -119,6 +121,26 @@ function stateOf(
   return { state: 'closed', at: null, quote };
 }
 
+/**
+ * The last close of a fund, moved like the fund that it follows. Undefined if the two don't start from the same day, or
+ * if the other one has no price of the day that is shown.
+ */
+function estimate(
+  input: PricesNowInput,
+  [symbol, like]: [string, string],
+  { day, prices }: { day: string | null; prices: ReadonlyMap<string, PriceNow> },
+) {
+  const fund = prices.get(symbol);
+  const other = prices.get(like);
+  if (!fund || !other?.previous || other.day !== day || day <= fund.day) return undefined;
+  const quote = own(input.quotes, like);
+  if (quote?.suspect || own(input.quotes, symbol)?.suspect) return undefined;
+  const { newest, before } = newestRows(own(input.histories, like));
+  const start = other.from === 'quote' ? (quote?.previous_day ?? newest?.day) : before?.day;
+  if (start !== fund.day) return undefined;
+  return { ...other, last: fund.last * (other.last / other.previous), previous: fund.last, from: 'estimate' as const };
+}
+
 /** Which prices to show: live, late or closing, and the price of each symbol. */
 export function pricesNow(input: PricesNowInput): PricesNowResult {
   const nowMs = Date.parse(input.now);
@@ -179,5 +201,9 @@ export function pricesNow(input: PricesNowInput): PricesNowResult {
     prices.set(symbol, { last, previous, day: priceDay, from, overnight, sinceOpen });
   }
 
-  return { state, at, day, prices: Object.fromEntries(prices) };
+  const estimates = Object.entries(input.follows ?? {}).flatMap(([symbol, like]) => {
+    const price = like && estimate(input, [symbol, like], { day, prices });
+    return price ? [[symbol, price] as const] : [];
+  });
+  return { state, at, day, prices: Object.fromEntries([...prices, ...estimates]) };
 }

@@ -166,3 +166,36 @@ test('a symbol named __proto__ keeps its price in JSON and in values', () => {
   });
   assert.equal(valued.total.value, 260);
 });
+
+test('a fund with one price a day stands still all day, or an estimate skips a day or outlives its own price', () => {
+  const [friday, monday, tuesday] = ['2030-05-31', '2030-06-03', '2030-06-04'] as const;
+  const closes = (...rows: [string, number][]) => rows.map(([day, close]) => ({ day, close }));
+  const quote = { last: 110, open: 105, previous: 100, previous_day: monday, day: tuesday };
+  const input = {
+    now: '2030-06-04T15:00:00Z',
+    indexQuote: quote,
+    quotes: { ZQI: quote },
+    histories: { ZQI: closes([friday, 90], [monday, 100]), ZQF: closes([friday, 40], [monday, 50]) },
+    follows: { ZQF: 'ZQI', ZQNONE: 'ZQI' },
+  };
+  const fund = (more: Partial<PricesNowInput> = {}) => pricesNow({ ...input, ...more }).prices.ZQF;
+  const moved = { last: 55, previous: 50, day: tuesday, from: 'estimate', overnight: 0.05, sinceOpen: 110 / 105 - 1 };
+  same(fund(), moved);
+  // In the evening the index has its close, and the fund doesn't yet.
+  const { ZQI, ZQF } = input.histories;
+  const evening = { quotes: {}, histories: { ZQI: [...ZQI, { day: tuesday, close: 110 }], ZQF } };
+  same(fund(evening), { ...moved, overnight: null, sinceOpen: null });
+  assert.equal(pricesNow(input).prices.ZQNONE, undefined);
+
+  const own = { from: 'close', day: monday, last: 50 };
+  const late = { ...input.histories, ZQF: closes([friday, 50]) };
+  assert.partialDeepStrictEqual(fund({ histories: late }), { ...own, day: friday });
+  assert.partialDeepStrictEqual(fund({ quotes: {} }), own);
+  // The other fund has Monday's close and nothing of today, which is no change of today.
+  assert.partialDeepStrictEqual(fund({ histories: late, quotes: {} }), { ...own, day: friday });
+  assert.partialDeepStrictEqual(fund({ quotes: { ZQI: { ...quote, suspect: true } } }), own);
+  assert.partialDeepStrictEqual(fund({ quotes: { ZQI: { ...quote, previous: null } } }), own);
+  assert.partialDeepStrictEqual(fund({ follows: { ZQF: 'ZQNONE' } }), own);
+  const priced = { ...input.histories, ZQF: closes([monday, 50], [tuesday, 52]) };
+  assert.partialDeepStrictEqual(fund({ histories: priced }), { from: 'close', day: tuesday, last: 52 });
+});
