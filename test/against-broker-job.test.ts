@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { parquetWriteBuffer } from 'hyparquet-writer';
-import { againstBrokers, everyAccount, remember } from '../src/jobs/against-broker.ts';
+import { compareWithBrokers, everyAccount } from '../src/jobs/against-broker.ts';
 import { type Db, parsers } from '../src/store/db.ts';
 import { takeIn } from '../src/store/take-in.ts';
 import { upgrade } from '../src/store/upgrade.ts';
@@ -131,9 +131,17 @@ test('a difference is new each night, or gone because nobody could compare it', 
   const db = new PGlite({ parsers });
   t.after(() => db.close());
   await upgrade(db);
+  const unlocked: string[] = [];
+  const query: Db['query'] = async (text, values) => {
+    if (/from account|difference/.test(text)) {
+      const { rows } = await db.query("select from pg_locks where locktype = 'advisory'");
+      if (!rows.length) unlocked.push(text);
+    }
+    return db.query(text, values);
+  };
   const run = async (...input: string[]) => {
     for (const one of input) await takeIn(db, one);
-    const counts = await remember(db, (await againstBrokers(await everyAccount(db), folder)).compared);
+    const { differences: counts } = await compareWithBrokers({ query }, folder, () => {});
     return [counts.new, counts.still, counts.gone];
   };
   const stored = async () =>
@@ -166,8 +174,12 @@ test('a difference is new each night, or gone because nobody could compare it', 
     { ...shares, last_seen: friday, gone: monday },
     { ...shares, first_seen: monday, last_seen: monday, gone: null },
   ]);
-  const late = [{ account: 'ZQ1', day: friday, rows: [] }];
-  assert.deepEqual(await remember(db, late), { new: 0, still: 1, gone: 0 }, 'an older list is the last word');
-  await db.exec(`delete from "transaction"; delete from holding; update statement set total = null`);
+  // More was sold than bought, so nobody knows whether there are shares that the broker lacks.
+  await db.exec(`delete from holding; update statement set total = null;
+    insert into "transaction" (account, key, date, currency, kind, symbol, quantity, price)
+      values ('ZQ1', 'ZQT2', '${friday}', 'USD', 'sell', 'ZQA', 7, 10)`);
+  assert.deepEqual(await run(), [0, 1, 0]);
+  await db.exec('delete from "transaction"');
   assert.deepEqual(await run(), [0, 0, 1]);
+  assert.deepEqual(unlocked, [], 'a list can come in while the one before it is compared');
 });

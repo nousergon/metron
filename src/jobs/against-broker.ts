@@ -1,9 +1,10 @@
 import { type AgainstBroker, againstBroker, totalAgainstBroker } from '../core/against-broker.ts';
+import { lots } from '../core/lots.ts';
 import { canNameFile, history, rate } from '../data/market.ts';
 import { index } from '../data/source.ts';
 import type { Db } from '../store/db.ts';
 import { load, type StoredAccount } from '../store/portfolio.ts';
-import { holdAccountInput, lockAccountInput } from '../store/take-in.ts';
+import { holdAccountInput } from '../store/take-in.ts';
 
 /** The accounts of all portfolios. Nobody can move one to another portfolio meanwhile, so each is there once. */
 export function everyAccount(db: Db): Promise<StoredAccount[]> {
@@ -21,6 +22,8 @@ type Compared = {
   account: string;
   day: string;
   rows: { kind: AgainstBroker['kind'] | 'total'; symbol: string; result: AgainstBroker['result'] }[] | null;
+  /** More of these was sold or sent away than ever came in, so nobody can say whether the account still has some. */
+  unsure: string[];
 };
 
 /** How many shares, values, costs and totals are what the broker reports. Only counts leave, since the log keeps them. */
@@ -40,7 +43,7 @@ export async function againstBrokers(accounts: readonly StoredAccount[], market:
   for (const { account, statement } of accounts) {
     if (!statement?.holdings.complete) {
       counts.leftOut++;
-      compared.push({ account: account.id, day: '', rows: null });
+      compared.push({ account: account.id, day: '', rows: null, unsure: [] });
       continue;
     }
     counts.accounts++;
@@ -68,31 +71,30 @@ export async function againstBrokers(accounts: readonly StoredAccount[], market:
     }
     const result = totalAgainstBroker(statement, Object.fromEntries(rates));
     counts.totals[result]++;
-    compared.push({ account: account.id, day: statement.day, rows: [...found, { kind: 'total', symbol: '', result }] });
+    compared.push({
+      account: account.id,
+      day: statement.day,
+      rows: [...found, { kind: 'total', symbol: '', result }],
+      unsure: lots(statement.transactions).incomplete.map(({ symbol }) => symbol),
+    });
   }
   return { counts, compared };
 }
 
 /** Keeps each difference from the day it is first seen until it is gone. What is unknown now is neither new nor gone. */
-export async function remember(db: Db, compared: readonly Compared[]) {
+async function remember(db: Db, compared: readonly Compared[]) {
   const counts = { new: 0, still: 0, gone: 0 };
   await db.query('begin');
   try {
-    // One run after the other, and no account moves meanwhile.
-    await lockAccountInput(db);
-    for (const { account, day, rows: read } of compared) {
-      const { rows: kept } = await db.query<{ kind: string; symbol: string; open: boolean; newest: string }>(
-        `select kind, symbol, gone is null as open, coalesce(gone, last_seen) as newest from difference
-         where account = $1`,
+    for (const { account, day, rows, unsure } of compared) {
+      const { rows: open } = await db.query<{ kind: string; symbol: string }>(
+        'select kind, symbol from difference where account = $1 and gone is null',
         [account],
       );
-      const open = kept.filter((one) => one.open);
-      // A slow run can come after one that had a later list.
-      const rows = kept.some(({ newest }) => newest > day) ? null : read;
       for (const { kind, symbol } of open) {
         const now = rows?.find((one) => one.kind === kind && one.symbol === symbol);
         // A symbol that nobody has any more can't differ.
-        const gone = rows !== null && (now === undefined || now.result === 'same');
+        const gone = rows !== null && (now ? now.result === 'same' : !unsure.includes(symbol));
         counts[gone ? 'gone' : 'still']++;
         if (!gone && now?.result !== 'different') continue;
         await db.query(
@@ -118,4 +120,20 @@ export async function remember(db: Db, compared: readonly Compared[]) {
     await db.query('rollback').catch(() => {});
     throw error;
   }
+}
+
+/**
+ * Compares the newest list of every account and keeps what differs. Nobody takes in a list from the first read to the
+ * last write, and a stored list is never replaced by an older one. So two runs can't store their results in the wrong
+ * order. `step` is told what comes next.
+ */
+export function compareWithBrokers(db: Db, market: string, step: (next: string) => void) {
+  return holdAccountInput(db, async () => {
+    step('reading the portfolios');
+    const accounts = await everyAccount(db);
+    step('reading the market');
+    const { counts, compared } = await againstBrokers(accounts, market);
+    step('keeping the differences');
+    return { ...counts, differences: await remember(db, compared) };
+  });
 }
