@@ -28,6 +28,19 @@ const types = {
   TRANSFER: 'transfer',
 } as const;
 
+/** An instrument of any other kind, such as `other`, has none. */
+const kinds = new Map<string | undefined, string>([
+  ['stock', 'stock'],
+  ['adr', 'stock'],
+  ['preferred_stock', 'stock'],
+  ['etf', 'fund'],
+  ['cef', 'fund'],
+  ['mutualfund', 'fund'],
+  ['bond', 'bond'],
+  ['option', 'option'],
+  ['crypto', 'crypto'],
+]);
+
 type Details = Pick<Account, 'raw_type' | 'sync_status'>;
 type Entry = Partial<Activity> & Pick<Activity, 'type' | 'date'>;
 type Answers = {
@@ -195,7 +208,17 @@ function positions(answers: Answers, complete: boolean) {
       if (value === null || amount === undefined || currency == null) known = false;
       else cash.set(currency, amount - value);
     }
-    return { symbol: instrumentSymbol(instrument), currency, quantity, cost, value };
+    const described = instrument && 'description' in instrument ? instrument.description : undefined;
+    const name = typeof described === 'string' ? described.trim() || undefined : undefined;
+    return {
+      symbol: instrumentSymbol(instrument),
+      currency,
+      quantity,
+      cost,
+      value,
+      name,
+      kind: kinds.get(instrument?.kind),
+    };
   });
   return {
     holdings: { complete, rows },

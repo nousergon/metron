@@ -129,6 +129,17 @@ export async function source(
     accounts.flatMap(([name, { holdingsDay }]) => (holdingsDay === null ? [] : [[name, holdingsDay] as const])),
   );
   const details = new Map(Object.entries((await about(market))?.symbols ?? {}));
+  // A holding has one name and kind in all accounts, or its rows could not be one. Brokers that disagree say nothing.
+  const said = new Map(
+    Array.from(
+      Map.groupBy(held, ({ symbol }) => symbol),
+      ([symbol, rows]) => {
+        const all = new Set(rows.flatMap(({ kind }) => kind ?? []));
+        const [kind] = all.size === 1 ? all : [];
+        return [symbol, { name: rows.find(({ name }) => name)?.name, kind }] as const;
+      },
+    ),
+  );
   const portfolio = {
     accounts: record(
       accounts.map(([name, { evenings }]) => [
@@ -141,11 +152,12 @@ export async function source(
     ratesByDay: record(rates.map(([currency, closes]) => [currency, record(closes)])),
     taxTypes: record(accounts.map(([name, { account }]) => [name, account.taxType])),
     holdings: held.map(({ value, ...holding }) => {
-      const security = details.get(holding.symbol);
+      const security = details.get(holding.symbol) ?? said.get(holding.symbol);
       const brokerDay = days.get(holding.account);
       return {
         ...holding,
-        ...(security && { name: security.name, kind: security.kind }),
+        name: security?.name,
+        kind: security?.kind,
         ...(value !== null && brokerDay && { brokerValue: value, brokerDay }),
       };
     }),

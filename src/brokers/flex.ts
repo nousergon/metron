@@ -44,6 +44,24 @@ function day(value: string | undefined) {
   return value?.replace(/^(\d{4})-?(\d\d)-?(\d\d)(?:[; T].*)?$/, '$1-$2-$3');
 }
 
+/** What a category says for sure. One of `STK` is a stock or a fund, and only the sub-category tells which. */
+function kindOf({ assetCategory, subCategory }: Fields) {
+  switch (assetCategory) {
+    case 'STK':
+      if (subCategory === 'ETF') return 'fund';
+      return subCategory === 'COMMON' || subCategory === 'ADR' ? 'stock' : undefined;
+    case 'FUND':
+      return 'fund';
+    case 'BOND':
+    case 'BILL':
+      return 'bond';
+    case 'OPT':
+      return 'option';
+    case 'CRYPTO':
+      return 'crypto';
+  }
+}
+
 function money(value: string | undefined) {
   return value?.trim() ? Number(value) : null;
 }
@@ -170,7 +188,8 @@ function statement({ fields, children }: Element, account: Statement['account'])
       if (name === 'OpenPosition') {
         const position = { symbol, currency, quantity: money(row.position), cost: money(row.costBasisMoney) };
         if (!level || level === 'SUMMARY') {
-          holdings.push({ ...position, value: money(row.positionValue) });
+          const name = row.description?.trim() || undefined;
+          holdings.push({ ...position, value: money(row.positionValue), name, kind: kindOf(row) });
           continue;
         }
         if (level === 'LOT') {

@@ -39,6 +39,24 @@ test('cash equivalents remain holdings but reduce only cash of their own currenc
   });
 });
 
+test('a bond stands there as a number, or an unknown kind passes for a known one', () => {
+  const named = (kind: 'bond' | 'other' | 'etf', description: string | null) => ({
+    instrument: { ...instrument, kind, symbol: `ZQ${kind}`, description },
+    units: '1',
+    currency: 'USD',
+  });
+  const positions = [named('bond', ' ZQ Bank 5% 2035 '), named('other', null), named('etf', '')];
+  const { rows } = readAccount({ ...answers, positions }, account).holdings;
+  assert.deepEqual(
+    rows.map(({ name, kind }) => [name, kind]),
+    [
+      ['ZQ Bank 5% 2035', 'bond'],
+      [undefined, undefined],
+      [undefined, 'fund'],
+    ],
+  );
+});
+
 test('a share class holding and purchase use the same collector symbol regardless of currency or exchange', () => {
   const share = { ...instrument, symbol: 'ZQAA.U.TO', raw_symbol: 'ZQAA.U', currency: 'USD', exchange: 'NYSE' };
   const symbol = 'ZQAA-U.TO';

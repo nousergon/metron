@@ -17,7 +17,7 @@ type Portfolio = Omit<
 > & {
   /** An account without evenings has an empty list; one that is missing here is an error. */
   accounts: Record<string, readonly Evening[]>;
-  holdings: (Holding & { account: string; kind?: string; name?: string | undefined })[];
+  holdings: (Holding & { account: string; kind?: string | undefined; name?: string | undefined })[];
   members: { day: string; rows: { symbol: string; weight: number; return: number | null }[] } | null;
   sectorMembers: { day: string; rows: readonly { symbol: string; sector: string | null; weight: number }[] } | null;
   /** What is known of a symbol, also of one that is sold. */

@@ -3,7 +3,8 @@ import type { EnteredCost } from '../core/lots.ts';
 import { readTransactions, type Transaction } from '../core/transactions.ts';
 
 type Position = { symbol: string; quantity: number; cost: number | null; currency: string };
-type Holding = Position & { value: number | null };
+/** The name and the kind are what the broker says, for a holding that the price files don't know. */
+type Holding = Position & { value: number | null; name?: string; kind?: string };
 type OpenLot = Position & { acquired: string | null };
 type ClosedLot = OpenLot & { key: string; closed: string; proceeds: number | null };
 
@@ -111,6 +112,15 @@ function lot(row: Row, at: string): OpenLot {
   return { ...position(row, at), acquired: row.acquired === null ? null : day(row.acquired, `${at}.acquired`) };
 }
 
+/** What the broker doesn't say is left out, so that a holding looks the same before and after it was stored. */
+function said(row: Row, at: string): Pick<Holding, 'name' | 'kind'> {
+  const { name = null, kind = null } = row;
+  return {
+    ...(name !== null && { name: text(name, `${at}.name`) }),
+    ...(kind !== null && { kind: text(kind, `${at}.kind`) }),
+  };
+}
+
 function sum(a: number | null, b: number | null, at: string): number | null {
   return a === null || b === null ? null : finite(a + b, at);
 }
@@ -119,6 +129,7 @@ function holdings(value: unknown): Snapshot<Holding> {
   const { complete, rows } = snapshot(value, 'holdings', (row, at) => ({
     ...position(row, at),
     value: amount(row.value, `${at}.value`),
+    ...said(row, at),
   }));
   const bySymbol = new Map<string, Holding>();
   for (const [index, row] of rows.entries()) {
