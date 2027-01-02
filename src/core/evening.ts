@@ -28,6 +28,36 @@ export function cashInDollars(cash: Cash | undefined, rates: ValuesInput['rates'
   return Number.isFinite(total) ? total : null;
 }
 
+/** Shares of a recorded evening that had no price. What isn't known of them is null. */
+export type Missing = { symbol: string; quantity: number | null; currency: string | null };
+
+/** Only a close of the evening's own day says what shares were worth then. */
+function ofDay(closes: ValuesInput['closes'], day: string) {
+  return Object.fromEntries(
+    Object.entries(closes).filter(([, close]) => close?.day === day && Number.isFinite(close.close)),
+  );
+}
+
+/** What the prices that came since add to a recorded evening, in dollars, and which symbols still lack one. */
+export function complete({
+  day,
+  missing,
+  closes,
+  rates,
+}: Pick<ValuesInput, 'closes' | 'rates'> & { day: string; missing: readonly Missing[] }) {
+  const known = missing.flatMap(({ symbol, quantity, currency }) =>
+    quantity === null || currency === null ? [] : [{ symbol, quantity, currency }],
+  );
+  const found = new Map<string, number>();
+  for (const { symbol, value } of values({ holdings: known, closes: ofDay(closes, day), rates }).holdings) {
+    if (value !== null && Number.isFinite(value)) found.set(symbol, value);
+  }
+  return {
+    added: [...found.values()].reduce((sum, value) => sum + value, 0),
+    withoutPrice: missing.flatMap(({ symbol }) => (found.has(symbol) ? [] : [symbol])),
+  };
+}
+
 /** Values one account's reported holdings and cash, and selects transactions to mark on this day. */
 export function evening({ day, holdings, cash, transactions, closes = {}, rates = {} }: EveningInput) {
   const priced = values({
@@ -36,9 +66,7 @@ export function evening({ day, holdings, cash, transactions, closes = {}, rates 
         ? { ...holding, brokerValue, brokerDay }
         : holding,
     ),
-    closes: Object.fromEntries(
-      Object.entries(closes).filter(([, close]) => close?.day === day && Number.isFinite(close.close)),
-    ),
+    closes: ofDay(closes, day),
     rates,
   });
   const shares = new Map<string, number>();

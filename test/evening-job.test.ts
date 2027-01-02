@@ -99,7 +99,11 @@ test('a Sunday run takes Friday closes and ignores later prices and transactions
   parquet(folder, `rates/${holding.currency}`, 'USD', [friday, tuesday], [0.1, 0.2]);
   t.mock.timers.enable({ apis: ['Date'], now: new Date(sunday) });
 
-  equal(await recordEvening(db, folder), { day: 20300104, accounts: 1, withoutPrice: 0 }, 'wrong evening counts');
+  equal(
+    await recordEvening(db, folder),
+    { day: 20300104, accounts: 1, withoutPrice: 0, completed: 0 },
+    'wrong evening counts',
+  );
   equal(
     await snapshot(db),
     {
@@ -226,7 +230,7 @@ test('more than half of holding rows missing the close leaves all accounts and t
   parquet(folder, `portfolio/${missing.symbol}`, missing.currency, [friday], [120]);
   equal(
     await recordEvening(db, folder),
-    { day: 20300104, accounts: 2, withoutPrice: 0 },
+    { day: 20300104, accounts: 2, withoutPrice: 0, completed: 0 },
     'collector retry did not finish',
   );
 });
@@ -242,7 +246,11 @@ test('shared and missing symbols are each loaded once and unrelated histories ar
   parquet(folder, `rates/${holding.currency}`, 'USD', [friday], [0.1]);
   writeFileSync(join(folder, 'portfolio/ZQUNHELD.parquet'), 'not parquet');
   const stat = t.mock.method(fs, 'stat');
-  equal(await recordEvening(db, folder), { day: 20300104, accounts: 2, withoutPrice: 2 }, 'incorrect coverage counts');
+  equal(
+    await recordEvening(db, folder),
+    { day: 20300104, accounts: 2, withoutPrice: 2, completed: 0 },
+    'incorrect coverage counts',
+  );
   equal(
     stat.mock.calls.map(({ arguments: [path] }) => path).sort(),
     ['portfolio/SPY', `portfolio/${holding.symbol}`, `portfolio/${missing.symbol}`, `rates/${holding.currency}`]
@@ -250,6 +258,74 @@ test('shared and missing symbols are each loaded once and unrelated histories ar
       .sort(),
     'market history was read twice or unrelated history was read',
   );
+});
+
+test('a price that comes late is added twice, at the rate of another day, or never', async (t) => {
+  const db = await database(t);
+  const usd = { ...holding, symbol: 'ZQUSD', currency: 'USD', quantity: 6 };
+  const fund = { ...usd, symbol: 'ZQFUND', quantity: 5 };
+  const bond = { ...usd, symbol: 'ZQ/BOND', quantity: 1 };
+  const foreign = { ...holding, quantity: 10 };
+  await takeIn(db, statement(account, [usd, { ...usd, symbol: 'ZQMORE', quantity: 0.5 }, fund, foreign]));
+  await takeIn(db, statement(second, [usd, { ...usd, symbol: 'ZQMORE', quantity: 0.5 }, fund, bond]));
+  const folder = market(t);
+  const spy = (days: string[]) =>
+    parquet(
+      folder,
+      'portfolio/SPY',
+      'USD',
+      days,
+      days.map(() => 250),
+    );
+  spy([friday]);
+  parquet(folder, 'portfolio/ZQUSD', 'USD', [friday, tuesday], [10, 10]);
+  parquet(folder, 'portfolio/ZQMORE', 'USD', [friday, tuesday], [0.2, 0.2]);
+  parquet(folder, 'portfolio/ZQFUND', 'USD', [thursday], [90]);
+  parquet(folder, 'rates/SEK', 'USD', [friday, tuesday], [0.1, 0.2]);
+  await db.query(
+    `insert into evening (account, day, value, without_price, origin) values
+      ($1, '2030-01-02', 7, '{ZQFUND}', 'brought'), ($1, '2029-12-03', 7, '{ZQFUND}', 'own')`,
+    [account.id],
+  );
+  const { rows } = await db.query('select * from evening order by day');
+  assert.deepEqual(await recordEvening(db, folder), { day: 20300104, accounts: 2, withoutPrice: 4, completed: 0 });
+  // One is sold meanwhile: its currency is that of the trade.
+  const sold = { key: 'ZQSOLD', date: tuesday, kind: 'sell', symbol: 'ZQFUND', quantity: 5, price: 5, currency: 'USD' };
+  await takeIn(db, statement(account, [usd, foreign], [sold as never], tuesday));
+  await takeIn(db, statement(second, [usd, fund, bond], [], tuesday));
+  spy([friday, tuesday]);
+
+  const evenings = async () =>
+    (
+      await db.query<{ value: number; without_price: string[] }>(
+        'select value, without_price from evening where day = $1 order by account',
+        [friday],
+      )
+    ).rows.map(({ value, without_price }) => [value, ...without_price]);
+  const run = async () => {
+    const { completed } = await recordEvening(db, folder);
+    return [completed, ...(await evenings())];
+  };
+  const [before] = (await db.query<{ value: number }>('select value from evening where day = $1 limit 1', [friday]))
+    .rows;
+  assert.ok(Math.abs((before?.value ?? NaN) - 60.1) < 1e-9);
+  const close = (day: string, at: number) => {
+    parquet(folder, 'portfolio/ZQFUND', 'USD', [day, tuesday], [at, 9]);
+  };
+  close(thursday, 90);
+  parquet(folder, 'portfolio/ZQAA', 'SEK', [tuesday], [30]);
+  assert.deepEqual(await run(), [0, [60.1, 'ZQAA', 'ZQFUND'], [60.1, 'ZQ/BOND', 'ZQFUND']]);
+  close(friday, 4);
+  const one = [0, [80.1, 'ZQAA'], [80.1, 'ZQ/BOND']];
+  assert.deepEqual(await run(), one);
+  assert.deepEqual(await run(), one);
+  parquet(folder, 'portfolio/ZQAA', 'USD', [friday, tuesday], [20, 30]);
+  assert.deepEqual(await run(), one, 'a price in another currency counts');
+  parquet(folder, 'portfolio/ZQAA', 'SEK', [friday, tuesday], [20, 30]);
+  assert.deepEqual(await run(), [1, [100.1], [80.1, 'ZQ/BOND']]);
+  assert.deepEqual(await run(), [0, [100.1], [80.1, 'ZQ/BOND']]);
+  const kept = await db.query("select * from evening where day < '2030-01-04' order by day");
+  assert.deepEqual(kept.rows, rows, 'a brought evening or one of long ago changed');
 });
 
 test('a failed write for the second account rolls back the first evening and its counted dates', async (t) => {
@@ -308,7 +384,9 @@ test('the command prints numeric metrics but not rejected broker or database det
   assert.equal(good.status, 0, 'the evening command failed');
   assert.ok(
     !good.stderr &&
-      /^\{"day":20300104,"accounts":1,"withoutPrice":0,"milliseconds":\d+,"peakMb":\d+(\.\d+)?\}\n$/.test(good.stdout),
+      /^\{"day":20300104,"accounts":1,"withoutPrice":0,"completed":0,"milliseconds":\d+,"peakMb":\d+(\.\d+)?\}\n$/.test(
+        good.stdout,
+      ),
     'expected one line of numeric metrics',
   );
   const bad = run('ZQBAD');

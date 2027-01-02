@@ -1,6 +1,6 @@
-import { evening } from '../core/evening.ts';
+import { complete, evening, type Missing } from '../core/evening.ts';
 import type { Close } from '../core/values.ts';
-import { type History, history, rate } from '../data/market.ts';
+import { canNameFile, type History, history, rate } from '../data/market.ts';
 import type { Statement } from '../data/statement.ts';
 import type { Db } from '../store/db.ts';
 import { lockAccountInput } from '../store/take-in.ts';
@@ -10,6 +10,8 @@ type Holding = Statement['holdings']['rows'][number];
 type Transaction = { key: string; date: string };
 
 const benchmark = 'SPY';
+/** A price that is still missing after this many days isn't expected any more. */
+const completedFor = 30;
 
 function usable(row: Close | undefined): row is Close {
   return row !== undefined && Number.isFinite(row.close) && row.close > 0;
@@ -18,6 +20,54 @@ function usable(row: Close | undefined): row is Close {
 function closeOn(prices: History | null, day: string): Close | undefined {
   const row = prices?.rows.find((one) => one.day === day);
   return usable(row) ? row : undefined;
+}
+
+/** A bond's symbol may hold a slash, and then no file has its name. */
+async function pricesOf(market: string, symbol: string) {
+  return canNameFile(symbol) ? history(market, symbol) : null;
+}
+
+/** Adds to the evenings before `day` what they lacked for want of a price that is there now. Returns how many lack nothing more. */
+async function completeEvenings(db: Db, market: string, day: string) {
+  const { rows } = await db.query<Missing & { account: string; day: string; value: number }>(
+    `select evening.account, day, evening.value, missing.symbol, (shares ->> missing.symbol)::numeric as quantity, coalesce(
+         (select currency from holding where account = evening.account and symbol = missing.symbol),
+         (select currency from "transaction" where account = evening.account and symbol = missing.symbol
+          order by date desc, key desc limit 1)
+       ) as currency
+     from evening cross join unnest(without_price) as missing (symbol)
+     where origin = 'own' and evening.value is not null and day < $1::date and day >= $1::date - ${completedFor}
+     order by evening.account, day`,
+    [day],
+  );
+  const rates = new Map<string, History | null>();
+  let completed = 0;
+  for (const missing of Map.groupBy(rows, (row) => JSON.stringify([row.account, row.day])).values()) {
+    const [one] = missing;
+    if (!one) continue;
+    const closes: Record<string, Close> = {};
+    const ratesOfDay: Record<string, number> = {};
+    for (const { symbol, currency } of missing) {
+      const prices = await pricesOf(market, symbol);
+      const close = closeOn(prices, one.day);
+      if (!close || currency === null || prices?.currency !== currency) continue;
+      closes[symbol] = close;
+      if (currency === 'USD') continue;
+      if (!rates.has(currency)) rates.set(currency, await rate(market, currency));
+      const ofDay = closeOn(rates.get(currency) ?? null, one.day);
+      if (ofDay) ratesOfDay[currency] = ofDay.close;
+    }
+    const { added, withoutPrice } = complete({ day: one.day, missing, closes, rates: ratesOfDay });
+    if (withoutPrice.length === missing.length) continue;
+    await db.query('update evening set value = $3, without_price = $4 where account = $1 and day = $2', [
+      one.account,
+      one.day,
+      one.value + added,
+      withoutPrice,
+    ]);
+    completed += Number(!withoutPrice.length);
+  }
+  return completed;
 }
 
 export class EveningJobError extends Error {}
@@ -73,7 +123,7 @@ export async function recordEvening(db: Db, market: string) {
       const closes = new Map<string, Close>();
       for (const { symbol, currency } of rows) {
         if (!prices.has(symbol)) {
-          const file = await history(market, symbol);
+          const file = await pricesOf(market, symbol);
           prices.set(symbol, { currency: file?.currency, close: closeOn(file, day) });
         }
         const price = prices.get(symbol);
@@ -124,9 +174,11 @@ export async function recordEvening(db: Db, market: string) {
         [id, day, value, cost, cash, JSON.stringify(shares), withoutPrice],
       );
     }
+    at = 'completing evenings';
+    const completed = await completeEvenings(db, market, day);
     at = 'committing transaction';
     await db.query('commit');
-    return { day: Number(day.replaceAll('-', '')), accounts: results.length, withoutPrice };
+    return { day: Number(day.replaceAll('-', '')), accounts: results.length, withoutPrice, completed };
   } catch (error) {
     await db.query('rollback').catch(() => {});
     throw new EveningJobError(`${error instanceof TypeError ? 'TypeError' : 'Error'}: evening ${at}`);
