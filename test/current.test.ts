@@ -225,6 +225,7 @@ export { default as Holding } from './src/features/holding/page.tsx';`,
     if (name.endsWith('/features/list.ts')) return list;
     if (name.endsWith('/web/portfolio.ts'))
       return { current: (_: unknown, wanted: unknown) => current(used, wanted, connect) };
+    if (name === 'next/headers') return { cookies: async () => new Map() };
     return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
   });
   const { Page, Holdings, Holding } = module.exports as {

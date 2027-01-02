@@ -12,6 +12,7 @@ import * as list from '../src/features/list.ts';
 import { calculate as performance } from '../src/features/performance/calculate.ts';
 import { column } from '../src/parts/figures.ts';
 import { type Query, readTableAddress, writeTableAddress } from '../src/parts/table-address.ts';
+import { chosen } from '../src/web/view.ts';
 import { same } from './same.ts';
 
 // Next loads JSX and CSS in production; bundle the page for Node as in scale.test.ts.
@@ -35,9 +36,11 @@ export { groups } from './src/features/holdings/groups/list.ts';`,
 assert.ok(bundle);
 const module = { exports: {} };
 const load = createRequire(import.meta.url);
+const cookies = new Map<string, { value: string }>();
 // Static rendering runs no effects and has no Next router.
 new Function('module', 'require', bundle)(module, (name: string) => {
   if (name.endsWith('/features/list.ts')) return list;
+  if (name === 'next/headers') return { cookies: async () => cookies };
   return name === 'next/navigation' ? { useRouter: () => ({}) } : load(name);
 });
 const { Page, Holding, Holdings, refreshPauseMs, Table, groups } = module.exports as {
@@ -664,6 +667,28 @@ test('repeated account parameters filter holdings and carry only known names in 
   assert.doesNotMatch(html, /ZQUNKNOWN/);
 });
 
+test('the last choice of rows and prices is gone on the next visit, or wins over the address', async (t) => {
+  const feature = list.findFeature(list.features, 'holdings');
+  assert.ok(feature);
+  t.mock.method(feature, 'page', async () => ({ default: Holdings }));
+  t.after(() => cookies.clear());
+  const visit = async (query: Query) => {
+    const page = await Page({ params: Promise.resolve({}), searchParams: Promise.resolve(query) });
+    const stream = await renderToReadableStream(page);
+    await stream.allReady;
+    return text(stream);
+  };
+  for (const link of ['rows=sector&keep=rows', 'prices=close&keep=prices']) {
+    const choice = chosen(new URL(`http://zq.example/holdings?${link}`));
+    assert.ok(choice);
+    cookies.set(choice.name, { value: choice.value });
+  }
+  const html = await visit({});
+  assert.match(html, /<strong>Last close<.*<strong>By sector</);
+  assert.deepEqual(choice(html, 'Position'), { rows: 'sector', prices: 'close', group: 'position' });
+  assert.match(await visit({ rows: 'kind' }), /<strong>Last close<.*<strong>By kind</);
+});
+
 test('holding links preserve selected accounts without reflecting rejected symbols', async (t) => {
   const feature = list.findFeature(list.features, 'holding');
   assert.ok(feature);
@@ -977,8 +1002,8 @@ test('the largest sector is first, one without a value comes after them, and no 
 
 test('the page at the last close is the one that the evening would show, and only an open market has the choice', () => {
   const query = { rows: 'kind', group: 'position', sort: 'value', direction: 'desc', accounts: ['ZQ1', 'ZQ2'] };
-  const closing = choice(whole(sample, query), 'Last close');
-  assert.deepEqual(closing, { ...query, prices: 'close' });
+  const closing = { ...query, prices: 'close' };
+  assert.deepEqual(choice(whole(sample, query), 'Last close'), { ...closing, keep: 'prices' });
   const html = whole(sample, closing);
   const market = { ...sample.market, quotes: null, indexQuote: null };
   const evening = { ...sample, market };
@@ -987,7 +1012,7 @@ test('the page at the last close is the one that the evening would show, and onl
     page.replace(choices, '').replaceAll('prices=close&amp;', '').replaceAll('&amp;prices=close', '');
   assert.equal(same(html), whole(evening, query));
   assert.match(html, /<p>Closing prices of /);
-  assert.deepEqual(choice(html, 'Live'), { ...query, prices: 'live' });
+  assert.deepEqual(choice(html, 'Live'), { ...query, prices: 'live', keep: 'prices' });
   const row = calculate(evening)
     .sections.flatMap(({ rows }) => rows)
     .find(({ name }) => name === 'ZQA');
@@ -1042,9 +1067,10 @@ test('a registered group renders its total and switching links retain grouping a
   });
   try {
     const query = { sort: 'value', direction: 'desc', tag: ['ZQ&', 'ZQ+'] };
-    const kind = choice(render(sample, query), 'By kind');
+    const kind = { ...query, rows: 'kind' };
+    assert.deepEqual(choice(render(sample, query), 'By kind'), { ...kind, keep: 'rows' });
     const chosen = choice(render(sample, kind), 'ZQExtra');
-    assert.deepEqual(chosen, { ...query, rows: 'kind', group: 'zqextra' });
+    assert.deepEqual(chosen, { ...kind, group: 'zqextra' });
     const html = render(sample, chosen);
     assert.equal(
       columnLinks(html)

@@ -24,6 +24,8 @@ export async function measure(page: Page, address: string) {
   }
   page.on('console', onConsole);
   try {
+    // The choices of the address before would change this one.
+    await page.context().clearCookies();
     const response = await page.goto(address, { waitUntil: 'networkidle' });
     if (response && !response.ok()) throw new Error('Page failed to load');
     const result = await page.evaluate((width) => {
@@ -113,6 +115,8 @@ async function check(browser: Browser) {
       for (const link of links) {
         const address = new URL(link);
         if (address.origin !== origin) throw new Error('Unexpected navigation');
+        // The mark for the next visit leads to the address without it.
+        address.searchParams.delete('keep');
         // The same choices in another order are the same page.
         address.searchParams.sort();
         addresses.add(address.href);
