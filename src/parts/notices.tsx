@@ -9,7 +9,11 @@ type Input = {
 
 /** What is old in the whole portfolio, on whichever page and for whichever accounts. */
 export function Notices({ now, freshness, accounts }: Input) {
-  const { evening, accounts: behind } = old({
+  const {
+    prices,
+    evening,
+    accounts: behind,
+  } = old({
     today: marketDate.format(new Date(now)),
     tradingDays: freshness.tradingDays,
     sharesAsOf: new Map(Object.entries(freshness.sharesAsOf)),
@@ -17,6 +21,15 @@ export function Notices({ now, freshness, accounts }: Input) {
   });
   return (
     <div role="status">
+      {prices &&
+        (prices.day ? (
+          <p>
+            The newest closing prices are of <time>{prices.day}</time>. Without a newer quote, values and changes of the
+            day are of that day.
+          </p>
+        ) : (
+          <p>No prices of the market could be read.</p>
+        ))}
       {evening && (
         <p>
           The last evening is of <time>{evening.last}</time>; the last closed day was <time>{evening.closed}</time>.

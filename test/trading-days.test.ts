@@ -60,10 +60,11 @@ test('shares look old because the list of days ends or begins later, or an unrea
       evenings: new Map([['ZQ One', [thursday]]]),
     });
   assert.deepEqual(say(tuesday, before), {
+    prices: null,
     evening: { last: thursday, closed: monday },
     accounts: [{ account: 'ZQ One', day: before }],
   });
-  assert.deepEqual(say(tuesday, thursday), { evening: { last: thursday, closed: monday }, accounts: [] });
+  assert.deepEqual(say(tuesday, thursday), { prices: null, evening: { last: thursday, closed: monday }, accounts: [] });
   assert.deepEqual(say(after, thursday).evening, { last: thursday, closed: tuesday });
-  assert.deepEqual(say(wednesday, before), { evening: null, accounts: [] });
+  assert.deepEqual(say(wednesday, before), { prices: null, evening: null, accounts: [] });
 });
