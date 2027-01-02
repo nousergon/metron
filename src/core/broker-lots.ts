@@ -1,17 +1,24 @@
 import type { Statement } from '../data/statement.ts';
-import { type ClosedLot, lots, type OpenLot, term } from './lots.ts';
+import { type ClosedLot, lots, NOTHING, type OpenLot, term } from './lots.ts';
+import type { Transaction } from './transactions.ts';
 
-type Open = OpenLot & { currency: string };
 export type Closed = Omit<ClosedLot, 'closed' | 'proceeds'> & { closed: string | null; proceeds: number | null };
 type Shares = { symbol: string; quantity: number };
-type Result = {
+export type AccountLots = {
   from: 'broker' | 'transactions';
-  open: Open[];
+  open: OpenLot[];
   closed: Closed[];
   unexplained: Shares[];
+  /** The symbols with lots that nobody can know: what is unexplained, and where a sale has no lot. */
+  incomplete: { symbol: string }[];
+};
+/** All that the lots of an account depend on. */
+type Input = Pick<Statement, 'holdings' | 'openLots' | 'closedLots'> & {
+  account: { id: string };
+  transactions: readonly Transaction[];
 };
 
-function brokerLots({ account: { id: account }, openLots, closedLots }: Statement) {
+function brokerLots({ account: { id: account }, openLots, closedLots }: Input) {
   const open = openLots.rows
     .filter((lot) => lot.quantity !== 0)
     .map((lot) => ({
@@ -28,25 +35,12 @@ function brokerLots({ account: { id: account }, openLots, closedLots }: Statemen
   return { open, closed };
 }
 
-function transactionLots({ transactions, holdings }: Statement) {
-  const result = lots(transactions);
-  const currencies = new Map<string, string>();
-  for (const one of transactions) {
-    if (one.kind === 'buy' || one.kind === 'reinvest' || one.kind === 'transfer-in') {
-      currencies.set(one.symbol, one.currency);
-    }
-  }
-  for (const row of holdings.rows) currencies.set(row.symbol, row.currency);
-  const open = result.open.map((lot) => ({ ...lot, currency: currencies.get(lot.symbol) ?? 'USD' }));
-  return { open, closed: result.closed };
-}
-
 export function sameShares(total: number, shares: number) {
   return Math.max(total, shares) <= Math.min(total, shares) + 0.000001;
 }
 
 /** Close missing shares oldest first, without inventing a sale. */
-function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed[]): Shares[] {
+function reconcile(holdings: Statement['holdings'], open: OpenLot[], closed: Closed[]): Shares[] {
   if (!holdings.complete) return [];
   const held = new Map(holdings.rows.map((row) => [row.symbol, row.quantity]));
   const groups = Map.groupBy(open, (lot) => lot.symbol);
@@ -88,14 +82,83 @@ function reconcile(holdings: Statement['holdings'], open: Open[], closed: Closed
   return unexplained;
 }
 
-export function fromStatement(statement: Statement): Result {
-  const broker = statement.openLots.complete;
-  const { open, closed } = broker ? brokerLots(statement) : transactionLots(statement);
-  const unexplained = reconcile(statement.holdings, open, closed);
+type Sale = Extract<Transaction, { kind: 'sell' }>;
+
+/** The exact sum of the numbers as they are written, less those of the others. No float has more than 400 decimals. */
+function beyond(numbers: readonly number[], others: readonly number[]) {
+  const exact = (number: number) => {
+    const [digits = '', exponent] = number.toExponential().split('e');
+    const [whole = '', part = ''] = digits.split('.');
+    return BigInt(whole + part) * 10n ** BigInt(400 + Number(exponent) - part.length);
+  };
+  const added = (all: bigint, one: number) => all + exact(one);
+  return Number(`${numbers.reduce(added, 0n) - others.reduce(added, 0n)}e-400`);
+}
+
+/**
+ * The shares sold on each day beyond the lots that are listed for it. Nobody knows which lots those were, so nothing is
+ * said of their cost, and not of their proceeds either: a listed lot may have other fees than the transaction.
+ */
+function withoutLots(sales: readonly Sale[], listed: readonly Closed[]): Closed[] {
+  const rows: Closed[] = [];
+  for (const group of Map.groupBy(sales, (one) => JSON.stringify([one.date, one.currency])).values()) {
+    const [first] = group;
+    if (!first) continue;
+    const { account, symbol, currency, date: closed } = first;
+    const lots = listed.filter((one) => one.closed === closed && one.currency === currency);
+    const quantity = beyond(
+      group.map((one) => one.quantity),
+      lots.map((one) => one.quantity),
+    );
+    if (quantity < NOTHING) continue;
+    rows.push({
+      ...{ account, symbol, currency, acquired: null, closed, quantity },
+      ...{ proceeds: null, cost: null, gain: null, term: 'unknown' },
+    });
+  }
+  return rows;
+}
+
+/**
+ * The sold lots of a symbol come from one list: the broker's, or the transactions where the broker lists nothing of it.
+ * Two lists can take different lots for the same shares, so of a sale that the list doesn't have only the day and the
+ * shares are there, and the symbol is incomplete. It is incomplete too where the open lots can't be from the same list
+ * or aren't the shares that are held.
+ */
+export function fromStatement(statement: Input): AccountLots {
+  const { holdings, openLots } = statement;
+  const account = statement.account.id;
+  const transactions = statement.transactions.map((one) => ({ ...one, account }));
+  const broker = brokerLots(statement);
+  const own = lots(transactions);
+  const open = openLots.complete ? broker.open : own.open;
+  const sales = transactions.filter((one) => one.kind === 'sell').filter((one) => one.quantity >= NOTHING);
+
+  const closed: Closed[] = [];
+  const incomplete = new Set<string>();
+  const rows = [...broker.open, ...broker.closed, ...sales, ...own.open, ...own.incomplete];
+  for (const symbol of new Set(rows.map((one) => one.symbol))) {
+    const is = (one: { symbol: string }) => one.symbol === symbol;
+    const listed = broker.closed.filter(is);
+    const named = listed.length > 0 || broker.open.some(is);
+    const byBroker = named || openLots.complete;
+    const sold = byBroker ? listed : own.closed.filter(is);
+    // The transactions' own lots are all of its sales, or none where they can't explain one.
+    const unknown = byBroker || own.incomplete.some(is) ? withoutLots(sales.filter(is), sold) : [];
+    closed.push(...sold, ...unknown);
+    // Where the broker names the symbol, all of its open lots must be there: a part of them or the sold ones don't tell
+    // which are left. Where it doesn't, the transactions must explain that alone.
+    const known = named ? openLots.complete : !own.incomplete.some(is) && !(byBroker && own.open.some(is));
+    if (!known || unknown.length) incomplete.add(symbol);
+  }
+  closed.sort((a, b) => (a.closed ?? '').localeCompare(b.closed ?? ''));
+  const unexplained = reconcile(holdings, open, closed);
+  for (const { symbol } of unexplained) incomplete.add(symbol);
   return {
-    from: broker ? 'broker' : 'transactions',
+    from: openLots.complete ? 'broker' : 'transactions',
     open: open.filter((lot) => lot.quantity !== 0),
     closed,
     unexplained,
+    incomplete: Array.from(incomplete, (symbol) => ({ symbol })),
   };
 }
