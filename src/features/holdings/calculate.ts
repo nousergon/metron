@@ -3,7 +3,7 @@ import type { PeriodResult } from '../../core/results.ts';
 import type { ValuesInput } from '../../core/values.ts';
 import { indexFunds } from '../../data/sample.ts';
 import { betweenEvenings } from '../../parts/between-evenings.ts';
-import { amount, figure, missingRow, type Row, ratio, sum, sumFigure } from '../../parts/figures.ts';
+import { amount, figure, missingRow, type Row, ratio, sumFigure } from '../../parts/figures.ts';
 import { heading as aggregate, type Security, valuation, weight } from '../../parts/positions.ts';
 import { type Reports, reportOf } from '../../parts/report.ts';
 import { type History, incompleteHistory, spans, spanTitles } from '../../parts/returns.ts';
@@ -74,15 +74,16 @@ export const modes = { account: 'By account', symbol: 'All accounts', kind: 'By 
 /** How much of the value comes from a quote of today, and why the rest doesn't. Null while nothing is live. */
 function liveShare(held: readonly Row[], at: string | null) {
   if (at === null || !held.length) return null;
-  const others = held.flatMap(({ name, notLive }) => (notLive ? [{ name, reason: notLive }] : []));
-  const live = sum(
-    held.filter((row) => !row.notLive),
-    'value',
-  ).amount;
+  // A short position has a value below zero, and covers as much as a long one.
+  const worth = (rows: readonly Row[]) => rows.reduce((sum, row) => sum + Math.abs(amount(row.value) ?? 0), 0);
+  // One line for each symbol. Two accounts can have different reasons, as the broker's value is that of the account.
+  const reasons = new Map<string, Set<string>>();
+  for (const { name, notLive } of held) {
+    if (notLive) reasons.set(name, (reasons.get(name) ?? new Set()).add(notLive));
+  }
   return {
-    share: ratio(live ?? 0, sum(held, 'value').amount),
-    // The same holding in two accounts is one line.
-    others: [...new Map(others.map((one) => [`${one.name} ${one.reason}`, one])).values()],
+    share: ratio(worth(held.filter((row) => !row.notLive)), worth(held)),
+    others: [...reasons].map(([name, all]) => ({ name, reason: [...all].join(' ') })),
   };
 }
 

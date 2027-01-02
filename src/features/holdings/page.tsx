@@ -49,7 +49,7 @@ function Live({ share, others }: NonNullable<ReturnType<typeof calculate>['live'
       <p>Not for these. One without a value in dollars is not in the percentage.</p>
       <ul>
         {others.map(({ name, reason }) => (
-          <li key={`${name} ${reason}`}>
+          <li key={name}>
             {name}: {reason}
           </li>
         ))}
