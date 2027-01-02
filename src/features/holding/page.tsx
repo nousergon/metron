@@ -8,7 +8,7 @@ import { queryParams, selection } from '../../parts/table-address.ts';
 import { day, dayPercent } from '../../parts/today.ts';
 import trading, { dividendYield } from '../../parts/trading.ts';
 import valuation from '../../parts/valuation.ts';
-import { calculate, ranges } from './calculate.ts';
+import { calculate, ranges, sharpeRow } from './calculate.ts';
 import type { HoldingProps } from './feature.ts';
 
 const reportGroups = [valuation, leverage, accounting];
@@ -78,8 +78,10 @@ function report(row: Row) {
   );
 }
 
-function percent(value: number | null | undefined) {
-  return writeFigure(figure(value, 'Insufficient price history.'), 'percent');
+function performed(label: string, value: number | null | undefined) {
+  return label === sharpeRow
+    ? writeFigure(figure(value, 'Insufficient price history, or prices that never changed.'), 'ratio')
+    : writeFigure(figure(value, 'Insufficient price history.'), 'percent');
 }
 
 export default function Holding({ query, ...data }: HoldingProps) {
@@ -157,10 +159,15 @@ export default function Holding({ query, ...data }: HoldingProps) {
           {(Object.keys(performance) as (keyof typeof performance)[]).map((label) => (
             <tr key={label}>
               <th scope="row">{label}</th>
-              <td>{percent(performance[label])}</td>
-              <td>{percent(spy[label])}</td>
+              <td>{performed(label, performance[label])}</td>
+              <td>{performed(label, spy[label])}</td>
             </tr>
           ))}
+          <tr>
+            <th scope="row">Lead over SPY (one year)</th>
+            <td>{writeFigure(result.lead, 'percent')}</td>
+            <td />
+          </tr>
         </tbody>
       </table>
       {position?.closeDay && (
