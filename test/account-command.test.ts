@@ -55,9 +55,13 @@ test('the sync doesn’t know an added account, or a second run loses what is st
     [{ taxType: undefined }, 'taxType'],
     [{ taxType: 'ZQWRONG' }, 'taxType'],
     [{ source: 'ZQWRONG' }, 'source'],
+    [{ source: 'file' }, 'source'],
     [{ ZQ0003: 1 }, 'unknown field'],
   ] as const) {
-    await assert.rejects(add(values), { message: `Error: account ${field}` });
+    const input = JSON.stringify({ ...one, ...values });
+    // The log of the database could keep the value, so it must not get there.
+    const untouched = { query: () => assert.fail('the database got a wrong value') };
+    await assert.rejects(addAccount(untouched, input, key), { message: `Error: account ${field}` });
   }
   await assert.rejects(addAccount(db, JSON.stringify(one), key.slice(1)), /^Error: Error: account METRON_ACCOUNT_KEY$/);
   const tables = ['account', 'statement', 'holding', 'lot', '"transaction"', 'evening'];

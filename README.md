@@ -12,13 +12,13 @@ Being built. Needs Node 24 or newer.
 
 ## Add an account of a broker
 
-`sync` takes only accounts that were added before. Save this as `account.json`, with your own values:
+`sync` takes only accounts that were added before. Run `node src/main.ts account` with `METRON_DATABASE_URL` and `METRON_ACCOUNT_KEY`, type one line with your own values, and press Ctrl+D. Typed in this way, the number of the account is in no file and not in the history of the shell.
 
 ```json
 { "source": "flex", "number": "ZQ0001", "portfolio": "main", "name": "One", "taxType": "taxable" }
 ```
 
-Then run `node src/main.ts account < account.json` with `METRON_DATABASE_URL` and `METRON_ACCOUNT_KEY`, and delete the file. The same command renames an account or corrects its tax type, which is `taxable`, `deferred`, `free` or `null` if you don't know it. The source is `flex` for Interactive Brokers. The number of the account is never stored, so keep the key: with another one, the same account would get another id.
+The same command renames an account or corrects its tax type, which is `taxable`, `deferred`, `free` or `null` if you don't know it. The source is `flex` for Interactive Brokers. The command never stores the number either, so keep the key: with another one, the same account would get another id.
 
 ## Add a feature
 

@@ -1,4 +1,5 @@
 import { accountId, isLongEnough } from '../brokers/account-id.ts';
+import { isTaxType } from '../data/statement.ts';
 import type { Db } from '../store/db.ts';
 import { lockAccountInput } from '../store/take-in.ts';
 
@@ -6,6 +7,8 @@ import { lockAccountInput } from '../store/take-in.ts';
 export class AccountError extends Error {}
 
 const fields = ['source', 'number', 'portfolio', 'name', 'taxType'] as const;
+/** Those whose numbers `sync` makes an id of. */
+const brokers = ['flex', 'snaptrade'];
 type Field = (typeof fields)[number];
 
 function wrong(field: string) {
@@ -28,13 +31,12 @@ function readAccount(input: string) {
     if (typeof value !== 'string' || !value || value !== value.trim()) throw wrong(field);
     return value;
   };
-  return {
-    source: text('source'),
-    number: text('number'),
-    portfolio: text('portfolio'),
-    name: text('name'),
-    taxType: 'taxType' in row && row.taxType === null ? null : text('taxType'),
-  };
+  // Everything is checked before the database sees it. Its log can keep a row that it refuses, and here that has a name.
+  const source = text('source');
+  if (!brokers.includes(source)) throw wrong('source');
+  const taxType = 'taxType' in row ? row.taxType : undefined;
+  if (!isTaxType(taxType)) throw wrong('taxType');
+  return { source, number: text('number'), portfolio: text('portfolio'), name: text('name'), taxType };
 }
 
 /** Adds the account of a broker, or replaces its portfolio, name and tax type. Its number leaves only as the id. */
@@ -55,12 +57,8 @@ export async function addAccount(db: Db, input: string, key: string | undefined)
     await db.query('commit');
     const added = rows.filter((row) => row.added).length;
     return { added, changed: rows.length - added };
-  } catch (error) {
+  } catch {
     await db.query('rollback').catch(() => {});
-    // Which sources and tax types there are stands in the table alone.
-    const { constraint } = error as { constraint?: string };
-    if (constraint === 'account_source_check') throw wrong('source');
-    if (constraint === 'account_tax_type_check') throw wrong('taxType');
     throw wrong('storing');
   }
 }
