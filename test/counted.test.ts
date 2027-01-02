@@ -87,3 +87,50 @@ test('what is later than the last evening counts, or what is before the first do
   ]);
   assert.equal(counted(rows, []).length, 3);
 });
+
+test('the purchase that the shares allow counts, not the one that was paid, or the older money waits', () => {
+  const dear = { ...buy(1), price: 20 };
+  const two = [start, at(monday, 80, { ZQA: 10, ZQB: 1 }), at(tuesday, 70, { ZQA: 10, ZQB: 2 })];
+  const prices = counted([buy(1), dear], two).map((one) => ['price' in one && one.price, one.date]);
+  assert.deepEqual(prices, [
+    [20, monday],
+    [10, tuesday],
+  ]);
+  // One deposit of 10, or 4 and 6: the more of them, the better.
+  const money = [start, at(monday, 110, { ZQA: 10 }), at(tuesday, 120, { ZQA: 10 })];
+  assert.deepEqual(days([deposit(10), deposit(4), deposit(6)], money), [
+    [4, monday],
+    [6, monday],
+    [10, tuesday],
+  ]);
+});
+
+test('a purchase before a split counts after it', () => {
+  const split: Transaction = { ...usd, kind: 'split', date: tuesday, symbol: 'ZQA', ratio: 2 };
+  const evenings = [start, at(monday, 100, { ZQA: 10 }), at(wednesday, 90, { ZQA: 22 })];
+  assert.deepEqual(days([buy(1, monday, 'ZQA'), split], evenings), [
+    [1, tuesday],
+    [2, tuesday],
+  ]);
+});
+
+test('one symbol that nothing explains leaves another waiting', () => {
+  const evenings = [start, at(monday, 100, { ZQA: 11 }), at(tuesday, 43, { ZQA: 11, ZQB: 5 })];
+  assert.deepEqual(days([buy(5), deposit(7)], evenings), [
+    [5, monday],
+    [7, monday],
+  ]);
+});
+
+test('many purchases that an evening lacks count on it', () => {
+  const many = Array.from({ length: 40 }, (_, i) => ({ ...buy(1), price: 1 + 1 / 2 ** (i % 20) }));
+  const paid = many.reduce((sum, { price }) => sum + price, 0);
+  const evenings = [start, at(monday, 100, { ZQA: 10 }), at(tuesday, 100 - paid, { ZQA: 10, ZQB: 40 })];
+  assert.deepEqual(new Set(counted(many, evenings).map(({ date }) => date)), new Set([tuesday]));
+});
+
+test('cash in another currency that no transaction names decides where a deposit counts', () => {
+  const evenings = [start, at(monday, 100, { ZQA: 10 }), at(tuesday, 107, { ZQA: 10 })];
+  const day = (currency: string) => counted([deposit(7)], evenings, [{ currency, amount: 5 }])[0]?.date;
+  assert.deepEqual([day('USD'), day('SEK')], [tuesday, monday]);
+});

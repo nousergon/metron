@@ -111,7 +111,7 @@ export async function load(db: Db, portfolio: string): Promise<StoredAccount[]> 
         account,
         statement,
         holdingsDay: holdings_day,
-        counted: counted(statement?.transactions ?? [], recorded),
+        counted: counted(statement?.transactions ?? [], recorded, statement?.cash),
         evenings: recorded,
       };
     });

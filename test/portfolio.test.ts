@@ -116,12 +116,32 @@ test('a stored portfolio loses a digit, a gap, a lot or its order, or takes in r
   assert.equal(transactions?.length, statement.transactions.length + 2);
   assert.equal(later?.holdingsDay, statement.day);
   assert.deepEqual(later.counted.map(({ key, date }) => [key, date]).slice(-2), [
-    ['ZQT5', '2030-01-06'],
-    ['ZQT6', '2030-02-01'],
+    ['ZQT6', '2030-01-31'],
+    ['ZQT0', '2030-02-01'],
   ]);
 
   await assert.rejects(load(db, 'ZQNONE'), { message: 'The portfolio has no accounts' });
   assert.equal((await load(db, 'ZQOTHER')).length, 1, 'the error left its transaction open');
+});
+
+test('a purchase counts before the evening that has it, or by evenings whose cash another currency moves', async (t) => {
+  const db = new PGlite({ parsers });
+  t.after(() => db.close());
+  await upgrade(db);
+  const evening = { type: 'evening', account: 'ZQ2', value: 90, cost: 50, cash: 9, shares: {} };
+  const rows = [
+    { ...evening, day: '2030-01-29' },
+    { ...evening, day: '2030-01-30' },
+    { ...evening, day: '2030-01-31', cash: 4, shares: { ZQA: 1 } },
+  ];
+  const buy = { key: 'ZQT1', date: '2030-01-30', currency: 'USD', kind: 'buy', symbol: 'ZQA', quantity: 1, price: 5 };
+  const day = async (currency: string) => {
+    const one = { ...statement, transactions: [buy], cash: [{ currency, amount: 4 }] };
+    await takeIn(db, lines(one, ...rows));
+    return (await load(db, 'ZQMAIN'))[0]?.counted.map(({ date }) => date);
+  };
+  assert.deepEqual(await day('USD'), ['2030-01-31']);
+  assert.deepEqual(await day('SEK'), ['2030-01-30']);
 });
 
 test('a price that comes late is a loss of one day and a gain of the next', async (t) => {
